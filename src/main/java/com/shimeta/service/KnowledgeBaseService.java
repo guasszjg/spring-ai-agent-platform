@@ -512,9 +512,12 @@ public class KnowledgeBaseService {
             // 几个知识库里有相同文档时，同样的内容只留分数最高的一条，再按预算裁剪
             allChunks.sort(Comparator.comparingDouble((RetrievedChunk c) -> c.score() != null ? c.score() : 0.0).reversed());
             allChunks = com.shimeta.rag.pipeline.ChunkDedup.distinctByContent(allChunks);
+            int mergedCount = allChunks.size();
             // P2 阶段：Token 预算裁剪 (修复 F4 缺陷)
+            ContextBudgetPruner.PruneResult mergePrune = null;
             if (budgetPruner != null) {
-                allChunks = budgetPruner.prune(allChunks, contextBudget).prunedChunks();
+                mergePrune = budgetPruner.prune(allChunks, contextBudget);
+                allChunks = mergePrune.prunedChunks();
             }
 
             FaqMedia faqMedia = topFaqMedia(allChunks, knowledgeBaseIds);
@@ -524,6 +527,13 @@ public class KnowledgeBaseService {
                 Map<String, Object> kbEndDetail = new LinkedHashMap<>();
                 kbEndDetail.put("knowledgeBases", searchedKbNames);
                 kbEndDetail.put("hitCount", allChunks.size());
+                // 多个知识库的结果合并后按模型剩余的上下文再裁一次；这里丢掉的数量单独列出
+                kbEndDetail.put("mergedCandidates", mergedCount);
+                kbEndDetail.put("contextBudgetTokens", contextBudget);
+                if (mergePrune != null) {
+                    kbEndDetail.put("usedTokens", mergePrune.totalTokens());
+                    kbEndDetail.put("droppedByBudget", mergePrune.droppedCount());
+                }
                 if (!allChunks.isEmpty()) {
                     kbEndDetail.put("topScore", Math.round(topScore * 10000.0) / 10000.0);
                     List<Map<String, Object>> preview = new ArrayList<>();
@@ -554,7 +564,9 @@ public class KnowledgeBaseService {
                 }
                 String summary = allChunks.isEmpty()
                         ? (kbErrors.isEmpty() ? "未命中相关片段" : "检索异常：" + kbErrors.get(0))
-                        : String.format("命中 %d 条片段 · 最高分 %.2f%s", allChunks.size(), topScore,
+                        : String.format("命中 %d 条片段 · 最高分 %.2f%s%s", allChunks.size(), topScore,
+                        mergePrune != null && mergePrune.droppedCount() > 0
+                                ? String.format(" · 上下文预算不足又丢掉 %d 条（预算 %d tokens）", mergePrune.droppedCount(), contextBudget) : "",
                         (!faqMedia.images().isEmpty() || !faqMedia.videos().isEmpty())
                                 ? String.format(" · 附件 %d图/%d视频", faqMedia.images().size(), faqMedia.videos().size()) : "");
                 if (!kbErrors.isEmpty() && allChunks.isEmpty()) {
@@ -713,6 +725,8 @@ public class KnowledgeBaseService {
                 || !Objects.equals(effectiveVectorWeight, kb.getVectorWeight())
                 || !Objects.equals(effectiveKeywordWeight, kb.getKeywordWeight());
 
+        // 检索结束后由引擎写入 Top K 到最终片段的数量变化（父块展开去重、预算裁剪）；命中语义缓存时为空
+        Map<String, Object> budgetStats = new LinkedHashMap<>();
         RetrievalRequest internalReq = RetrievalRequest.builder()
                 .knowledgeBaseId(kb.getId())
                 .query(query)
@@ -733,6 +747,7 @@ public class KnowledgeBaseService {
                 .queryImageUrl(req.getQueryImageUrl())
                 .injectImagesToLlm(req.getInjectImagesToLlm() != null ? req.getInjectImagesToLlm() : false)
                 .graphSearchEnabled(req.getGraphSearchEnabled() != null ? req.getGraphSearchEnabled() : false)
+                .extraParams(Map.of(SpringAiKnowledgeBaseProvider.STATS_SINK_KEY, budgetStats))
                 .build();
 
         // 4. 执行检索并统计耗时
@@ -761,6 +776,10 @@ public class KnowledgeBaseService {
         metrics.put("graphSearchEnabled", Boolean.TRUE.equals(req.getGraphSearchEnabled()));
         metrics.put("injectImagesToLlm", Boolean.TRUE.equals(req.getInjectImagesToLlm()));
         metrics.put("totalHits", chunks.size());
+        if (!budgetStats.isEmpty()) {
+            metrics.put("budget", budgetStats);
+            metrics.put("budgetSummary", SpringAiKnowledgeBaseProvider.budgetSummaryText(budgetStats));
+        }
         int totalTokens = chunks.stream().mapToInt(c -> c.tokenCount() != null ? c.tokenCount() : 0).sum();
         metrics.put("totalTokens", totalTokens);
 

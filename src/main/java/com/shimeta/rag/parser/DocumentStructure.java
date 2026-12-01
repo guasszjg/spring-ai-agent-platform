@@ -154,7 +154,85 @@ public final class DocumentStructure {
         if (text == null || text.isBlank()) {
             return text;
         }
-        return markNumberedHeadings(removeTableOfContents(text), tableOfContents(text));
+        return markOutlineHeadings(markNumberedHeadings(removeTableOfContents(text), tableOfContents(text)));
+    }
+
+    /** 中文序号标题：「一、商户知识库」「十二、附录」 */
+    private static final Pattern CN_ORDINAL_HEADING = Pattern.compile("^([一二三四五六七八九十]{1,3})、[ \\t\\u3000]*(\\S.{0,38})$");
+    /** 分组标题：名称后面跟条数，如「商户-休闲娱乐（3 条）」「常见问题（共 12 项）」 */
+    private static final Pattern COUNT_HEADING = Pattern.compile(
+            "^(\\S.{0,38}?)[ \\t\\u3000]*[（(][ \\t\\u3000]*(?:共[ \\t\\u3000]*)?\\d{1,5}[ \\t\\u3000]*(?:条|项|家|个|款|种|篇|则)[ \\t\\u3000]*[）)]$");
+
+    /**
+     * 没有编号标题的文档，再认两种常见写法（主要是从表格导出的 PDF）：
+     * 「一、xxx」作为一级标题，序号要连续（允许漏一个）；单独一行的「名称（N 条）」作为下一级标题。
+     * 标题都不超过 40 字、不含句中标点；一种写法至少认出两个才采用，避免把正文里的单行误当成标题。
+     * 已经有 Markdown 标题（含刚标出的编号标题）的文本原样返回
+     */
+    static String markOutlineHeadings(String text) {
+        if (text == null || text.isBlank() || hasMarkdownHeadings(text)) {
+            return text;
+        }
+        String[] lines = text.split("\n", -1);
+        boolean[] ordinal = new boolean[lines.length];
+        boolean[] group = new boolean[lines.length];
+        int lastOrdinal = 0;
+        int ordinals = 0;
+        int groups = 0;
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i].trim();
+            if (line.isEmpty() || SENTENCE_END.matcher(line).find()) {
+                continue;
+            }
+            Matcher o = CN_ORDINAL_HEADING.matcher(line);
+            if (o.matches() && !SENTENCE_PUNCT.matcher(o.group(2)).find()) {
+                int n = chineseNumber(o.group(1));
+                boolean follows = lastOrdinal == 0 ? n >= 1 && n <= 2 : n > lastOrdinal && n <= lastOrdinal + 2;
+                if (follows) {
+                    ordinal[i] = true;
+                    lastOrdinal = n;
+                    ordinals++;
+                    continue;
+                }
+            }
+            Matcher c = COUNT_HEADING.matcher(line);
+            if (c.matches() && !SENTENCE_PUNCT.matcher(c.group(1)).find()) {
+                group[i] = true;
+                groups++;
+            }
+        }
+        boolean useOrdinal = ordinals >= 2;
+        boolean useGroup = groups >= 2;
+        if (!useOrdinal && !useGroup) {
+            return text;
+        }
+        String groupMark = useOrdinal ? "## " : "# ";
+        for (int i = 0; i < lines.length; i++) {
+            if (useOrdinal && ordinal[i]) {
+                lines[i] = "# " + lines[i].trim();
+            } else if (useGroup && group[i]) {
+                lines[i] = groupMark + lines[i].trim();
+            }
+        }
+        return String.join("\n", lines);
+    }
+
+    /** 一到九十九的中文数字；不是时返回 0 */
+    static int chineseNumber(String s) {
+        String digits = "一二三四五六七八九";
+        if (s.length() == 1) {
+            return s.equals("十") ? 10 : digits.indexOf(s) + 1;
+        }
+        int ten = s.indexOf('十');
+        if (ten < 0 || s.lastIndexOf('十') != ten) {
+            return 0;
+        }
+        int tens = ten == 0 ? 1 : digits.indexOf(s.charAt(0)) + 1;
+        int ones = ten == s.length() - 1 ? 0 : digits.indexOf(s.charAt(s.length() - 1)) + 1;
+        if (tens == 0 || (ten < s.length() - 1 && ones == 0) || ten > 1 || s.length() - ten > 2) {
+            return 0;
+        }
+        return tens * 10 + ones;
     }
 
     /** 目录里列出的章节编号 */

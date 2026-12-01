@@ -875,6 +875,7 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
         // 5. 上下文 Token 预算裁剪与动态装填 (P2 阶段 - 修复 F4 缺陷)
         ContextBudgetPruner.PruneResult pruneResult = budgetPruner.prune(topKResults, request.maxContextTokens());
         List<RetrievedChunk> finalChunks = pruneResult.prunedChunks();
+        reportBudget(request, traceCtx, topK, candidateResults.size(), topKResults, pruneResult);
 
         long latencyMs = System.currentTimeMillis() - retrievalStart;
 
@@ -907,6 +908,82 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
         }
 
         return finalChunks;
+    }
+
+    /**
+     * 召回测试传入的统计接收器：{@code extraParams} 里放一个可写的 Map，检索结束后写入 {@link #budgetStats} 的内容
+     */
+    public static final String STATS_SINK_KEY = "retrievalStatsSink";
+
+    /**
+     * Top K 到最终交给模型之间的数量变化：父块展开去重后的候选数、截到 Top K 后的数量、
+     * 因 Token 预算保留和丢掉的数量。写进调用链，召回测试也显示，避免「Top K 设了 6 却只有 4 条」看不出原因
+     */
+    static Map<String, Object> budgetStats(int topK, int candidates, List<RetrievedChunk> topKResults,
+                                           ContextBudgetPruner.PruneResult pruneResult, Integer maxContextTokens) {
+        int budget = maxContextTokens != null && maxContextTokens > 0 ? maxContextTokens : ContextBudgetPruner.DEFAULT_MAX_CONTEXT_TOKENS;
+        boolean truncated = pruneResult.prunedChunks().stream()
+                .anyMatch(c -> c.content() != null && c.content().endsWith("[按Token预算截断]"));
+        long parentExpanded = topKResults.stream()
+                .filter(c -> c.metadata() != null && Boolean.TRUE.equals(c.metadata().get("parentExpanded")))
+                .count();
+        Map<String, Object> stats = new LinkedHashMap<>();
+        stats.put("topK", topK);
+        stats.put("candidates", candidates);
+        stats.put("afterTopK", topKResults.size());
+        stats.put("kept", pruneResult.keptCount());
+        stats.put("droppedByBudget", pruneResult.droppedCount());
+        stats.put("truncated", truncated);
+        stats.put("parentExpanded", parentExpanded);
+        stats.put("budgetTokens", budget);
+        stats.put("usedTokens", pruneResult.totalTokens());
+        return stats;
+    }
+
+    /** 预算统计的一句话说明，例如「Top K 6 → 交给模型 4 条，预算不足丢掉 2 条（已用 2850 / 3000 tokens）」 */
+    public static String budgetSummaryText(Map<String, Object> stats) {
+        return budgetSummary(stats);
+    }
+
+    static String budgetSummary(Map<String, Object> s) {
+        int topK = (int) s.get("topK");
+        int afterTopK = (int) s.get("afterTopK");
+        int kept = (int) s.get("kept");
+        int dropped = (int) s.get("droppedByBudget");
+        StringBuilder sb = new StringBuilder("Top K ").append(topK).append(" → 交给模型 ").append(kept).append(" 条");
+        List<String> notes = new ArrayList<>();
+        if (afterTopK < topK) {
+            notes.add("可用片段只有 " + afterTopK + " 条");
+        }
+        if (dropped > 0) {
+            notes.add("预算不足丢掉 " + dropped + " 条");
+        }
+        if (Boolean.TRUE.equals(s.get("truncated"))) {
+            notes.add("第一条按预算截断");
+        }
+        if (!notes.isEmpty()) {
+            sb.append("，").append(String.join("，", notes));
+        }
+        return sb.append("（已用 ").append(s.get("usedTokens")).append(" / ").append(s.get("budgetTokens")).append(" tokens）").toString();
+    }
+
+    @SuppressWarnings("unchecked")
+    private void reportBudget(RetrievalRequest request, ChatTraceContext traceCtx, int topK, int candidates,
+                              List<RetrievedChunk> topKResults, ContextBudgetPruner.PruneResult pruneResult) {
+        Map<String, Object> stats = budgetStats(topK, candidates, topKResults, pruneResult, request.maxContextTokens());
+        if (traceCtx != null) {
+            int dropped = (int) stats.get("droppedByBudget");
+            // 调用链只认 ok / error / running；丢掉片段不算出错，原因写在说明里
+            traceCtx.recordInstantStep("KB_BUDGET", "上下文预算装填", "ok", budgetSummary(stats), stats);
+        }
+        Object sink = request.extraParams() != null ? request.extraParams().get(STATS_SINK_KEY) : null;
+        if (sink instanceof Map<?, ?> map) {
+            try {
+                ((Map<String, Object>) map).putAll(stats);
+            } catch (UnsupportedOperationException ignored) {
+                // 调用方传了只读 Map，不写统计
+            }
+        }
     }
 
     /**

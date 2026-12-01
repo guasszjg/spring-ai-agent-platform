@@ -69,6 +69,52 @@ class DocumentStructureTest {
     }
 
     @Test
+    void marksChineseOrdinalAndCountHeadingsFromTableExports() {
+        String text = String.join("\n",
+                "一、商户知识库",
+                "共 488 条",
+                "商户-书店（1 条）",
+                "SHOP-0170 商户-书店 前檐（L329）",
+                "商户-休闲娱乐（3 条）",
+                "SHOP-0171 商户-休闲娱乐 万象影城（L330）",
+                "二、商场知识库",
+                "商场知识-停车场（共 6 项）",
+                "您好，停车场共有 4 个入口（4 个）。",
+                "三、Agent 配套知识库（广告机智能体专属）",
+                "Agent-闲聊兜底（12 条）");
+        String marked = DocumentStructure.structure(text);
+        assertThat(marked).contains("# 一、商户知识库\n共 488 条\n## 商户-书店（1 条）\n")
+                .contains("\n## 商户-休闲娱乐（3 条）\n")
+                .contains("\n# 二、商场知识库\n## 商场知识-停车场（共 6 项）\n")
+                .contains("\n# 三、Agent 配套知识库（广告机智能体专属）\n## Agent-闲聊兜底（12 条）");
+        // 句子不算标题
+        assertThat(marked).contains("\n您好，停车场共有 4 个入口（4 个）。\n");
+    }
+
+    @Test
+    void outlineHeadingsNeedAtLeastTwoAndMustFollowOn() {
+        String single = "说明\n常见问题（3 条）\n正文。";
+        assertThat(DocumentStructure.structure(single)).isEqualTo(single);
+        // 序号接不上的不算：第一个就是「五、」
+        String jump = "五、注意事项\n正文\n六、附录";
+        assertThat(DocumentStructure.structure(jump)).doesNotContain("# 五、");
+        // 已有编号标题时不再按这两种写法标
+        String numbered = "1 概述\n正文\n2 功能\n功能列表（3 条）\n菜单列表（2 条）";
+        assertThat(DocumentStructure.structure(numbered)).contains("# 1 概述").doesNotContain("# 功能列表");
+    }
+
+    @Test
+    void parsesChineseNumbers() {
+        assertThat(DocumentStructure.chineseNumber("一")).isEqualTo(1);
+        assertThat(DocumentStructure.chineseNumber("十")).isEqualTo(10);
+        assertThat(DocumentStructure.chineseNumber("十二")).isEqualTo(12);
+        assertThat(DocumentStructure.chineseNumber("二十")).isEqualTo(20);
+        assertThat(DocumentStructure.chineseNumber("三十五")).isEqualTo(35);
+        assertThat(DocumentStructure.chineseNumber("十十")).isZero();
+        assertThat(DocumentStructure.chineseNumber("二三")).isZero();
+    }
+
+    @Test
     void leavesMarkdownAndTextWithoutHeadingsAlone() {
         String md = "# 标题\n1 系统概述\n2 功能";
         assertThat(DocumentStructure.markNumberedHeadings(md)).isEqualTo(md);

@@ -108,8 +108,9 @@ public class DocumentChunker {
             ));
         }
 
-        // 1. 先切割父块大段落
-        List<String> parentRawList = recursiveSplit(normalized, DEFAULT_PARENT_CHUNK_SIZE, DEFAULT_PARENT_CHUNK_OVERLAP, 0);
+        // 1. 先切割父块大段落：按章节标题分节，整节装进父块，一节放不下才在节内按长度切。
+        //    只按长度切时，一个分类的表头会和上一个分类的最后几条落进同一个父块，下一条却被切到别的父块
+        List<String> parentRawList = packSections(splitSections(normalized), DEFAULT_PARENT_CHUNK_SIZE, DEFAULT_PARENT_CHUNK_OVERLAP);
         List<ParentChildPiece> pieces = new ArrayList<>();
         int globalIndex = 0;
 
@@ -139,6 +140,135 @@ public class DocumentChunker {
         }
 
         return pieces;
+    }
+
+    /**
+     * 按 Markdown 标题行（PDF、Word 的章节标题在解析时已标成 Markdown 标题）把原文分成若干节，
+     * 每节从标题行开始；代码块里以 # 开头的行不算标题。拼起来与原文一致；没有标题时整篇是一节
+     */
+    static List<String> splitSections(String text) {
+        List<String> sections = new ArrayList<>();
+        boolean inFence = false;
+        int sectionStart = 0;
+        int offset = 0;
+        for (String line : text.split("\n", -1)) {
+            String trimmed = line.trim();
+            if (trimmed.startsWith("```")) {
+                inFence = !inFence;
+            } else if (!inFence && offset > sectionStart && MD_HEADING.matcher(trimmed).matches()) {
+                sections.add(text.substring(sectionStart, offset));
+                sectionStart = offset;
+            }
+            offset += line.length() + 1;
+        }
+        sections.add(text.substring(sectionStart));
+        // 只有标题、没有正文的节（如「# 2 商场知识」后面紧跟「## 2.1 停车场」）并进下一节，
+        // 否则它可能单独成为一个只有标题的父块，或者挂在上一个父块的末尾
+        List<String> merged = new ArrayList<>();
+        StringBuilder pending = new StringBuilder();
+        for (String section : sections) {
+            pending.append(section);
+            if (!headingsOnly(section)) {
+                merged.add(pending.toString());
+                pending.setLength(0);
+            }
+        }
+        if (!pending.isEmpty()) {
+            merged.add(pending.toString());
+        }
+        return merged;
+    }
+
+    private static boolean headingsOnly(String section) {
+        for (String line : section.split("\n")) {
+            String trimmed = line.trim();
+            if (!trimmed.isEmpty() && !MD_HEADING.matcher(trimmed).matches()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * 把相邻的整节依次装进父块：装得下就和前面的节放在一起，装不下就另起一个父块；
+     * 一节本身超过父块大小时，这一节单独按长度切。父块不会从一节的中间开始
+     */
+    private List<String> packSections(List<String> sections, int targetSize, int overlap) {
+        List<String> parents = new ArrayList<>();
+        // 按原文拼接（保留节之间原有的换行），切片内容才能在原文里定位到，用于计算上下文标题
+        StringBuilder current = new StringBuilder();
+        // 当前父块里最后一节的起点：这一节很短（如「# 二、商场知识库 共 49 条」）时，跟着下一节走
+        int lastStart = 0;
+        for (String section : sections) {
+            String trimmed = section.strip();
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+            if (trimmed.length() > targetSize) {
+                String lastPart = current.substring(lastStart);
+                if (!lastPart.isBlank() && lastPart.strip().length() <= SHORT_PIECE) {
+                    trimmed = (lastPart + section).strip();
+                    current.setLength(lastStart);
+                }
+                flush(parents, current);
+                lastStart = 0;
+                List<String> pieces = recursiveSplit(trimmed, targetSize, overlap, 0);
+                // 没有标题的文档（只有一节）保持原来的切法
+                parents.addAll(sections.size() > 1 ? mergeShortTail(pieces, targetSize) : pieces);
+                continue;
+            }
+            if (current.toString().strip().length() + 1 + trimmed.length() > targetSize) {
+                String lastPart = current.substring(lastStart);
+                boolean carry = !lastPart.isBlank() && lastPart.strip().length() <= SHORT_PIECE
+                        && lastPart.strip().length() + 1 + trimmed.length() <= targetSize + SHORT_PIECE;
+                current.setLength(carry ? lastStart : current.length());
+                flush(parents, current);
+                current.append(carry ? lastPart : "");
+            }
+            lastStart = current.length();
+            current.append(section);
+        }
+        flush(parents, current);
+        return parents;
+    }
+
+    /** 短于这个长度的一段不单独成为父块：节前的短引导并进这一节，节尾切剩的一小截并回前一块 */
+    static final int SHORT_PIECE = 150;
+
+    /**
+     * 一节按长度切完后，切出来的一小截（常是一条记录被换页或换行截断的结尾）并回前一块，
+     * 前一块最多因此超出 {@value #SHORT_PIECE} 字
+     */
+    private static List<String> mergeShortTail(List<String> pieces, int targetSize) {
+        List<String> merged = new ArrayList<>();
+        for (String piece : pieces) {
+            String trimmed = piece.strip();
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+            int last = merged.size() - 1;
+            if (last >= 0 && trimmed.length() <= SHORT_PIECE
+                    && merged.get(last).length() + 1 + trimmed.length() <= targetSize + SHORT_PIECE) {
+                merged.set(last, merged.get(last) + "\n" + trimmed);
+            } else {
+                merged.add(piece);
+            }
+        }
+        // 一节开头就是一小截（如标题和「共 49 条」后面紧跟换页）时，并到后一块的前面
+        if (merged.size() > 1 && merged.get(0).strip().length() <= SHORT_PIECE
+                && merged.get(0).length() + 1 + merged.get(1).length() <= targetSize + SHORT_PIECE) {
+            merged.set(1, merged.get(0) + "\n" + merged.get(1));
+            merged.remove(0);
+        }
+        return merged;
+    }
+
+    private static void flush(List<String> parents, StringBuilder current) {
+        String parent = current.toString().strip();
+        if (!parent.isEmpty()) {
+            parents.add(parent);
+        }
+        current.setLength(0);
     }
 
     /** 上下文标题最多带几级章节（只取最深的几级） */
