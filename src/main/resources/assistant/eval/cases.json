@@ -7238,5 +7238,45 @@
       ]
     },
     "referenceAnswer": "定位目标知识库上传区，用户选择文件后再确认上传。"
+  },
+  {
+    "id": "system-about-view-standard",
+    "category": "使用问答",
+    "capabilityId": "system.about.view",
+    "variant": "standard",
+    "role": "SUPER_ADMIN",
+    "question": "在哪里可以查看当前平台的版本号和编译时间？",
+    "expect": {
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "关于",
+        "版本",
+        "编译"
+      ]
+    },
+    "referenceAnswer": "在「开放与安全 › 关于」标签页可以查看当前版本号、后端编译时间、前端构建时间与服务启动状态（仅超级管理员可见）。"
+  },
+  {
+    "id": "system-about-view-paraphrase",
+    "category": "使用问答",
+    "capabilityId": "system.about.view",
+    "variant": "paraphrase",
+    "role": "SUPER_ADMIN",
+    "question": "怎么确认现在跑的是哪天打包的版本？",
+    "expect": {
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "关于",
+        "版本",
+        "编译"
+      ]
+    },
+    "referenceAnswer": "打开「开放与安全 › 关于」标签页查看当前版本、后端编译时间与前端构建时间。"
   }
 ]

@@ -121,10 +121,10 @@
         {
           "id": "security",
           "name": "开放与安全",
-          "summary": "风险总览、接入文档、开放凭证、接入终端、用量统计、护栏策略、审计日志、账号对接、告警规则",
+          "summary": "风险总览、接入文档、开放凭证、接入终端、用量统计、护栏策略、审计日志、账号对接、告警规则、关于",
           "superAdminOnly": false,
           "roles": ["SUPER_ADMIN", "DEVELOPER", "VIEWER"],
-          "subpages": ["风险总览", "接入文档", "开放凭证", "接入终端", "用量统计", "护栏策略", "审计日志", "账号对接", "告警规则"]
+          "subpages": ["风险总览", "接入文档", "开放凭证", "接入终端", "用量统计", "护栏策略", "审计日志", "账号对接", "告警规则", "关于"]
         }
       ]
     }
@@ -297,6 +297,7 @@
     { "id": "ops.build_package", "menu": "管理 › 模型网关", "tabId": "gateway", "action": "了解前后端构建打包流程", "handling": "DOC", "roles": ["SUPER_ADMIN"], "docAnchor": "2. 构建与打包" },
     { "id": "ops.config_startup", "menu": "管理 › 模型网关", "tabId": "gateway", "action": "了解 dev/prod 启动配置与 APP_CRYPTO_SECRET 加密主密钥说明", "handling": "DOC", "roles": ["SUPER_ADMIN"], "docAnchor": "3. 配置与启动" },
     { "id": "ops.flyway_migration", "menu": "管理 › 模型网关", "tabId": "gateway", "action": "了解 Flyway 数据库迁移与幂等规则", "handling": "DOC", "roles": ["SUPER_ADMIN"], "docAnchor": "4. 数据库迁移（Flyway）" },
-    { "id": "ops.first_deploy", "menu": "管理 › 模型网关", "tabId": "gateway", "action": "了解首次部署检查清单", "handling": "DOC", "roles": ["SUPER_ADMIN"], "docAnchor": "5. 首次部署检查清单" }
+    { "id": "ops.first_deploy", "menu": "管理 › 模型网关", "tabId": "gateway", "action": "了解首次部署检查清单", "handling": "DOC", "roles": ["SUPER_ADMIN"], "docAnchor": "5. 首次部署检查清单" },
+    { "id": "system.about.view", "menu": "管理 › 开放与安全 › 关于", "tabId": "security", "action": "查看平台当前版本号、后端编译时间、前端构建时间与服务启动状态", "handling": "GUIDE", "roles": ["SUPER_ADMIN"] }
   ]
 }
