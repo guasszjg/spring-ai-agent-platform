@@ -62,6 +62,17 @@ public class KnowledgeFaq {
 
     private Boolean enabled = true;
 
+    public static final String INDEX_INDEXED = "INDEXED";
+    public static final String INDEX_PENDING = "PENDING";
+    public static final String INDEX_FAILED = "FAILED";
+
+    /** 向量索引状态：INDEXED 已建 / PENDING 等待后台建（批量导入）/ FAILED 失败，原因见 indexError */
+    @Column(length = 16, nullable = false)
+    private String indexStatus = INDEX_INDEXED;
+
+    @Column(length = 300)
+    private String indexError;
+
     private Long hitCount = 0L;
 
     private LocalDateTime createdAt;
@@ -84,6 +95,9 @@ public class KnowledgeFaq {
         }
         if (this.hitCount == null) {
             this.hitCount = 0L;
+        }
+        if (this.indexStatus == null || this.indexStatus.isBlank()) {
+            this.indexStatus = INDEX_INDEXED;
         }
         LocalDateTime now = LocalDateTime.now();
         this.createdAt = now;
@@ -184,6 +198,35 @@ public class KnowledgeFaq {
 
     public void setEnabled(Boolean enabled) {
         this.enabled = enabled;
+    }
+
+    public String getIndexStatus() {
+        return indexStatus;
+    }
+
+    public void setIndexStatus(String indexStatus) {
+        this.indexStatus = indexStatus;
+    }
+
+    public String getIndexError() {
+        return indexError;
+    }
+
+    public void setIndexError(String indexError) {
+        this.indexError = indexError;
+    }
+
+    /** 标记已建索引，清除失败原因 */
+    public void markIndexed() {
+        this.indexStatus = INDEX_INDEXED;
+        this.indexError = null;
+    }
+
+    /** 标记建索引失败，原因截断到 300 字 */
+    public void markIndexFailed(String reason) {
+        this.indexStatus = INDEX_FAILED;
+        String r = reason == null || reason.isBlank() ? "未知错误" : reason.trim();
+        this.indexError = r.length() > 300 ? r.substring(0, 300) : r;
     }
 
     public Long getHitCount() {

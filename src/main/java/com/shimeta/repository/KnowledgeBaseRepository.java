@@ -17,6 +17,11 @@ public interface KnowledgeBaseRepository extends JpaRepository<KnowledgeBase, St
 
     Optional<KnowledgeBase> findByExternalDatasetId(String externalDatasetId);
 
+    /** 行锁：同一知识库的 FAQ 批量导入串行执行，避免并发导入时查重失效 */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT k FROM KnowledgeBase k WHERE k.id = :id")
+    Optional<KnowledgeBase> findForUpdate(@Param("id") String id);
+
     List<KnowledgeBase> findByProvider(String provider);
 
     @Modifying

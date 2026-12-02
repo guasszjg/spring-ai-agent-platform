@@ -141,7 +141,7 @@ public class DocumentParsingService {
     }
 
     /** 按 RFC 4180 规则切分：引号内的分隔符与换行属于字段内容，"" 表示一个引号；忽略全空行 */
-    static List<List<String>> splitDelimited(String content, char delimiter) {
+    public static List<List<String>> splitDelimited(String content, char delimiter) {
         List<List<String>> rows = new ArrayList<>();
         List<String> row = new ArrayList<>();
         StringBuilder field = new StringBuilder();
@@ -698,7 +698,7 @@ public class DocumentParsingService {
      * 文本解码：识别 BOM；无 BOM 时先按 UTF-8 严格解码，含非法 UTF-8 字节时按 GB18030（兼容 GBK/GB2312）解码。
      * 注意 new String(bytes, UTF_8) 遇到非法字节不会抛异常而是替换为 \uFFFD，因此必须用严格模式的解码器判断。
      */
-    static String decodeBestEffort(byte[] bytes) {
+    public static String decodeBestEffort(byte[] bytes) {
         if (bytes.length >= 3 && (bytes[0] & 0xFF) == 0xEF && (bytes[1] & 0xFF) == 0xBB && (bytes[2] & 0xFF) == 0xBF) {
             return new String(bytes, 3, bytes.length - 3, StandardCharsets.UTF_8);
         }

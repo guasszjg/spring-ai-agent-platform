@@ -37,6 +37,27 @@ public interface KnowledgeFaqRepository extends JpaRepository<KnowledgeFaq, Stri
 
     Optional<KnowledgeFaq> findByExternalDocId(String externalDocId);
 
+    /** 导出：在列表筛选的基础上可以按索引状态过滤（例如只导出建索引失败的） */
+    @Query("SELECT f FROM KnowledgeFaq f WHERE f.knowledgeBaseId = :kbId AND " +
+           "(:keyword IS NULL OR :keyword = '' OR LOWER(f.question) LIKE LOWER(CONCAT('%', :keyword, '%')) OR LOWER(f.answer) LIKE LOWER(CONCAT('%', :keyword, '%'))) AND " +
+           "(:category IS NULL OR :category = '' OR :category = '全部' OR f.category = :category) AND " +
+           "(:indexStatus IS NULL OR :indexStatus = '' OR f.indexStatus = :indexStatus)")
+    Page<KnowledgeFaq> searchForExport(@Param("kbId") String kbId,
+                                       @Param("keyword") String keyword,
+                                       @Param("category") String category,
+                                       @Param("indexStatus") String indexStatus,
+                                       Pageable pageable);
+
+    List<KnowledgeFaq> findByKnowledgeBaseIdAndIdIn(String knowledgeBaseId, java.util.Collection<String> ids);
+
+    @Query("SELECT f.id FROM KnowledgeFaq f WHERE f.knowledgeBaseId = :kbId AND f.indexStatus = :status ORDER BY f.createdAt ASC, f.id ASC")
+    List<String> findIdsByIndexStatus(@Param("kbId") String kbId, @Param("status") String status, Pageable pageable);
+
+    @Query("SELECT DISTINCT f.knowledgeBaseId FROM KnowledgeFaq f WHERE f.indexStatus = :status")
+    List<String> findKnowledgeBaseIdsByIndexStatus(@Param("status") String status);
+
+    long countByKnowledgeBaseIdAndIndexStatus(String knowledgeBaseId, String indexStatus);
+
     long countByKnowledgeBaseId(String knowledgeBaseId);
 
     void deleteByKnowledgeBaseId(String knowledgeBaseId);

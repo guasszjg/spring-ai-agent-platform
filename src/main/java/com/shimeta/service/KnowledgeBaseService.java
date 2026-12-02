@@ -396,6 +396,12 @@ public class KnowledgeBaseService {
     }
 
     /** 修改知识库内容或产生费用的操作要有管理权限，只能查看的用户不行 */
+    public void requireViewable(KnowledgeBase kb, CurrentActor actor) {
+        if (actor == null || !resourceAuthorizationService.canViewKnowledgeBase(actor, kb)) {
+            throw new IllegalStateException("权限不足：您无权查看该知识库");
+        }
+    }
+
     public KnowledgeBase requireManageable(String id, CurrentActor actor) {
         KnowledgeBase kb = knowledgeBaseRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("知识库不存在: " + id));
@@ -1606,9 +1612,11 @@ public class KnowledgeBaseService {
                 );
                 if (difyDoc != null) {
                     faq.setExternalDocId(difyDoc.getId());
+                    faq.markIndexed();
                 }
             } catch (Exception e) {
                 log.warn("FAQ 同步至 Dify RAG 失败 (已保存至本地): {}", e.getMessage());
+                faq.markIndexFailed(e.getMessage());
             }
         }
 
@@ -1684,18 +1692,19 @@ public class KnowledgeBaseService {
         if (kb.getExternalDatasetId() != null) {
             try {
                 KnowledgeBaseProvider provider = resolveProvider(kb.getProvider());
-                DifyDocumentDto difyDoc = provider.syncFaqDocument(
-                        kb.getExternalDatasetId(),
-                        faq.getExternalDocId(),
-                        faq.getQuestion(),
-                        faq.getAnswer(),
-                        faq.getCategory()
-                );
+                // 自建知识库按 FAQ 的启用状态写切片，停用的 FAQ 不参与检索
+                DifyDocumentDto difyDoc = provider instanceof SpringAiKnowledgeBaseProvider springAi
+                        ? springAi.syncFaqDocument(kb.getExternalDatasetId(), faq.getExternalDocId(), faq.getQuestion(),
+                                faq.getAnswer(), faq.getCategory(), !Boolean.FALSE.equals(faq.getEnabled()), null)
+                        : provider.syncFaqDocument(kb.getExternalDatasetId(), faq.getExternalDocId(), faq.getQuestion(),
+                                faq.getAnswer(), faq.getCategory());
                 if (difyDoc != null) {
                     faq.setExternalDocId(difyDoc.getId());
+                    faq.markIndexed();
                 }
             } catch (Exception e) {
                 log.warn("更新 FAQ 同步至 Dify 警告: {}", e.getMessage());
+                faq.markIndexFailed(e.getMessage());
             }
         }
 
@@ -1716,7 +1725,38 @@ public class KnowledgeBaseService {
         DifyDocumentDto indexed = provider.syncFaqDocument(kb.getExternalDatasetId(), faq.getExternalDocId(),
                 faq.getQuestion(), faq.getAnswer(), faq.getCategory(), !Boolean.FALSE.equals(faq.getEnabled()), embeddingConfig);
         faq.setExternalDocId(indexed.getId());
+        faq.markIndexed();
         return true;
+    }
+
+    /**
+     * 给一条等待建索引的 FAQ（批量导入、批量改分类、重试）建索引，成功后标为已建。
+     * 失败时抛出异常、本事务回滚，由调用方另开事务调用 {@link #markFaqIndexFailed} 记录原因。
+     *
+     * @return false 表示 FAQ 已不存在、不属于该知识库，或者已经不是等待状态（例如被重建索引处理过）
+     */
+    @Transactional
+    public boolean indexPendingFaq(String knowledgeBaseId, String faqId, EmbeddingConfig embeddingConfig) {
+        KnowledgeFaq faq = faqRepository.findForUpdate(faqId).orElse(null);
+        if (faq == null || !knowledgeBaseId.equals(faq.getKnowledgeBaseId())
+                || !KnowledgeFaq.INDEX_PENDING.equals(faq.getIndexStatus())) {
+            return false;
+        }
+        KnowledgeBase kb = knowledgeBaseRepository.findById(knowledgeBaseId).orElse(null);
+        if (kb == null) {
+            return false;
+        }
+        return rebuildFaqIndex(kb, faqId, embeddingConfig);
+    }
+
+    @Transactional
+    public void markFaqIndexFailed(String faqId, String reason) {
+        faqRepository.findById(faqId).ifPresent(faq -> {
+            if (KnowledgeFaq.INDEX_PENDING.equals(faq.getIndexStatus())) {
+                faq.markIndexFailed(reason);
+                faqRepository.save(faq);
+            }
+        });
     }
 
     @Transactional

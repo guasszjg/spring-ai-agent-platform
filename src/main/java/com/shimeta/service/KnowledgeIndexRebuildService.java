@@ -79,6 +79,12 @@ public class KnowledgeIndexRebuildService {
         return statuses.getOrDefault(kbId, Status.idle());
     }
 
+    /** 这个知识库是否正在重建索引；FAQ 后台建索引据此避让 */
+    public boolean isRunning(String kbId) {
+        Status s = statuses.get(kbId);
+        return s != null && RUNNING.equals(s.state());
+    }
+
     /** 开始重建；已经在重建时直接返回当前进度 */
     public synchronized Status start(String kbId, CurrentActor actor) {
         KnowledgeBase kb = knowledgeBaseService.requireManageable(kbId, actor);

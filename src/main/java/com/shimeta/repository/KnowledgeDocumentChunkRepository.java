@@ -50,6 +50,11 @@ public interface KnowledgeDocumentChunkRepository extends JpaRepository<Knowledg
     @Query("DELETE FROM KnowledgeDocumentChunk c WHERE c.faqId = :faqId")
     void deleteByFaqId(@Param("faqId") String faqId);
 
+    /** FAQ 批量启用 / 停用：只改切片的启用状态，不重新向量化 */
+    @Modifying
+    @Query("UPDATE KnowledgeDocumentChunk c SET c.enabled = :enabled WHERE c.faqId = :faqId")
+    int updateEnabledByFaqId(@Param("faqId") String faqId, @Param("enabled") boolean enabled);
+
     @Modifying
     @Query("DELETE FROM KnowledgeDocumentChunk c WHERE c.knowledgeBaseId = :knowledgeBaseId")
     void deleteByKnowledgeBaseId(@Param("knowledgeBaseId") String knowledgeBaseId);
