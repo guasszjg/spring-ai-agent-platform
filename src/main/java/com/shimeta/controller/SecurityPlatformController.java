@@ -307,12 +307,20 @@ public class SecurityPlatformController {
     @GetMapping("/usage/summary")
     public ResponseEntity<ApiResponse<Map<String, Object>>> usageSummary(
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(required = false) String agentId,
+            @RequestParam(required = false) String clientType,
+            @RequestParam(required = false) String clientKeyword) {
         CurrentActor actor = CurrentActor.get();
         String ownerId = (actor != null && !actor.isSuperAdmin()) ? actor.getUserId() : null;
         LocalDate endDate = to != null ? to : LocalDate.now();
         LocalDate startDate = from != null ? from : endDate.minusDays(30);
-        Map<String, Object> summary = usageRecorder.getSummary(ownerId, startDate, endDate);
+        if (startDate.isAfter(endDate)) {
+            LocalDate tmp = startDate;
+            startDate = endDate;
+            endDate = tmp;
+        }
+        Map<String, Object> summary = usageRecorder.getSummary(ownerId, startDate, endDate, agentId, clientType, clientKeyword);
         summary.put("from", startDate.toString());
         summary.put("to", endDate.toString());
         return ResponseEntity.ok(ApiResponse.ok(summary));
@@ -321,27 +329,46 @@ public class SecurityPlatformController {
     @GetMapping("/usage/daily")
     public ResponseEntity<ApiResponse<List<UsageDaily>>> usageDaily(
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(required = false) String agentId,
+            @RequestParam(required = false) String clientType,
+            @RequestParam(required = false) String clientKeyword) {
         CurrentActor actor = CurrentActor.get();
         String ownerId = (actor != null && !actor.isSuperAdmin()) ? actor.getUserId() : null;
         LocalDate endDate = to != null ? to : LocalDate.now();
         LocalDate startDate = from != null ? from : endDate.minusDays(30);
-        List<UsageDaily> list = usageRecorder.getDailyList(ownerId, startDate, endDate);
+        if (startDate.isAfter(endDate)) {
+            LocalDate tmp = startDate;
+            startDate = endDate;
+            endDate = tmp;
+        }
+        List<UsageDaily> list = usageRecorder.getDailyList(ownerId, startDate, endDate, agentId, clientType, clientKeyword);
         return ResponseEntity.ok(ApiResponse.ok(list));
     }
 
     @GetMapping("/usage/logs")
     public ResponseEntity<ApiResponse<PageResult<OpenApiCallLog>>> usageLogs(
             @RequestParam(defaultValue = "1") int page,
-            @RequestParam(defaultValue = "10") int size) {
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(required = false) String agentId,
+            @RequestParam(required = false) String clientType,
+            @RequestParam(required = false) String clientKeyword) {
         CurrentActor actor = CurrentActor.get();
+        String ownerId = (actor != null && !actor.isSuperAdmin()) ? actor.getUserId() : null;
         int pageNum = Math.max(page, 1);
         int pageSize = Math.min(Math.max(size, 1), 100);
-        PageRequest pr = PageRequest.of(pageNum - 1, pageSize);
-        Page<OpenApiCallLog> result = (actor != null && actor.isSuperAdmin())
-                ? openApiCallLogRepository.findAllByOrderByTsDesc(pr)
-                : openApiCallLogRepository.findByOwnerIdOrderByTsDesc(actor != null ? actor.getUserId() : "", pr);
-        return ResponseEntity.ok(ApiResponse.ok(new PageResult<>(result.getContent(), result.getTotalElements(), pageNum, pageSize)));
+        LocalDate startDate = from;
+        LocalDate endDate = to;
+        if (startDate != null && endDate != null && startDate.isAfter(endDate)) {
+            LocalDate tmp = startDate;
+            startDate = endDate;
+            endDate = tmp;
+        }
+        PageResult<OpenApiCallLog> pageResult = usageRecorder.getCallLogs(
+                ownerId, startDate, endDate, agentId, clientType, clientKeyword, pageNum, pageSize);
+        return ResponseEntity.ok(ApiResponse.ok(pageResult));
     }
     @GetMapping("/alerts/rules")
     public ResponseEntity<ApiResponse<List<AlertRule>>> listAlertRules() {
