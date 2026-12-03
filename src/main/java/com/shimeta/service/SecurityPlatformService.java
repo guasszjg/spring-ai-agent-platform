@@ -138,7 +138,12 @@ public class SecurityPlatformService {
         entity.setAgentScope(incoming.getAgentScope());
         entity.setRateLimitRpm(incoming.getRateLimitRpm());
         entity.setDailyTokenQuota(incoming.getDailyTokenQuota());
-        entity.setStatus(incoming.getStatus() != null ? incoming.getStatus() : "ACTIVE");
+        // 编辑已有终端时没传状态就保持原状态：否则编辑一台待审批或已停用的终端会被悄悄启用
+        if (incoming.getStatus() != null) {
+            entity.setStatus(incoming.getStatus());
+        } else if (entity.getStatus() == null || entity.getCreatedAt() == null) {
+            entity.setStatus("ACTIVE");
+        }
         entity.setExpiresAt(incoming.getExpiresAt());
         entity.setAttributes(incoming.getAttributes());
         ClientCredential saved = clientRepository.save(entity);

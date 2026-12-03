@@ -49,6 +49,12 @@ public class SecurityPlatformController {
     private final UsageRecorder usageRecorder;
     private final OpenApiCallLogRepository openApiCallLogRepository;
     private final AlertService alertService;
+    private com.shimeta.service.ClientControlsService clientControlsService;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setClientControlsService(com.shimeta.service.ClientControlsService clientControlsService) {
+        this.clientControlsService = clientControlsService;
+    }
 
     public SecurityPlatformController(SecurityPlatformService securityPlatformService,
                                       IdentitySyncService identitySyncService,
@@ -112,6 +118,29 @@ public class SecurityPlatformController {
     public ResponseEntity<ApiResponse<ClientCredential>> clientStatus(@PathVariable String id, @RequestBody Map<String, String> body) {
         try {
             return ResponseEntity.ok(ApiResponse.ok(securityPlatformService.updateClientStatus(id, body.get("status"), CurrentActor.get())));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(e.getMessage()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
+        }
+    }
+
+    @PutMapping("/clients/{id}/controls")
+    public ResponseEntity<ApiResponse<ClientCredential>> clientControls(@PathVariable String id,
+                                                                        @RequestBody com.shimeta.service.ClientControlsService.ClientControls body) {
+        try {
+            return ResponseEntity.ok(ApiResponse.ok("设备管控已保存", clientControlsService.update(id, body, CurrentActor.get())));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(e.getMessage()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
+        }
+    }
+
+    @PostMapping("/clients/{id}/controls/reset-calls")
+    public ResponseEntity<ApiResponse<ClientCredential>> resetClientCalls(@PathVariable String id) {
+        try {
+            return ResponseEntity.ok(ApiResponse.ok("已用次数已清零", clientControlsService.resetCalls(id, CurrentActor.get())));
         } catch (IllegalStateException e) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(e.getMessage()));
         } catch (IllegalArgumentException e) {

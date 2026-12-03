@@ -57,6 +57,13 @@ public class OpenChatService {
         this.platformSettingService = platformSettingService;
     }
 
+    private TerminalControlService terminalControlService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setTerminalControlService(TerminalControlService terminalControlService) {
+        this.terminalControlService = terminalControlService;
+    }
+
     public OpenChatService(AgentRepository agentRepository,
                            AiChatService aiChatService,
                            ResourceAuthorizationService authorizationService,
@@ -125,6 +132,15 @@ public class OpenChatService {
             return error(HttpStatus.FORBIDDEN, "kill_switch", "该开发者的开放调用已被紧急停用");
         }
 
+        // 接入终端的设备管控：单次输入上限（在护栏策略的上限之外再收紧）
+        com.shimeta.model.ClientCredential client = ctx.getClient();
+        String terminalInputError = terminalControlService != null ? terminalControlService.checkInput(client, request.getMessage()) : null;
+        if (terminalInputError != null) {
+            auditRecorder.record("chat.denied", "CLIENT", client.getId(), "DENIED", "input_too_long", "MEDIUM", terminalInputError);
+            usageRecorder.record("chat", agent.getId(), request.getConversationId(), 422, "input_too_long", 0, 0, 0, null);
+            return error(HttpStatus.UNPROCESSABLE_ENTITY, "input_too_long", terminalInputError);
+        }
+
         InputGuardResult inputCheck = contentGuardService.inspectInput(policy, request.getMessage());
         if (inputCheck.isBlocked()) {
             auditRecorder.record("chat.denied", "AGENT", agent.getId(), "DENIED", inputCheck.getReasonCode(), "HIGH", inputCheck.getMatchedTerm());
@@ -159,11 +175,24 @@ public class OpenChatService {
             return error(HttpStatus.BAD_REQUEST, "invalid_inputs", e.getMessage());
         }
 
+        // 接入终端的设备管控：累计对话次数。所有校验通过、即将调用模型时才占用一次，没拿到回答时退还
+        if (client != null && terminalControlService != null && !terminalControlService.reserveChatCall(client)) {
+            String msg = TerminalControlService.limitExceededMessage(client);
+            auditRecorder.record("chat.denied", "CLIENT", client.getId(), "DENIED", "call_limit_exceeded", "MEDIUM", msg);
+            usageRecorder.record("chat", agent.getId(), request.getConversationId(), 429, "call_limit_exceeded", 0, 0, 0, null);
+            return error(HttpStatus.TOO_MANY_REQUESTS, "call_limit_exceeded", msg);
+        }
+        Runnable releaseCall = () -> {
+            if (client != null && terminalControlService != null) {
+                terminalControlService.releaseChatCall(client);
+            }
+        };
+
         // FAQ 附图返回完整网址，广告机等终端拿到后可以直接显示
         String publicBaseUrl = publicUrlResolver.baseUrl(httpRequest);
         boolean streaming = "streaming".equalsIgnoreCase(request.getResponseMode());
         if (streaming) {
-            return stream(chatReq, agent, policy, publicBaseUrl, onCompleted);
+            return stream(chatReq, agent, policy, publicBaseUrl, onCompleted, releaseCall);
         }
         try {
             ChatResponse chatResp = aiChatService.chat(chatReq);
@@ -201,11 +230,14 @@ public class OpenChatService {
                     chatResp.getModel() != null ? chatResp.getModel() : agent.getModelName());
             return ResponseEntity.ok(ApiResponse.ok("success", data));
         } catch (AiChatService.ModelCallException e) {
+            releaseCall.run();
             // 模型调用失败：带上具体原因，和权限、依赖类的拒绝区分开
             return error(HttpStatus.BAD_GATEWAY, "upstream_error", e.getMessage());
         } catch (IllegalStateException e) {
+            releaseCall.run();
             return error(HttpStatus.FORBIDDEN, "dependency_invalid", e.getMessage());
         } catch (Exception e) {
+            releaseCall.run();
             log.error("Open chat error: {}", e.getMessage(), e);
             return error(HttpStatus.INTERNAL_SERVER_ERROR, "upstream_error", "模型调用失败");
         }
@@ -232,7 +264,7 @@ public class OpenChatService {
     }
 
     private Object stream(ChatRequest chatReq, Agent agent, GuardrailPolicy policy, String publicBaseUrl,
-                          java.util.function.Consumer<ChatResponse> onCompleted) {
+                          java.util.function.Consumer<ChatResponse> onCompleted, Runnable releaseCall) {
         SseEmitter emitter = new SseEmitter(180_000L);
         // 流式在后台线程执行：带上本次开放调用的上下文，用量、配额与审计才能记到对应的凭证和终端上
         OpenApiContext ctx = OpenApiContext.get();
@@ -278,6 +310,7 @@ public class OpenChatService {
                         chatResp.getModel() != null ? chatResp.getModel() : agent.getModelName());
             } catch (Exception e) {
                 log.error("Open SSE error: {}", e.getMessage(), e);
+                releaseCall.run();
                 writer.fail();
             } finally {
                 OpenApiContext.clear();

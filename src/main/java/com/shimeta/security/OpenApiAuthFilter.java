@@ -182,6 +182,15 @@ public class OpenApiAuthFilter extends OncePerRequestFilter {
                             auditRecorder.record("client.inactive", "CLIENT", client.getClientId(), "WARNING", "CLIENT_INACTIVE", "LOW", "LOG_ONLY 模式检测到未启用终端: " + client.getStatus());
                         }
                     } else {
+                        // 设备管控：终端自己的允许调用时段（和护栏策略的时段同时生效）
+                        if (!GuardrailPolicyService.isWithinHours(client.getAllowedHours(), java.time.LocalTime.now())) {
+                            auditRecorder.record("client.outside_hours", "CLIENT", client.getId(), "DENIED", "outside_allowed_hours", "LOW",
+                                    "终端允许时段: " + client.getAllowedHours());
+                            write(response, 403, "outside_allowed_hours",
+                                    "当前时间不在该接入终端允许的调用时段内 (" + client.getAllowedHours() + ")", requestId);
+                            cleanup();
+                            return;
+                        }
                         client.setLastSeenAt(LocalDateTime.now());
                         client.setLastSeenIp(ip);
                         clientRepository.save(client);

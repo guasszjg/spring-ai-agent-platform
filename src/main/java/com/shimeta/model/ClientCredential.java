@@ -54,6 +54,28 @@ public class ClientCredential {
     @Column(name = "daily_token_quota")
     private Long dailyTokenQuota;
 
+    /** 设备管控：单次输入最大字符数，为空跟随护栏策略 */
+    @Column(name = "max_input_chars")
+    private Integer maxInputChars;
+
+    /** 设备管控：允许调用时段 HH:mm-HH:mm，为空不限；和护栏策略的时段同时生效 */
+    @Column(name = "allowed_hours", length = 32)
+    private String allowedHours;
+
+    /** 设备管控：累计对话次数上限，为空不限 */
+    @Column(name = "chat_call_limit")
+    private Long chatCallLimit;
+
+    /**
+     * 已用对话次数。只由 {@code ClientCredentialRepository} 的计数语句原子增减，实体保存时不写这一列，
+     * 避免鉴权时更新「最近活跃」把并发请求刚加上的次数覆盖掉
+     */
+    @Column(name = "chat_calls_used", insertable = false, updatable = false)
+    private Long chatCallsUsed;
+
+    @Column(name = "chat_calls_reset_at", insertable = false, updatable = false)
+    private LocalDateTime chatCallsResetAt;
+
     @Column(length = 16)
     private String status = "ACTIVE";
 
@@ -115,6 +137,16 @@ public class ClientCredential {
     public void setRateLimitRpm(Integer rateLimitRpm) { this.rateLimitRpm = rateLimitRpm; }
     public Long getDailyTokenQuota() { return dailyTokenQuota; }
     public void setDailyTokenQuota(Long dailyTokenQuota) { this.dailyTokenQuota = dailyTokenQuota; }
+    public Integer getMaxInputChars() { return maxInputChars; }
+    public void setMaxInputChars(Integer maxInputChars) { this.maxInputChars = maxInputChars; }
+    public String getAllowedHours() { return allowedHours; }
+    public void setAllowedHours(String allowedHours) { this.allowedHours = allowedHours; }
+    public Long getChatCallLimit() { return chatCallLimit; }
+    public void setChatCallLimit(Long chatCallLimit) { this.chatCallLimit = chatCallLimit; }
+    public Long getChatCallsUsed() { return chatCallsUsed != null ? chatCallsUsed : 0L; }
+    public void setChatCallsUsed(Long chatCallsUsed) { this.chatCallsUsed = chatCallsUsed; }
+    public LocalDateTime getChatCallsResetAt() { return chatCallsResetAt; }
+    public void setChatCallsResetAt(LocalDateTime chatCallsResetAt) { this.chatCallsResetAt = chatCallsResetAt; }
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
     public LocalDateTime getExpiresAt() { return expiresAt; }

@@ -68,7 +68,16 @@ public class GuardrailPolicyService {
 
     public boolean isWithinAllowedHours(GuardrailPolicy policy) {
         if (policy == null) return true;
-        String hours = policy.getAllowedHours();
+        return isWithinHours(policy.getAllowedHours(), LocalTime.now());
+    }
+
+    /** 时段格式是否正确（HH:mm-HH:mm）；为空视为正确（不限） */
+    public static boolean isValidHours(String hours) {
+        return hours == null || hours.isBlank() || HOURS_PATTERN.matcher(hours.trim()).matches();
+    }
+
+    /** 当前时间是否在 HH:mm-HH:mm 时段内（支持跨午夜，如 22:00-06:00）；为空或格式不对时放行。接入终端的设备管控也用它 */
+    public static boolean isWithinHours(String hours, LocalTime now) {
         if (hours == null || hours.isBlank()) {
             return true;
         }
@@ -80,7 +89,6 @@ public class GuardrailPolicyService {
             String[] parts = hours.split("-");
             LocalTime start = LocalTime.parse(parts[0], TIME_FMT);
             LocalTime end = LocalTime.parse(parts[1], TIME_FMT);
-            LocalTime now = LocalTime.now();
             if (start.isBefore(end)) {
                 return !now.isBefore(start) && !now.isAfter(end);
             } else {
@@ -88,7 +96,6 @@ public class GuardrailPolicyService {
                 return !now.isBefore(start) || !now.isAfter(end);
             }
         } catch (Exception e) {
-            log.warn("Failed to parse allowedHours: {}", hours);
             return true;
         }
     }
