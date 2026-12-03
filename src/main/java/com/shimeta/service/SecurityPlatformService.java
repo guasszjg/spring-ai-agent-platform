@@ -214,7 +214,8 @@ public class SecurityPlatformService {
         List<ClientCredential> list = listClients(actor);
         StringBuilder sb = new StringBuilder();
         sb.append("\uFEFF");
-        sb.append("ID,终端类型,终端标识,标签名称,所属开发者,状态,限流RPM,每日Token配额,授权智能体,最近活跃时间\n");
+        // 设备管控的新列追加在末尾，旧版导出的文件仍能按原列位置导入
+        sb.append("ID,终端类型,终端标识,标签名称,所属开发者,状态,限流RPM,每日Token配额,授权智能体,最近活跃时间,最大输入字符,允许调用时段,对话次数上限,已用对话次数\n");
         for (ClientCredential c : list) {
             sb.append(escapeCsv(c.getId())).append(",")
               .append(escapeCsv(c.getClientType())).append(",")
@@ -225,7 +226,11 @@ public class SecurityPlatformService {
               .append(c.getRateLimitRpm() != null ? c.getRateLimitRpm() : "").append(",")
               .append(c.getDailyTokenQuota() != null ? c.getDailyTokenQuota() : "").append(",")
               .append(escapeCsv(c.getAgentScope() != null ? String.join(";", c.getAgentScope()) : "")).append(",")
-              .append(c.getLastSeenAt() != null ? c.getLastSeenAt().toString() : "").append("\n");
+              .append(c.getLastSeenAt() != null ? c.getLastSeenAt().toString() : "").append(",")
+              .append(c.getMaxInputChars() != null ? c.getMaxInputChars() : "").append(",")
+              .append(escapeCsv(c.getAllowedHours())).append(",")
+              .append(c.getChatCallLimit() != null ? c.getChatCallLimit() : "").append(",")
+              .append(c.getChatCallsUsed()).append("\n");
         }
         return sb.toString();
     }
@@ -267,6 +272,7 @@ public class SecurityPlatformService {
             String agentScopeStr = "";
             Integer rpm = null;
             Long quota = null;
+            int controlsStart;
 
             java.util.Set<String> validTypes = java.util.Set.of("SN", "MAC", "IMEI", "APP_ID", "CUSTOM_KEY");
             if (cols.length >= 3 && !validTypes.contains(cols[0].trim().toUpperCase()) && validTypes.contains(cols[1].trim().toUpperCase())) {
@@ -281,6 +287,7 @@ public class SecurityPlatformService {
                     try { quota = Long.parseLong(cols[7].trim()); } catch (Exception ignored) {}
                 }
                 if (cols.length > 8) agentScopeStr = cols[8].trim();
+                controlsStart = 10; // 最大输入字符, 允许调用时段, 对话次数上限（已用对话次数只导出不导入）
             } else {
                 // Standard import format: 终端类型, 终端标识, 标签名称, 授权智能体, 限流RPM, 每日Token配额
                 clientType = cols[0].trim().toUpperCase();
@@ -293,9 +300,18 @@ public class SecurityPlatformService {
                 if (cols.length > 5 && !cols[5].trim().isEmpty()) {
                     try { quota = Long.parseLong(cols[5].trim()); } catch (Exception ignored) {}
                 }
+                controlsStart = 6; // 最大输入字符, 允许调用时段, 对话次数上限
             }
 
             try {
+                // 设备管控列：留空表示不限；填了但不是数字或格式不对，整行失败并提示原因
+                ClientControlsService.ClientControls controls = ClientControlsService.normalize(
+                        new ClientControlsService.ClientControls(rpm, quota,
+                                csvInt(cols, controlsStart, "最大输入字符"),
+                                cols.length > controlsStart + 1 ? cols[controlsStart + 1].trim() : null,
+                                csvLong(cols, controlsStart + 2, "对话次数上限")));
+                rpm = controls.rateLimitRpm();
+                quota = controls.dailyTokenQuota();
                 ClientCredential item = new ClientCredential();
                 item.setOwnerId(ownerId);
                 item.setClientType(clientType);
@@ -306,7 +322,13 @@ public class SecurityPlatformService {
                 if (!agentScopeStr.isBlank()) {
                     item.setAgentScope(java.util.List.of(agentScopeStr.split(";")));
                 }
-                saveClient(item, actor);
+                ClientCredential saved = saveClient(item, actor);
+                if (controls.maxInputChars() != null || controls.allowedHours() != null || controls.chatCallLimit() != null) {
+                    saved.setMaxInputChars(controls.maxInputChars());
+                    saved.setAllowedHours(controls.allowedHours());
+                    saved.setChatCallLimit(controls.chatCallLimit());
+                    clientRepository.save(saved);
+                }
                 success++;
             } catch (Exception e) {
                 failed++;
@@ -359,6 +381,26 @@ public class SecurityPlatformService {
             return "\"" + value.replace("\"", "\"\"") + "\"";
         }
         return value;
+    }
+
+    /** CSV 第 index 列的整数；列不存在或留空返回 null，填了非数字抛 IllegalArgumentException */
+    private static Integer csvInt(String[] cols, int index, String label) {
+        Long v = csvLong(cols, index, label);
+        if (v != null && (v > Integer.MAX_VALUE || v < Integer.MIN_VALUE)) {
+            throw new IllegalArgumentException(label + "数值过大：" + v);
+        }
+        return v != null ? v.intValue() : null;
+    }
+
+    private static Long csvLong(String[] cols, int index, String label) {
+        if (cols.length <= index || cols[index].trim().isEmpty()) {
+            return null;
+        }
+        try {
+            return Long.parseLong(cols[index].trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException(label + "应为整数，实际为「" + cols[index].trim() + "」");
+        }
     }
 
     private String policyOwner(CurrentActor actor) {

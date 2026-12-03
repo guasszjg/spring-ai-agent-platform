@@ -119,4 +119,95 @@ class SecurityPlatformServiceP2Test {
         assertEquals(0, result.get("failed"));
         verify(clientRepository, times(2)).save(any(ClientCredential.class));
     }
+
+    @Test
+    void exportClientsCsv_shouldIncludeDeviceControlColumns() {
+        CurrentActor actor = new CurrentActor("dev-1", "dev_user", UserRole.DEVELOPER);
+        ClientCredential c = new ClientCredential();
+        c.setId("cli-1");
+        c.setOwnerId("dev-1");
+        c.setClientType("SN");
+        c.setClientId("SN12345");
+        c.setStatus("ACTIVE");
+        c.setMaxInputChars(2000);
+        c.setAllowedHours("08:00-22:00");
+        c.setChatCallLimit(100L);
+        c.setChatCallsUsed(37L);
+        when(clientRepository.findByOwnerIdOrderByUpdatedAtDesc("dev-1")).thenReturn(List.of(c));
+
+        String csv = service.exportClientsCsv(actor);
+
+        assertTrue(csv.contains("最近活跃时间,最大输入字符,允许调用时段,对话次数上限,已用对话次数"));
+        assertTrue(csv.contains(",2000,08:00-22:00,100,37"));
+    }
+
+    @Test
+    void importClientsCsv_shouldApplyDeviceControlColumns() {
+        CurrentActor actor = new CurrentActor("dev-1", "dev_user", UserRole.DEVELOPER);
+        List<ClientCredential> saved = new java.util.ArrayList<>();
+        when(clientRepository.save(any(ClientCredential.class))).thenAnswer(inv -> {
+            saved.add(inv.getArgument(0));
+            return inv.getArgument(0);
+        });
+
+        String csv = "终端类型,终端标识,标签名称,授权智能体,限流RPM,每日Token配额,最大输入字符,允许调用时段,对话次数上限\n" +
+                "SN,SN-A001,门店机1,,120,50000,2000,08:00-22:00,100\n" +
+                "SN,SN-A002,门店机2,,,,,,\n";
+
+        Map<String, Object> result = service.importClientsCsv(csv, actor);
+
+        assertEquals(2, result.get("imported"));
+        ClientCredential first = saved.stream().filter(c -> "SN-A001".equals(c.getClientId())).reduce((a, b) -> b).orElseThrow();
+        assertEquals(2000, first.getMaxInputChars());
+        assertEquals("08:00-22:00", first.getAllowedHours());
+        assertEquals(100L, first.getChatCallLimit());
+        ClientCredential second = saved.stream().filter(c -> "SN-A002".equals(c.getClientId())).reduce((a, b) -> b).orElseThrow();
+        assertNull(second.getChatCallLimit());
+        assertNull(second.getAllowedHours());
+    }
+
+    @Test
+    void importClientsCsv_shouldReadControlsFromExportedFormat() {
+        CurrentActor actor = new CurrentActor("dev-1", "dev_user", UserRole.DEVELOPER);
+        List<ClientCredential> saved = new java.util.ArrayList<>();
+        when(clientRepository.save(any(ClientCredential.class))).thenAnswer(inv -> {
+            saved.add(inv.getArgument(0));
+            return inv.getArgument(0);
+        });
+
+        String csv = "ID,终端类型,终端标识,标签名称,所属开发者,状态,限流RPM,每日Token配额,授权智能体,最近活跃时间,最大输入字符,允许调用时段,对话次数上限,已用对话次数\n" +
+                "cli-old,SN,SN-B001,旧机,dev_user,ACTIVE,60,,,,500,22:00-06:00,30,12\n";
+
+        Map<String, Object> result = service.importClientsCsv(csv, actor);
+
+        assertEquals(1, result.get("imported"));
+        ClientCredential last = saved.get(saved.size() - 1);
+        assertEquals(60, last.getRateLimitRpm());
+        assertEquals(500, last.getMaxInputChars());
+        assertEquals("22:00-06:00", last.getAllowedHours());
+        assertEquals(30L, last.getChatCallLimit());
+        assertEquals(0L, last.getChatCallsUsed(), "已用次数只导出不导入");
+    }
+
+    @Test
+    void importClientsCsv_shouldFailRowsWithInvalidControls() {
+        CurrentActor actor = new CurrentActor("dev-1", "dev_user", UserRole.DEVELOPER);
+        lenient().when(clientRepository.save(any(ClientCredential.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        String csv = "终端类型,终端标识,标签名称,授权智能体,限流RPM,每日Token配额,最大输入字符,允许调用时段,对话次数上限\n" +
+                "SN,SN-C001,,,,,,8点到20点,\n" +
+                "SN,SN-C002,,,,,,,一百\n" +
+                "SN,SN-C003,,,,,,,-5\n" +
+                "SN,SN-C004,,,,,,,100\n";
+
+        Map<String, Object> result = service.importClientsCsv(csv, actor);
+
+        assertEquals(1, result.get("imported"));
+        assertEquals(3, result.get("failed"));
+        @SuppressWarnings("unchecked")
+        List<String> errors = (List<String>) result.get("errors");
+        assertTrue(errors.get(0).startsWith("SN-C001: 允许调用时段格式"));
+        assertTrue(errors.get(1).contains("对话次数上限应为整数"));
+        assertTrue(errors.get(2).contains("不能为负数"));
+    }
 }

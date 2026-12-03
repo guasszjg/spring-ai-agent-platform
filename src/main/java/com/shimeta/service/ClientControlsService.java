@@ -36,28 +36,14 @@ public class ClientControlsService {
         if (controls == null) {
             throw new IllegalArgumentException("缺少设备管控设置");
         }
-        Integer rpm = positiveOrNull(controls.rateLimitRpm(), "每分钟请求数");
-        if (rpm != null && rpm > MAX_RPM) {
-            throw new IllegalArgumentException("每分钟请求数不能超过 " + MAX_RPM);
-        }
-        Long dailyTokens = positiveOrNull(controls.dailyTokenQuota(), "每日 Token 上限");
-        Integer maxInput = positiveOrNull(controls.maxInputChars(), "最大输入字符");
-        if (maxInput != null && maxInput > MAX_INPUT_CHARS) {
-            throw new IllegalArgumentException("最大输入字符不能超过 " + MAX_INPUT_CHARS);
-        }
-        String hours = controls.allowedHours() == null || controls.allowedHours().isBlank()
-                ? null : controls.allowedHours().trim();
-        if (!GuardrailPolicyService.isValidHours(hours)) {
-            throw new IllegalArgumentException("允许调用时段格式应为 HH:mm-HH:mm，例如 08:00-20:00");
-        }
-        Long callLimit = positiveOrNull(controls.chatCallLimit(), "对话次数上限");
+        ClientControls normalized = normalize(controls);
 
         String before = summary(client);
-        client.setRateLimitRpm(rpm);
-        client.setDailyTokenQuota(dailyTokens);
-        client.setMaxInputChars(maxInput);
-        client.setAllowedHours(hours);
-        client.setChatCallLimit(callLimit);
+        client.setRateLimitRpm(normalized.rateLimitRpm());
+        client.setDailyTokenQuota(normalized.dailyTokenQuota());
+        client.setMaxInputChars(normalized.maxInputChars());
+        client.setAllowedHours(normalized.allowedHours());
+        client.setChatCallLimit(normalized.chatCallLimit());
         ClientCredential saved = clientRepository.save(client);
         auditRecorder.record("client.controls", "CLIENT", id, "SUCCESS", null, "MEDIUM",
                 client.getClientId() + " " + before + " -> " + summary(saved));
@@ -87,6 +73,26 @@ public class ClientControlsService {
             throw new IllegalStateException("无权管理该终端");
         }
         return client;
+    }
+
+    /** 校验并规整设备管控设置：0 或空表示不限（null），负数、超上限、时段格式不对时抛 IllegalArgumentException。弹窗和 CSV 导入共用 */
+    public static ClientControls normalize(ClientControls controls) {
+        Integer rpm = positiveOrNull(controls.rateLimitRpm(), "每分钟请求数");
+        if (rpm != null && rpm > MAX_RPM) {
+            throw new IllegalArgumentException("每分钟请求数不能超过 " + MAX_RPM);
+        }
+        Long dailyTokens = positiveOrNull(controls.dailyTokenQuota(), "每日 Token 上限");
+        Integer maxInput = positiveOrNull(controls.maxInputChars(), "最大输入字符");
+        if (maxInput != null && maxInput > MAX_INPUT_CHARS) {
+            throw new IllegalArgumentException("最大输入字符不能超过 " + MAX_INPUT_CHARS);
+        }
+        String hours = controls.allowedHours() == null || controls.allowedHours().isBlank()
+                ? null : controls.allowedHours().trim();
+        if (!GuardrailPolicyService.isValidHours(hours)) {
+            throw new IllegalArgumentException("允许调用时段格式应为 HH:mm-HH:mm，例如 08:00-20:00");
+        }
+        Long callLimit = positiveOrNull(controls.chatCallLimit(), "对话次数上限");
+        return new ClientControls(rpm, dailyTokens, maxInput, hours, callLimit);
     }
 
     static <T extends Number> T positiveOrNull(T value, String label) {
