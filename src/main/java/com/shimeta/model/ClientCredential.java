@@ -76,6 +76,17 @@ public class ClientCredential {
     @Column(name = "chat_calls_reset_at", insertable = false, updatable = false)
     private LocalDateTime chatCallsResetAt;
 
+    /** 设备管控：每日对话次数上限，为空不限；和总次数上限同时生效 */
+    @Column(name = "chat_daily_limit")
+    private Long chatDailyLimit;
+
+    /** chatDailyDate 当天的已用次数，同样只由计数语句原子增减 */
+    @Column(name = "chat_daily_used", insertable = false, updatable = false)
+    private Long chatDailyUsed;
+
+    @Column(name = "chat_daily_date", insertable = false, updatable = false)
+    private java.time.LocalDate chatDailyDate;
+
     @Column(length = 16)
     private String status = "ACTIVE";
 
@@ -147,6 +158,17 @@ public class ClientCredential {
     public void setChatCallsUsed(Long chatCallsUsed) { this.chatCallsUsed = chatCallsUsed; }
     public LocalDateTime getChatCallsResetAt() { return chatCallsResetAt; }
     public void setChatCallsResetAt(LocalDateTime chatCallsResetAt) { this.chatCallsResetAt = chatCallsResetAt; }
+    public Long getChatDailyLimit() { return chatDailyLimit; }
+    public void setChatDailyLimit(Long chatDailyLimit) { this.chatDailyLimit = chatDailyLimit; }
+    public Long getChatDailyUsed() { return chatDailyUsed != null ? chatDailyUsed : 0L; }
+    public void setChatDailyUsed(Long chatDailyUsed) { this.chatDailyUsed = chatDailyUsed; }
+    public java.time.LocalDate getChatDailyDate() { return chatDailyDate; }
+    public void setChatDailyDate(java.time.LocalDate chatDailyDate) { this.chatDailyDate = chatDailyDate; }
+
+    /** 今天的已用对话次数：计数日期不是今天时为 0（每天 00:00 自动重置，按服务器时区） */
+    public long getChatCallsToday() {
+        return java.time.LocalDate.now().equals(chatDailyDate) ? getChatDailyUsed() : 0L;
+    }
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
     public LocalDateTime getExpiresAt() { return expiresAt; }

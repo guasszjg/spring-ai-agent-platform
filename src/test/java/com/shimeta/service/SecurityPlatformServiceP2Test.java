@@ -133,12 +133,15 @@ class SecurityPlatformServiceP2Test {
         c.setAllowedHours("08:00-22:00");
         c.setChatCallLimit(100L);
         c.setChatCallsUsed(37L);
+        c.setChatDailyLimit(20L);
+        c.setChatDailyUsed(3L);
+        c.setChatDailyDate(java.time.LocalDate.now());
         when(clientRepository.findByOwnerIdOrderByUpdatedAtDesc("dev-1")).thenReturn(List.of(c));
 
         String csv = service.exportClientsCsv(actor);
 
-        assertTrue(csv.contains("最近活跃时间,最大输入字符,允许调用时段,对话次数上限,已用对话次数"));
-        assertTrue(csv.contains(",2000,08:00-22:00,100,37"));
+        assertTrue(csv.contains("最近活跃时间,最大输入字符,允许调用时段,总对话次数上限,已用对话次数,每日对话次数上限,今日已用次数"));
+        assertTrue(csv.contains(",2000,08:00-22:00,100,37,20,3"));
     }
 
     @Test
@@ -151,7 +154,7 @@ class SecurityPlatformServiceP2Test {
         });
 
         String csv = "终端类型,终端标识,标签名称,授权智能体,限流RPM,每日Token配额,最大输入字符,允许调用时段,对话次数上限\n" +
-                "SN,SN-A001,门店机1,,120,50000,2000,08:00-22:00,100\n" +
+                "SN,SN-A001,门店机1,,120,50000,2000,08:00-22:00,100,10\n" +
                 "SN,SN-A002,门店机2,,,,,,\n";
 
         Map<String, Object> result = service.importClientsCsv(csv, actor);
@@ -161,6 +164,7 @@ class SecurityPlatformServiceP2Test {
         assertEquals(2000, first.getMaxInputChars());
         assertEquals("08:00-22:00", first.getAllowedHours());
         assertEquals(100L, first.getChatCallLimit());
+        assertEquals(10L, first.getChatDailyLimit());
         ClientCredential second = saved.stream().filter(c -> "SN-A002".equals(c.getClientId())).reduce((a, b) -> b).orElseThrow();
         assertNull(second.getChatCallLimit());
         assertNull(second.getAllowedHours());
@@ -176,7 +180,7 @@ class SecurityPlatformServiceP2Test {
         });
 
         String csv = "ID,终端类型,终端标识,标签名称,所属开发者,状态,限流RPM,每日Token配额,授权智能体,最近活跃时间,最大输入字符,允许调用时段,对话次数上限,已用对话次数\n" +
-                "cli-old,SN,SN-B001,旧机,dev_user,ACTIVE,60,,,,500,22:00-06:00,30,12\n";
+                "cli-old,SN,SN-B001,旧机,dev_user,ACTIVE,60,,,,500,22:00-06:00,30,12,5,2\n";
 
         Map<String, Object> result = service.importClientsCsv(csv, actor);
 
@@ -186,6 +190,8 @@ class SecurityPlatformServiceP2Test {
         assertEquals(500, last.getMaxInputChars());
         assertEquals("22:00-06:00", last.getAllowedHours());
         assertEquals(30L, last.getChatCallLimit());
+        assertEquals(5L, last.getChatDailyLimit());
+        assertEquals(0L, last.getChatCallsToday(), "今日已用次数只导出不导入");
         assertEquals(0L, last.getChatCallsUsed(), "已用次数只导出不导入");
     }
 
@@ -198,16 +204,18 @@ class SecurityPlatformServiceP2Test {
                 "SN,SN-C001,,,,,,8点到20点,\n" +
                 "SN,SN-C002,,,,,,,一百\n" +
                 "SN,SN-C003,,,,,,,-5\n" +
-                "SN,SN-C004,,,,,,,100\n";
+                "SN,SN-C004,,,,,,,100\n" +
+                "SN,SN-C005,,,,,,,100,200\n";
 
         Map<String, Object> result = service.importClientsCsv(csv, actor);
 
         assertEquals(1, result.get("imported"));
-        assertEquals(3, result.get("failed"));
+        assertEquals(4, result.get("failed"));
         @SuppressWarnings("unchecked")
         List<String> errors = (List<String>) result.get("errors");
         assertTrue(errors.get(0).startsWith("SN-C001: 允许调用时段格式"));
         assertTrue(errors.get(1).contains("对话次数上限应为整数"));
         assertTrue(errors.get(2).contains("不能为负数"));
+        assertTrue(errors.get(3).contains("不能大于总对话次数上限"));
     }
 }

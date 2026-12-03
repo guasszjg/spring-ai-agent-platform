@@ -6,23 +6,36 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
 public interface ClientCredentialRepository extends JpaRepository<ClientCredential, String> {
 
-    /** 原子占用一次对话次数：没设上限，或已用次数小于上限时加 1；返回 0 表示次数已用完 */
+    /**
+     * 原子占用一次对话次数：总次数和当天次数都没用完时，两个计数各加 1；返回 0 表示有一个已用完。
+     * 计数日期不是 :today 时当天次数视为 0，这次从 1 开始（每日自动重置）
+     */
     @Modifying
-    @Query(value = "UPDATE client_credentials SET chat_calls_used = chat_calls_used + 1 "
-            + "WHERE id = :id AND (chat_call_limit IS NULL OR chat_calls_used < chat_call_limit)", nativeQuery = true)
-    int reserveChatCall(@Param("id") String id);
+    @Query(value = "UPDATE client_credentials SET chat_calls_used = chat_calls_used + 1, "
+            + "chat_daily_used = CASE WHEN chat_daily_date = :today THEN chat_daily_used + 1 ELSE 1 END, "
+            + "chat_daily_date = :today "
+            + "WHERE id = :id AND (chat_call_limit IS NULL OR chat_calls_used < chat_call_limit) "
+            + "AND (chat_daily_limit IS NULL OR chat_daily_date IS NULL OR chat_daily_date <> :today "
+            + "OR chat_daily_used < chat_daily_limit)", nativeQuery = true)
+    int reserveChatCall(@Param("id") String id, @Param("today") LocalDate today);
 
-    /** 对话没有拿到回答（模型失败等）时退还占用的次数 */
+    /** 对话没有拿到回答（模型失败等）时退还占用的次数；当天次数只在还是占用那天时退还 */
     @Modifying
-    @Query(value = "UPDATE client_credentials SET chat_calls_used = chat_calls_used - 1 "
-            + "WHERE id = :id AND chat_calls_used > 0", nativeQuery = true)
-    int releaseChatCall(@Param("id") String id);
+    @Query(value = "UPDATE client_credentials SET chat_calls_used = GREATEST(chat_calls_used - 1, 0), "
+            + "chat_daily_used = CASE WHEN chat_daily_date = :day THEN GREATEST(chat_daily_used - 1, 0) ELSE chat_daily_used END "
+            + "WHERE id = :id", nativeQuery = true)
+    int releaseChatCall(@Param("id") String id, @Param("day") LocalDate day);
+
+    @Modifying
+    @Query(value = "UPDATE client_credentials SET chat_daily_used = 0 WHERE id = :id", nativeQuery = true)
+    int resetDailyChatCalls(@Param("id") String id);
 
     @Modifying
     @Query(value = "UPDATE client_credentials SET chat_calls_used = 0, chat_calls_reset_at = :at WHERE id = :id", nativeQuery = true)

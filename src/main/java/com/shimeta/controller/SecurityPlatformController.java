@@ -138,9 +138,17 @@ public class SecurityPlatformController {
     }
 
     @PostMapping("/clients/{id}/controls/reset-calls")
-    public ResponseEntity<ApiResponse<ClientCredential>> resetClientCalls(@PathVariable String id) {
+    public ResponseEntity<ApiResponse<ClientCredential>> resetClientCalls(@PathVariable String id,
+                                                                          @RequestParam(defaultValue = "total") String scope) {
         try {
-            return ResponseEntity.ok(ApiResponse.ok("已用次数已清零", clientControlsService.resetCalls(id, CurrentActor.get())));
+            boolean daily = "daily".equalsIgnoreCase(scope);
+            if (!daily && !"total".equalsIgnoreCase(scope)) {
+                throw new IllegalArgumentException("scope 只能是 total 或 daily");
+            }
+            var resetScope = daily ? com.shimeta.service.ClientControlsService.ResetScope.DAILY
+                    : com.shimeta.service.ClientControlsService.ResetScope.TOTAL;
+            return ResponseEntity.ok(ApiResponse.ok(daily ? "今日次数已清零" : "总次数已清零",
+                    clientControlsService.resetCalls(id, resetScope, CurrentActor.get())));
         } catch (IllegalStateException e) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(e.getMessage()));
         } catch (IllegalArgumentException e) {

@@ -92,13 +92,33 @@ class OpenChatTerminalControlTest {
         return ((java.util.Map<?, ?>) ((com.shimeta.model.ApiResponse<?>) body).getData()).get("code");
     }
 
+    private TerminalControlService.CallReservation granted() {
+        return new TerminalControlService.CallReservation(true, null, java.time.LocalDate.now(), client);
+    }
+
     @Test
-    void rejectsWhenCallsAreUsedUpWithoutCallingTheModel() {
+    void rejectsWhenTotalCallsAreUsedUpWithoutCallingTheModel() {
         client.setChatCallLimit(100L);
-        when(terminal.reserveChatCall(client)).thenReturn(false);
+        when(terminal.reserveChatCall(client)).thenReturn(
+                new TerminalControlService.CallReservation(false, TerminalControlService.LimitHit.TOTAL, java.time.LocalDate.now(), client));
         Object result = service.chat(request("你好"), null);
-        assertThat(((ResponseEntity<?>) result).getStatusCode().value()).isEqualTo(429);
+        ResponseEntity<?> resp = (ResponseEntity<?>) result;
+        assertThat(resp.getStatusCode().value()).isEqualTo(429);
         assertThat(code(result)).isEqualTo("call_limit_exceeded");
+        assertThat(resp.getHeaders().getFirst("Retry-After")).isNull();
+        verify(aiChatService, never()).chat(any());
+    }
+
+    @Test
+    void rejectsWhenDailyCallsAreUsedUpWithRetryAfter() {
+        client.setChatDailyLimit(10L);
+        when(terminal.reserveChatCall(client)).thenReturn(
+                new TerminalControlService.CallReservation(false, TerminalControlService.LimitHit.DAILY, java.time.LocalDate.now(), client));
+        Object result = service.chat(request("你好"), null);
+        ResponseEntity<?> resp = (ResponseEntity<?>) result;
+        assertThat(resp.getStatusCode().value()).isEqualTo(429);
+        assertThat(code(result)).isEqualTo("daily_call_limit_exceeded");
+        assertThat(Long.parseLong(resp.getHeaders().getFirst("Retry-After"))).isBetween(1L, 86_400L);
         verify(aiChatService, never()).chat(any());
     }
 
@@ -113,7 +133,8 @@ class OpenChatTerminalControlTest {
 
     @Test
     void countsSuccessfulCallsAndRefundsFailedOnes() {
-        when(terminal.reserveChatCall(client)).thenReturn(true);
+        TerminalControlService.CallReservation reservation = granted();
+        when(terminal.reserveChatCall(client)).thenReturn(reservation);
         ChatResponse ok = new ChatResponse("a1", "agent", "回答", 10L, "m", 5);
         when(aiChatService.chat(any())).thenReturn(ok);
         Object success = service.chat(request("你好"), null);
@@ -123,6 +144,6 @@ class OpenChatTerminalControlTest {
         when(aiChatService.chat(any())).thenThrow(new AiChatService.ModelCallException("模型调用失败：timeout", null));
         Object failed = service.chat(request("你好"), null);
         assertThat(((ResponseEntity<?>) failed).getStatusCode().value()).isEqualTo(502);
-        verify(terminal).releaseChatCall(client);
+        verify(terminal).releaseChatCall(reservation);
     }
 }

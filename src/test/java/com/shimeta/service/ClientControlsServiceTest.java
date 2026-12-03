@@ -7,6 +7,8 @@ import com.shimeta.security.CurrentActor;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.Optional;
 
@@ -16,6 +18,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -38,55 +41,138 @@ class ClientControlsServiceTest {
         when(repo.save(any())).thenAnswer(inv -> inv.getArgument(0));
     }
 
+    private static ClientControlsService.ClientControls controls(Integer rpm, Long tokens, Integer maxInput, String hours,
+                                                                 Long total, Long daily) {
+        return new ClientControlsService.ClientControls(rpm, tokens, maxInput, hours, total, daily);
+    }
+
     @Test
     void savesControlsTreatingZeroAndBlankAsUnlimited() {
-        ClientCredential saved = service.update("cli-1",
-                new ClientControlsService.ClientControls(60, 0L, 2000, " 08:00-20:00 ", 100L), owner);
+        ClientCredential saved = service.update("cli-1", controls(60, 0L, 2000, " 08:00-20:00 ", 100L, 10L), owner);
         assertThat(saved.getRateLimitRpm()).isEqualTo(60);
         assertThat(saved.getDailyTokenQuota()).isNull();
         assertThat(saved.getMaxInputChars()).isEqualTo(2000);
         assertThat(saved.getAllowedHours()).isEqualTo("08:00-20:00");
         assertThat(saved.getChatCallLimit()).isEqualTo(100L);
+        assertThat(saved.getChatDailyLimit()).isEqualTo(10L);
         verify(audit).record(eq("client.controls"), eq("CLIENT"), eq("cli-1"), eq("SUCCESS"), any(), eq("MEDIUM"), anyString());
 
-        ClientCredential cleared = service.update("cli-1", new ClientControlsService.ClientControls(null, null, null, "", null), owner);
+        ClientCredential cleared = service.update("cli-1", controls(null, null, null, "", null, 0L), owner);
         assertThat(cleared.getRateLimitRpm()).isNull();
         assertThat(cleared.getAllowedHours()).isNull();
         assertThat(cleared.getChatCallLimit()).isNull();
+        assertThat(cleared.getChatDailyLimit()).isNull();
+    }
+
+    @Test
+    void dailyLimitAloneOrBelowTotalIsAllowedButNotAboveTotal() {
+        assertThat(service.update("cli-1", controls(null, null, null, null, null, 50L), owner).getChatDailyLimit()).isEqualTo(50L);
+        assertThat(service.update("cli-1", controls(null, null, null, null, 100L, 100L), owner).getChatDailyLimit()).isEqualTo(100L);
+        assertThatThrownBy(() -> service.update("cli-1", controls(null, null, null, null, 100L, 200L), owner))
+                .hasMessageContaining("每日对话次数上限（200）不能大于总对话次数上限（100）");
     }
 
     @Test
     void onlyActiveTerminalsCanBeControlled() {
         client.setStatus("PENDING");
-        assertThatThrownBy(() -> service.update("cli-1", new ClientControlsService.ClientControls(60, null, null, null, 10L), owner))
+        assertThatThrownBy(() -> service.update("cli-1", controls(60, null, null, null, 10L, null), owner))
                 .hasMessageContaining("只有已启用的终端");
         client.setStatus("DISABLED");
-        assertThatThrownBy(() -> service.update("cli-1", new ClientControlsService.ClientControls(60, null, null, null, 10L), owner))
+        assertThatThrownBy(() -> service.update("cli-1", controls(60, null, null, null, 10L, null), owner))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
     void validatesValuesAndPermissions() {
-        assertThatThrownBy(() -> service.update("cli-1", new ClientControlsService.ClientControls(null, null, null, "8点到20点", null), owner))
+        assertThatThrownBy(() -> service.update("cli-1", controls(null, null, null, "8点到20点", null, null), owner))
                 .hasMessageContaining("HH:mm-HH:mm");
-        assertThatThrownBy(() -> service.update("cli-1", new ClientControlsService.ClientControls(null, null, null, null, -5L), owner))
+        assertThatThrownBy(() -> service.update("cli-1", controls(null, null, null, null, -5L, null), owner))
                 .hasMessageContaining("负数");
-        assertThatThrownBy(() -> service.update("cli-1", new ClientControlsService.ClientControls(200_000, null, null, null, null), owner))
+        assertThatThrownBy(() -> service.update("cli-1", controls(null, null, null, null, null, -1L), owner))
+                .hasMessageContaining("每日对话次数上限不能为负数");
+        assertThatThrownBy(() -> service.update("cli-1", controls(200_000, null, null, null, null, null), owner))
                 .hasMessageContaining("不能超过");
         CurrentActor other = new CurrentActor("u2", "other", UserRole.DEVELOPER);
-        assertThatThrownBy(() -> service.update("cli-1", new ClientControlsService.ClientControls(60, null, null, null, null), other))
+        assertThatThrownBy(() -> service.update("cli-1", controls(60, null, null, null, null, null), other))
                 .isInstanceOf(IllegalStateException.class);
         CurrentActor viewer = new CurrentActor("v1", "viewer", UserRole.VIEWER);
-        assertThatThrownBy(() -> service.resetCalls("cli-1", viewer)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> service.resetCalls("cli-1", ClientControlsService.ResetScope.TOTAL, viewer))
+                .isInstanceOf(IllegalStateException.class);
     }
 
     @Test
-    void resetClearsUsedCallsAndAudits() {
+    void resetTotalAndDailyAreIndependent() {
         client.setChatCallsUsed(37L);
-        ClientCredential after = service.resetCalls("cli-1", owner);
+        client.setChatDailyUsed(5L);
+        client.setChatDailyDate(LocalDate.now());
+
+        ClientCredential afterDaily = service.resetCalls("cli-1", ClientControlsService.ResetScope.DAILY, owner);
+        verify(repo).resetDailyChatCalls("cli-1");
+        verify(repo, never()).resetChatCalls(anyString(), any());
+        assertThat(afterDaily.getChatCallsToday()).isZero();
+        assertThat(afterDaily.getChatCallsUsed()).isEqualTo(37L);
+        verify(audit).record(eq("client.calls_reset"), eq("CLIENT"), eq("cli-1"), eq("SUCCESS"), any(), eq("MEDIUM"), eq("SN-001 today=5 -> 0"));
+
+        ClientCredential afterTotal = service.resetCalls("cli-1", ClientControlsService.ResetScope.TOTAL, owner);
         verify(repo).resetChatCalls(eq("cli-1"), any());
-        assertThat(after.getChatCallsUsed()).isZero();
+        assertThat(afterTotal.getChatCallsUsed()).isZero();
+        assertThat(afterTotal.getChatCallsResetAt()).isNotNull();
         verify(audit).record(eq("client.calls_reset"), eq("CLIENT"), eq("cli-1"), eq("SUCCESS"), any(), eq("MEDIUM"), eq("SN-001 used=37 -> 0"));
+    }
+
+    @Test
+    void todayCountIsZeroWhenCounterIsFromAnotherDay() {
+        client.setChatDailyUsed(8L);
+        client.setChatDailyDate(LocalDate.now().minusDays(1));
+        assertThat(client.getChatCallsToday()).isZero();
+        client.setChatDailyDate(LocalDate.now());
+        assertThat(client.getChatCallsToday()).isEqualTo(8L);
+    }
+
+    @Test
+    void reservationReportsWhichLimitWasHit() {
+        TerminalControlService runtime = new TerminalControlService(repo);
+        LocalDate today = LocalDate.now();
+        when(repo.reserveChatCall("cli-1", today)).thenReturn(1, 0, 0);
+
+        TerminalControlService.CallReservation ok = runtime.reserveChatCall(client);
+        assertThat(ok.allowed()).isTrue();
+        assertThat(ok.day()).isEqualTo(today);
+
+        // 总次数还有余量，被拒说明是每日次数用完
+        client.setChatCallLimit(100L);
+        client.setChatCallsUsed(20L);
+        client.setChatDailyLimit(10L);
+        TerminalControlService.CallReservation daily = runtime.reserveChatCall(client);
+        assertThat(daily.allowed()).isFalse();
+        assertThat(daily.hit()).isEqualTo(TerminalControlService.LimitHit.DAILY);
+        assertThat(TerminalControlService.limitExceededMessage(daily)).contains("今日对话次数已用完").contains("10");
+
+        // 两个都用完时报总次数：它需要管理员处理，第二天也不会恢复
+        client.setChatCallsUsed(100L);
+        TerminalControlService.CallReservation total = runtime.reserveChatCall(client);
+        assertThat(total.hit()).isEqualTo(TerminalControlService.LimitHit.TOTAL);
+        assertThat(TerminalControlService.limitExceededMessage(total)).contains("总次数已用完").contains("100");
+
+        assertThat(runtime.reserveChatCall(null).allowed()).isTrue();
+    }
+
+    @Test
+    void releaseRefundsTheDayThatWasCounted() {
+        TerminalControlService runtime = new TerminalControlService(repo);
+        LocalDate yesterday = LocalDate.now().minusDays(1);
+        runtime.releaseChatCall(new TerminalControlService.CallReservation(true, null, yesterday, client));
+        verify(repo).releaseChatCall("cli-1", yesterday);
+
+        runtime.releaseChatCall(new TerminalControlService.CallReservation(false, TerminalControlService.LimitHit.DAILY, yesterday, client));
+        runtime.releaseChatCall(null);
+        verify(repo).releaseChatCall(anyString(), any());
+    }
+
+    @Test
+    void retryAfterPointsToMidnight() {
+        assertThat(TerminalControlService.secondsUntilTomorrow(LocalDateTime.of(2026, 1, 1, 23, 59, 0))).isEqualTo(60);
+        assertThat(TerminalControlService.secondsUntilTomorrow(LocalDateTime.of(2026, 1, 1, 0, 0, 0))).isEqualTo(86_400);
     }
 
     @Test
@@ -96,11 +182,6 @@ class ClientControlsServiceTest {
         assertThat(runtime.checkInput(client, "12345")).isNull();
         assertThat(runtime.checkInput(client, "123456")).contains("超过该接入终端的最大限制 5");
         assertThat(runtime.checkInput(null, "x".repeat(100))).isNull();
-
-        when(repo.reserveChatCall("cli-1")).thenReturn(1, 0);
-        assertThat(runtime.reserveChatCall(client)).isTrue();
-        assertThat(runtime.reserveChatCall(client)).isFalse();
-        assertThat(runtime.reserveChatCall(null)).isTrue();
 
         assertThat(GuardrailPolicyService.isWithinHours("08:00-20:00", LocalTime.of(12, 0))).isTrue();
         assertThat(GuardrailPolicyService.isWithinHours("08:00-20:00", LocalTime.of(21, 0))).isFalse();

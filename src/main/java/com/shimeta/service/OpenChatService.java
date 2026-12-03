@@ -175,16 +175,24 @@ public class OpenChatService {
             return error(HttpStatus.BAD_REQUEST, "invalid_inputs", e.getMessage());
         }
 
-        // 接入终端的设备管控：累计对话次数。所有校验通过、即将调用模型时才占用一次，没拿到回答时退还
-        if (client != null && terminalControlService != null && !terminalControlService.reserveChatCall(client)) {
-            String msg = TerminalControlService.limitExceededMessage(client);
-            auditRecorder.record("chat.denied", "CLIENT", client.getId(), "DENIED", "call_limit_exceeded", "MEDIUM", msg);
-            usageRecorder.record("chat", agent.getId(), request.getConversationId(), 429, "call_limit_exceeded", 0, 0, 0, null);
-            return error(HttpStatus.TOO_MANY_REQUESTS, "call_limit_exceeded", msg);
+        // 接入终端的设备管控：对话总次数 + 每日次数。所有校验通过、即将调用模型时才占用一次，没拿到回答时退还
+        TerminalControlService.CallReservation reservation = client != null && terminalControlService != null
+                ? terminalControlService.reserveChatCall(client) : null;
+        if (reservation != null && !reservation.allowed()) {
+            boolean daily = reservation.hit() == TerminalControlService.LimitHit.DAILY;
+            String code = daily ? "daily_call_limit_exceeded" : "call_limit_exceeded";
+            String msg = TerminalControlService.limitExceededMessage(reservation);
+            auditRecorder.record("chat.denied", "CLIENT", client.getId(), "DENIED", code, "MEDIUM", msg);
+            usageRecorder.record("chat", agent.getId(), request.getConversationId(), 429, code, 0, 0, 0, null);
+            ResponseEntity.BodyBuilder denied = ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS);
+            if (daily) {
+                denied.header("Retry-After", String.valueOf(TerminalControlService.secondsUntilTomorrow(java.time.LocalDateTime.now())));
+            }
+            return denied.body(errorBody(code, msg));
         }
         Runnable releaseCall = () -> {
-            if (client != null && terminalControlService != null) {
-                terminalControlService.releaseChatCall(client);
+            if (reservation != null) {
+                terminalControlService.releaseChatCall(reservation);
             }
         };
 

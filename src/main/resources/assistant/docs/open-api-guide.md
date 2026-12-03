@@ -39,10 +39,11 @@
 
 ## 4. 接入终端（`X-Client-Id`）
 
-终端管控模式在「护栏策略」设置：关闭（默认）、只记录、强制（未带或未登记拒绝 `client_required` / `client_not_allowed`）、强制 + 自动登记（自动登记待审批）。请求头支持 `X-Client-Type`（`SN` / `MAC` / `IMEI` / `APP_ID` / `CUSTOM_KEY`）、`X-Client-Id`、`X-End-User`。已启用的终端可在「设备管控」里单独设置 RPM、每日 Token 配额、单次最大输入字符、允许调用时段和对话次数上限，与护栏策略同时生效：
+终端管控模式在「护栏策略」设置：关闭（默认）、只记录、强制（未带或未登记拒绝 `client_required` / `client_not_allowed`）、强制 + 自动登记（自动登记待审批）。请求头支持 `X-Client-Type`（`SN` / `MAC` / `IMEI` / `APP_ID` / `CUSTOM_KEY`）、`X-Client-Id`、`X-End-User`。已启用的终端可在「设备管控」里单独设置 RPM、每日 Token 配额、单次最大输入字符、允许调用时段，以及对话的每日次数和总次数上限，与护栏策略同时生效：
 - 不在终端允许时段内：`403 outside_allowed_hours`。
 - 输入超过终端最大字符：`422 input_too_long`。
-- 对话次数用完：`429 call_limit_exceeded`（次数累计，需管理员清零或调高上限；调用失败不计次）。
+- 当天次数用完：`429 daily_call_limit_exceeded`（带 `Retry-After`，到次日 00:00 自动恢复）。
+- 总次数用完：`429 call_limit_exceeded`（累计计算，需管理员清零或调高上限）。两个都设置时先达到哪个就按哪个拦截，两个都用完时报总次数；调用失败不计次。
 
 ## 5. 多轮对话、记忆与思考模式
 
