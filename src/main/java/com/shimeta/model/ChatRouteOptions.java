@@ -10,6 +10,7 @@ import java.util.List;
 public record ChatRouteOptions(List<Channel> channels, PlatformRoute platform) {
 
     /**
+     * @param nativeWebSearch   通道勾选了「启用服务端原生联网搜索」：线上和调试的对话都会带原生联网参数
      * @param selectable        已启用、配置了 Key、最近一次连通测试通过
      * @param unavailableReason 不能选时的原因
      */
@@ -20,6 +21,7 @@ public record ChatRouteOptions(List<Channel> channels, PlatformRoute platform) {
             String defaultModel,
             List<String> models,
             boolean supportsTools,
+            boolean nativeWebSearch,
             Integer contextWindow,
             boolean selectable,
             String unavailableReason,

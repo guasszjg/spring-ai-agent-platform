@@ -7361,5 +7361,49 @@
       ]
     },
     "referenceAnswer": "看响应里的 web_searched（是否成功调用了联网搜索工具）和 web_search_count（成功的联网搜索次数），流式在 message_end 的 metadata 里；模型通道原生联网不计入。"
+  },
+  {
+    "id": "websearch-native-channel-switch",
+    "category": "使用问答",
+    "capabilityId": "tool.websearch.modes",
+    "variant": "paraphrase",
+    "role": "SUPER_ADMIN",
+    "question": "模型网关里通道勾了「启用服务端原生联网搜索」，还要在调试页把联网开关打开才会原生联网吗？",
+    "expect": {
+      "toolsAny": [
+        "search_platform_docs"
+      ],
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "不需要",
+        "不用"
+      ]
+    },
+    "referenceAnswer": "不需要。通道勾选后，使用该通道的智能体线上和调试都会原生联网；调试页「原生联网」开关此时锁定为已开启（通道已开启），关不掉，要关闭需到模型网关取消勾选。通道没勾选时，调试页开关只在调试页临时生效，线上不受影响。"
+  },
+  {
+    "id": "websearch-native-supported-models",
+    "category": "使用问答",
+    "capabilityId": "tool.websearch.modes",
+    "variant": "paraphrase",
+    "role": "DEVELOPER",
+    "question": "原生联网是不是只支持千问？DeepSeek 能用吗？",
+    "expect": {
+      "toolsAny": [
+        "search_platform_docs"
+      ],
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "百炼",
+        "千问"
+      ]
+    },
+    "referenceAnswer": "不只千问，但支持的不多：阿里云百炼（千问及百炼托管的 DeepSeek V4 等，认 enable_search）、OpenAI 搜索专用模型和部分中转支持；DeepSeek 官方接口、智谱、Kimi 不支持，勾了也不会联网。原生联网由供应商计费且不受设备管控联网次数限制，一般建议用工具区的博查 / DeepSeek 联网搜索工具。"
   }
 ]

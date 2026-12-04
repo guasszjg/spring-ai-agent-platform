@@ -547,6 +547,7 @@ public class LlmGatewayService {
                     provider.getDefaultModel(),
                     parseModels(provider),
                     supportsTools(provider),
+                    isWebSearchEnabled(provider),
                     provider.getContextWindow(),
                     isSelectable(provider),
                     unavailableReason(provider),

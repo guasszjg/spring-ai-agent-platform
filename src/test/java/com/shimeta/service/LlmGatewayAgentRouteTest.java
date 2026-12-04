@@ -151,6 +151,18 @@ class LlmGatewayAgentRouteTest {
         assertThat(failed.unavailableReason()).contains("未通过");
         assertThat(options.platform().channelId()).isEqualTo("p-default");
         assertThat(options.platform().fallbackChannelId()).isEqualTo("p-platform-fb");
+        assertThat(options.channels()).allMatch(c -> !c.nativeWebSearch(), "没有勾选原生联网的通道都为 false");
+    }
+
+    @Test
+    @DisplayName("选项列表：标出勾选了原生联网的通道，调试页据此锁定开关")
+    void marksChannelsWithNativeWebSearch() {
+        providerRepository.findAllByOrderByBuiltinDescCreatedAtAsc().stream()
+                .filter(p -> "p-mine".equals(p.getId()))
+                .forEach(p -> p.setCustomConfig("{\"webSearch\":true}"));
+        ChatRouteOptions options = gateway.chatRouteOptions();
+        assertThat(options.channels()).filteredOn(ChatRouteOptions.Channel::nativeWebSearch)
+                .extracting(ChatRouteOptions.Channel::id).containsExactly("p-mine");
     }
 
     @Test
