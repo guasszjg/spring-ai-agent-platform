@@ -195,12 +195,18 @@ public class OpenChatService {
                 terminalControlService.releaseChatCall(reservation);
             }
         };
+        // 设备管控：联网搜索次数。只在模型真正调用联网搜索工具时计次，用完后对话照常回答，只是不再联网
+        TerminalControlService.TerminalWebSearchQuota webQuota = terminalControlService != null
+                ? terminalControlService.webSearchQuota(client) : null;
+        // 不论有没有终端都统计本次真正完成的联网搜索次数，在响应里告诉调用方这次回答有没有联网
+        com.shimeta.tool.WebSearchCounter webCounter = new com.shimeta.tool.WebSearchCounter(webQuota);
+        chatReq.setWebSearchQuota(webCounter);
 
         // FAQ 附图返回完整网址，广告机等终端拿到后可以直接显示
         String publicBaseUrl = publicUrlResolver.baseUrl(httpRequest);
         boolean streaming = "streaming".equalsIgnoreCase(request.getResponseMode());
         if (streaming) {
-            return stream(chatReq, agent, policy, publicBaseUrl, onCompleted, releaseCall);
+            return stream(chatReq, agent, policy, publicBaseUrl, onCompleted, releaseCall, webQuota, webCounter);
         }
         try {
             ChatResponse chatResp = aiChatService.chat(chatReq);
@@ -230,6 +236,12 @@ public class OpenChatService {
             data.put("request_id", ctx.getRequestId());
             if (outputCheck.isBlocked()) {
                 data.put("guardrail", "blocked");
+            }
+            data.put("web_searched", webCounter.count() > 0);
+            data.put("web_search_count", webCounter.count());
+            String webLimited = webSearchLimited(webQuota, client);
+            if (webLimited != null) {
+                data.put("web_search_limited", webLimited);
             }
             auditRecorder.record("chat.invoke", "AGENT", agent.getId(), "SUCCESS", null, "LOW", null);
             usageRecorder.record("chat", agent.getId(), chatResp.getConversationId(), 200, null,
@@ -271,8 +283,22 @@ public class OpenChatService {
         }
     }
 
+    /** 本次对话的联网搜索被次数拦过时返回 daily / total 并记一条审计，否则返回 null */
+    private String webSearchLimited(TerminalControlService.TerminalWebSearchQuota quota,
+                                    com.shimeta.model.ClientCredential client) {
+        String limitedBy = quota != null ? quota.limitedBy() : null;
+        if (limitedBy != null && client != null) {
+            auditRecorder.record("chat.web_search_limited", "CLIENT", client.getId(), "DENIED",
+                    "daily".equals(limitedBy) ? "daily_web_search_limit_exceeded" : "web_search_limit_exceeded", "LOW",
+                    "联网搜索次数已用完，本次对话未联网");
+        }
+        return limitedBy;
+    }
+
     private Object stream(ChatRequest chatReq, Agent agent, GuardrailPolicy policy, String publicBaseUrl,
-                          java.util.function.Consumer<ChatResponse> onCompleted, Runnable releaseCall) {
+                          java.util.function.Consumer<ChatResponse> onCompleted, Runnable releaseCall,
+                          TerminalControlService.TerminalWebSearchQuota webQuota,
+                          com.shimeta.tool.WebSearchCounter webCounter) {
         SseEmitter emitter = new SseEmitter(180_000L);
         // 流式在后台线程执行：带上本次开放调用的上下文，用量、配额与审计才能记到对应的凭证和终端上
         OpenApiContext ctx = OpenApiContext.get();
@@ -308,7 +334,7 @@ public class OpenChatService {
                 });
                 notifyCompleted(onCompleted, chatResp);
                 writer.write(writer.streamed ? stripper.flush() : chatResp.getReply());
-                writer.finish(chatResp);
+                writer.finish(chatResp, webCounter.count(), webSearchLimited(webQuota, ctx != null ? ctx.getClient() : null));
                 if (!writer.blocked) {
                     auditRecorder.record("chat.invoke", "AGENT", agent.getId(), "SUCCESS", null, "LOW", null);
                 }
@@ -371,7 +397,7 @@ public class OpenChatService {
             safeChunks.forEach(this::sendMessage);
         }
 
-        synchronized void finish(ChatResponse chatResp) {
+        synchronized void finish(ChatResponse chatResp, int webSearchCount, String webSearchLimited) {
             if (!blocked && !closed) {
                 String remaining = guard.flush();
                 if (guard.isViolationDetected()) {
@@ -393,6 +419,11 @@ public class OpenChatService {
             metadata.put("tool_called", chatResp.getToolCalled());
             if (blocked) {
                 metadata.put("guardrail", "blocked");
+            }
+            metadata.put("web_searched", webSearchCount > 0);
+            metadata.put("web_search_count", webSearchCount);
+            if (webSearchLimited != null) {
+                metadata.put("web_search_limited", webSearchLimited);
             }
             endPayload.put("metadata", metadata);
             send("message_end", endPayload);

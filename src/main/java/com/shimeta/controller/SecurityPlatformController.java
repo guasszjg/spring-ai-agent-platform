@@ -141,14 +141,21 @@ public class SecurityPlatformController {
     public ResponseEntity<ApiResponse<ClientCredential>> resetClientCalls(@PathVariable String id,
                                                                           @RequestParam(defaultValue = "total") String scope) {
         try {
-            boolean daily = "daily".equalsIgnoreCase(scope);
-            if (!daily && !"total".equalsIgnoreCase(scope)) {
-                throw new IllegalArgumentException("scope 只能是 total 或 daily");
-            }
-            var resetScope = daily ? com.shimeta.service.ClientControlsService.ResetScope.DAILY
-                    : com.shimeta.service.ClientControlsService.ResetScope.TOTAL;
-            return ResponseEntity.ok(ApiResponse.ok(daily ? "今日次数已清零" : "总次数已清零",
-                    clientControlsService.resetCalls(id, resetScope, CurrentActor.get())));
+            String s = scope == null ? "" : scope.trim().toLowerCase(java.util.Locale.ROOT);
+            var resetScope = switch (s) {
+                case "total" -> com.shimeta.service.ClientControlsService.ResetScope.TOTAL;
+                case "daily" -> com.shimeta.service.ClientControlsService.ResetScope.DAILY;
+                case "web_total" -> com.shimeta.service.ClientControlsService.ResetScope.WEB_TOTAL;
+                case "web_daily" -> com.shimeta.service.ClientControlsService.ResetScope.WEB_DAILY;
+                default -> throw new IllegalArgumentException("scope 只能是 total、daily、web_total 或 web_daily");
+            };
+            String msg = switch (resetScope) {
+                case TOTAL -> "对话总次数已清零";
+                case DAILY -> "对话今日次数已清零";
+                case WEB_TOTAL -> "联网总次数已清零";
+                case WEB_DAILY -> "联网今日次数已清零";
+            };
+            return ResponseEntity.ok(ApiResponse.ok(msg, clientControlsService.resetCalls(id, resetScope, CurrentActor.get())));
         } catch (IllegalStateException e) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(e.getMessage()));
         } catch (IllegalArgumentException e) {

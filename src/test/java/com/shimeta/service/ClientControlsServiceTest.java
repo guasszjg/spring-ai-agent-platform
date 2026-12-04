@@ -43,7 +43,96 @@ class ClientControlsServiceTest {
 
     private static ClientControlsService.ClientControls controls(Integer rpm, Long tokens, Integer maxInput, String hours,
                                                                  Long total, Long daily) {
-        return new ClientControlsService.ClientControls(rpm, tokens, maxInput, hours, total, daily);
+        return new ClientControlsService.ClientControls(rpm, tokens, maxInput, hours, total, daily, null, null);
+    }
+
+    private static ClientControlsService.ClientControls web(Long total, Long daily) {
+        return new ClientControlsService.ClientControls(null, null, null, null, null, null, total, daily);
+    }
+
+    @Test
+    void savesWebSearchLimitsAndValidatesThem() {
+        ClientCredential saved = service.update("cli-1", web(500L, 20L), owner);
+        assertThat(saved.getWebSearchLimit()).isEqualTo(500L);
+        assertThat(saved.getWebSearchDailyLimit()).isEqualTo(20L);
+        assertThat(service.update("cli-1", web(0L, null), owner).getWebSearchLimit()).isNull();
+        assertThatThrownBy(() -> service.update("cli-1", web(10L, 20L), owner))
+                .hasMessageContaining("联网搜索每日次数上限（20）不能大于总次数上限（10）");
+        assertThatThrownBy(() -> service.update("cli-1", web(-1L, null), owner))
+                .hasMessageContaining("联网搜索总次数上限不能为负数");
+    }
+
+    @Test
+    void resetsWebSearchCountersSeparately() {
+        client.setWebSearchUsed(9L);
+        client.setWebSearchDailyUsed(4L);
+        client.setWebSearchDailyDate(LocalDate.now());
+        client.setChatCallsUsed(30L);
+
+        service.resetCalls("cli-1", ClientControlsService.ResetScope.WEB_DAILY, owner);
+        verify(repo).resetDailyWebSearch("cli-1");
+        assertThat(client.getWebSearchToday()).isZero();
+        assertThat(client.getWebSearchUsed()).isEqualTo(9L);
+
+        service.resetCalls("cli-1", ClientControlsService.ResetScope.WEB_TOTAL, owner);
+        verify(repo).resetWebSearch(eq("cli-1"), any());
+        assertThat(client.getWebSearchUsed()).isZero();
+        assertThat(client.getChatCallsUsed()).as("不影响对话次数").isEqualTo(30L);
+        verify(repo, never()).resetChatCalls(anyString(), any());
+    }
+
+    @Test
+    void webSearchIsChargedOncePerConversationNoMatterHowManySearches() {
+        TerminalControlService runtime = new TerminalControlService(repo);
+        LocalDate today = LocalDate.now();
+        when(repo.reserveWebSearch("cli-1", today)).thenReturn(1);
+
+        TerminalControlService.TerminalWebSearchQuota quota = runtime.webSearchQuota(client);
+        assertThat(quota.acquire().allowed()).isTrue();
+        assertThat(quota.acquire().allowed()).isTrue();
+        var third = quota.acquire();
+        assertThat(third.allowed()).isTrue();
+        // 第三次搜索失败：前两次已经成功，这次对话照样算 1 次
+        third.refund().run();
+
+        assertThat(quota.charged()).isTrue();
+        verify(repo, org.mockito.Mockito.times(1)).reserveWebSearch("cli-1", today);
+        verify(repo, never()).releaseWebSearch(anyString(), any());
+    }
+
+    @Test
+    void webSearchChargeIsRefundedWhenEverySearchInTheConversationFails() {
+        TerminalControlService runtime = new TerminalControlService(repo);
+        LocalDate today = LocalDate.now();
+        when(repo.reserveWebSearch("cli-1", today)).thenReturn(1);
+
+        TerminalControlService.TerminalWebSearchQuota quota = runtime.webSearchQuota(client);
+        quota.acquire().refund().run();
+        verify(repo).releaseWebSearch("cli-1", today);
+        assertThat(quota.charged()).isFalse();
+
+        // 第一次失败退还后又搜索成功：重新扣 1 次
+        assertThat(quota.acquire().allowed()).isTrue();
+        assertThat(quota.charged()).isTrue();
+        verify(repo, org.mockito.Mockito.times(2)).reserveWebSearch("cli-1", today);
+    }
+
+    @Test
+    void usedUpWebSearchDeniesTheWholeConversationWithoutQueryingAgain() {
+        TerminalControlService runtime = new TerminalControlService(repo);
+        LocalDate today = LocalDate.now();
+        client.setWebSearchDailyLimit(1L);
+        when(repo.reserveWebSearch("cli-1", today)).thenReturn(0);
+
+        TerminalControlService.TerminalWebSearchQuota quota = runtime.webSearchQuota(client);
+        var denied = quota.acquire();
+        assertThat(denied.allowed()).isFalse();
+        assertThat(denied.deniedMessage()).startsWith("【联网搜索次数已用完】").contains("今日").contains("每日上限 1 次");
+        assertThat(quota.limitedBy()).isEqualTo("daily");
+        assertThat(quota.acquire().allowed()).isFalse();
+        verify(repo, org.mockito.Mockito.times(1)).reserveWebSearch("cli-1", today);
+
+        assertThat(runtime.webSearchQuota(null)).isNull();
     }
 
     @Test

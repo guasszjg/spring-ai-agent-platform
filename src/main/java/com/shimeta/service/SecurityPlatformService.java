@@ -215,7 +215,7 @@ public class SecurityPlatformService {
         StringBuilder sb = new StringBuilder();
         sb.append("\uFEFF");
         // 设备管控的新列追加在末尾，旧版导出的文件仍能按原列位置导入
-        sb.append("ID,终端类型,终端标识,标签名称,所属开发者,状态,限流RPM,每日Token配额,授权智能体,最近活跃时间,最大输入字符,允许调用时段,总对话次数上限,已用对话次数,每日对话次数上限,今日已用次数\n");
+        sb.append("ID,终端类型,终端标识,标签名称,所属开发者,状态,限流RPM,每日Token配额,授权智能体,最近活跃时间,最大输入字符,允许调用时段,总对话次数上限,已用对话次数,每日对话次数上限,今日已用次数,联网总次数上限,联网已用次数,联网每日次数上限,联网今日已用次数\n");
         for (ClientCredential c : list) {
             sb.append(escapeCsv(c.getId())).append(",")
               .append(escapeCsv(c.getClientType())).append(",")
@@ -232,7 +232,11 @@ public class SecurityPlatformService {
               .append(c.getChatCallLimit() != null ? c.getChatCallLimit() : "").append(",")
               .append(c.getChatCallsUsed()).append(",")
               .append(c.getChatDailyLimit() != null ? c.getChatDailyLimit() : "").append(",")
-              .append(c.getChatCallsToday()).append("\n");
+              .append(c.getChatCallsToday()).append(",")
+              .append(c.getWebSearchLimit() != null ? c.getWebSearchLimit() : "").append(",")
+              .append(c.getWebSearchUsed()).append(",")
+              .append(c.getWebSearchDailyLimit() != null ? c.getWebSearchDailyLimit() : "").append(",")
+              .append(c.getWebSearchToday()).append("\n");
         }
         return sb.toString();
     }
@@ -276,6 +280,8 @@ public class SecurityPlatformService {
             Long quota = null;
             int controlsStart;
             int dailyLimitIndex;
+            int webLimitIndex;
+            int webDailyIndex;
 
             java.util.Set<String> validTypes = java.util.Set.of("SN", "MAC", "IMEI", "APP_ID", "CUSTOM_KEY");
             if (cols.length >= 3 && !validTypes.contains(cols[0].trim().toUpperCase()) && validTypes.contains(cols[1].trim().toUpperCase())) {
@@ -291,8 +297,11 @@ public class SecurityPlatformService {
                 }
                 if (cols.length > 8) agentScopeStr = cols[8].trim();
                 // 最大输入字符, 允许调用时段, 总对话次数上限, (已用对话次数), 每日对话次数上限, (今日已用次数)；已用次数只导出不导入
+                // 联网总次数上限, (联网已用), 联网每日次数上限, (联网今日已用)
                 controlsStart = 10;
                 dailyLimitIndex = 14;
+                webLimitIndex = 16;
+                webDailyIndex = 18;
             } else {
                 // Standard import format: 终端类型, 终端标识, 标签名称, 授权智能体, 限流RPM, 每日Token配额
                 clientType = cols[0].trim().toUpperCase();
@@ -305,8 +314,11 @@ public class SecurityPlatformService {
                 if (cols.length > 5 && !cols[5].trim().isEmpty()) {
                     try { quota = Long.parseLong(cols[5].trim()); } catch (Exception ignored) {}
                 }
-                controlsStart = 6; // 最大输入字符, 允许调用时段, 总对话次数上限, 每日对话次数上限
+                // 最大输入字符, 允许调用时段, 总对话次数上限, 每日对话次数上限, 联网总次数上限, 联网每日次数上限
+                controlsStart = 6;
                 dailyLimitIndex = 9;
+                webLimitIndex = 10;
+                webDailyIndex = 11;
             }
 
             try {
@@ -316,7 +328,9 @@ public class SecurityPlatformService {
                                 csvInt(cols, controlsStart, "最大输入字符"),
                                 cols.length > controlsStart + 1 ? cols[controlsStart + 1].trim() : null,
                                 csvLong(cols, controlsStart + 2, "总对话次数上限"),
-                                csvLong(cols, dailyLimitIndex, "每日对话次数上限")));
+                                csvLong(cols, dailyLimitIndex, "每日对话次数上限"),
+                                csvLong(cols, webLimitIndex, "联网总次数上限"),
+                                csvLong(cols, webDailyIndex, "联网每日次数上限")));
                 rpm = controls.rateLimitRpm();
                 quota = controls.dailyTokenQuota();
                 ClientCredential item = new ClientCredential();
@@ -331,11 +345,14 @@ public class SecurityPlatformService {
                 }
                 ClientCredential saved = saveClient(item, actor);
                 if (controls.maxInputChars() != null || controls.allowedHours() != null
-                        || controls.chatCallLimit() != null || controls.chatDailyLimit() != null) {
+                        || controls.chatCallLimit() != null || controls.chatDailyLimit() != null
+                        || controls.webSearchLimit() != null || controls.webSearchDailyLimit() != null) {
                     saved.setMaxInputChars(controls.maxInputChars());
                     saved.setAllowedHours(controls.allowedHours());
                     saved.setChatCallLimit(controls.chatCallLimit());
                     saved.setChatDailyLimit(controls.chatDailyLimit());
+                    saved.setWebSearchLimit(controls.webSearchLimit());
+                    saved.setWebSearchDailyLimit(controls.webSearchDailyLimit());
                     clientRepository.save(saved);
                 }
                 success++;

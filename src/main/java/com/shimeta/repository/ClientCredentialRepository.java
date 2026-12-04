@@ -37,6 +37,31 @@ public interface ClientCredentialRepository extends JpaRepository<ClientCredenti
     @Query(value = "UPDATE client_credentials SET chat_daily_used = 0 WHERE id = :id", nativeQuery = true)
     int resetDailyChatCalls(@Param("id") String id);
 
+    /** 原子占用一次联网搜索：总次数和当天次数都没用完时各加 1；返回 0 表示有一个已用完。写法与 reserveChatCall 相同 */
+    @Modifying
+    @Query(value = "UPDATE client_credentials SET web_search_used = web_search_used + 1, "
+            + "web_search_daily_used = CASE WHEN web_search_daily_date = :today THEN web_search_daily_used + 1 ELSE 1 END, "
+            + "web_search_daily_date = :today "
+            + "WHERE id = :id AND (web_search_limit IS NULL OR web_search_used < web_search_limit) "
+            + "AND (web_search_daily_limit IS NULL OR web_search_daily_date IS NULL OR web_search_daily_date <> :today "
+            + "OR web_search_daily_used < web_search_daily_limit)", nativeQuery = true)
+    int reserveWebSearch(@Param("id") String id, @Param("today") LocalDate today);
+
+    /** 联网搜索没有产生费用（失败、缺 Key、模拟通道）时退还；当天次数只在还是占用那天时退还 */
+    @Modifying
+    @Query(value = "UPDATE client_credentials SET web_search_used = GREATEST(web_search_used - 1, 0), "
+            + "web_search_daily_used = CASE WHEN web_search_daily_date = :day THEN GREATEST(web_search_daily_used - 1, 0) ELSE web_search_daily_used END "
+            + "WHERE id = :id", nativeQuery = true)
+    int releaseWebSearch(@Param("id") String id, @Param("day") LocalDate day);
+
+    @Modifying
+    @Query(value = "UPDATE client_credentials SET web_search_used = 0, web_search_reset_at = :at WHERE id = :id", nativeQuery = true)
+    int resetWebSearch(@Param("id") String id, @Param("at") LocalDateTime at);
+
+    @Modifying
+    @Query(value = "UPDATE client_credentials SET web_search_daily_used = 0 WHERE id = :id", nativeQuery = true)
+    int resetDailyWebSearch(@Param("id") String id);
+
     @Modifying
     @Query(value = "UPDATE client_credentials SET chat_calls_used = 0, chat_calls_reset_at = :at WHERE id = :id", nativeQuery = true)
     int resetChatCalls(@Param("id") String id, @Param("at") LocalDateTime at);

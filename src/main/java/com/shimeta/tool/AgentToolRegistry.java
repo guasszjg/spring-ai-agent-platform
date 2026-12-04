@@ -190,6 +190,7 @@ public class AgentToolRegistry {
     }
 
     public void clearCurrentContext() {
+        currentWebSearchQuota.remove();
         currentContextBochaApiKey.remove();
         currentContextDeepSeekKey.remove();
         currentContextAgentId.remove();
@@ -384,10 +385,46 @@ public class AgentToolRegistry {
     }
 
     public String execute(String toolName, String argumentsJson) {
+        // 联网搜索次数控制：真正搜索前占用一次，次数用完就不搜索，把提示交给模型照常回答
+        WebSearchQuota quota = currentWebSearchQuota.get();
+        WebSearchQuota.Grant grant = null;
+        if (quota != null && isWebSearchTool(toolName) && !isPlatformToolDisabled(toolName)) {
+            grant = quota.acquire();
+            if (!grant.allowed()) {
+                return grant.deniedMessage();
+            }
+        }
         long start = System.currentTimeMillis();
         String result = doExecute(toolName, argumentsJson);
         recordUsage(toolName, result, System.currentTimeMillis() - start);
+        if (grant != null && !isBillableSearchResult(result)) {
+            grant.refund().run();
+        }
         return result;
+    }
+
+    /** 会产生费用的联网搜索工具（博查、DeepSeek） */
+    public static boolean isWebSearchTool(String toolName) {
+        return "bocha_web_search".equals(toolName) || "web_search".equals(toolName) || "deepseek_web_search".equals(toolName);
+    }
+
+    /** 搜索真的调用了外部接口并拿到了结果才算一次；缺 Key、接口报错、关键词为空、模拟通道都不算 */
+    static boolean isBillableSearchResult(String result) {
+        return result != null && FAILURE_PREFIXES.stream().noneMatch(result::startsWith)
+                && !result.startsWith(MOCK_SEARCH_PREFIX);
+    }
+
+    private static final String MOCK_SEARCH_PREFIX = "【联网检索结果 (模拟通道)】";
+
+    private final ThreadLocal<WebSearchQuota> currentWebSearchQuota = new ThreadLocal<>();
+
+    /** 本次对话的联网搜索次数控制；为空表示不限制、不计数 */
+    public void setWebSearchQuota(WebSearchQuota quota) {
+        if (quota == null) {
+            currentWebSearchQuota.remove();
+        } else {
+            currentWebSearchQuota.set(quota);
+        }
     }
 
     private void recordUsage(String toolName, String result, long latencyMs) {

@@ -74,6 +74,20 @@ public class ChatRequest {
      * 服务端预先分配的新会话 ID（开放接口流式输出需要在第一段内容里就带上会话 ID）。
      * 只由服务端设置，不接受客户端传入；conversationId 指向已有会话时不使用。
      */
+    /** 本次对话的联网搜索次数控制（接入终端设备管控），只在服务端设置，不接受请求传入 */
+    @JsonIgnore
+    private transient com.shimeta.tool.WebSearchQuota webSearchQuota;
+
+    @JsonIgnore
+    public com.shimeta.tool.WebSearchQuota getWebSearchQuota() {
+        return webSearchQuota;
+    }
+
+    @JsonIgnore
+    public void setWebSearchQuota(com.shimeta.tool.WebSearchQuota webSearchQuota) {
+        this.webSearchQuota = webSearchQuota;
+    }
+
     @JsonIgnore
     private transient String newConversationId;
 

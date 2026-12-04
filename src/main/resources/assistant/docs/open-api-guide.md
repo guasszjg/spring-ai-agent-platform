@@ -31,7 +31,7 @@
 - `user` / `end_user`：终端用户标识，同一会话必须保持一致
 - `inputs`（可选，兼容 `variables`）：自定义提示词变量键值对（如 `{"store_name":"深圳南山店"}`），自动替换系统提示词中的 `{{store_name}}`；不传时自动回退默认值，兼容已有调用方
 
-阻塞模式返回 `conversation_id`、`message_id`、`reply`、`images`、`videos`、`model`、`tool_called`、`tokens_used`、`latency_ms`、`request_id`；流式模式事件为 `message`、`message_end`（含 `images`、`videos` 与 `metadata`）、`guardrail`、`error`。自定义 HTTP 协议通道不支持流式，会一次性推送。中途停止直接断开连接即可（`POST /open/v1/chat-messages/{taskId}/stop` 返回 `not_supported`）。
+阻塞模式返回 `conversation_id`、`message_id`、`reply`、`images`、`videos`、`model`、`tool_called`、`tokens_used`、`latency_ms`、`request_id`，以及 `web_searched`（这次回答是否成功调用了博查 / DeepSeek 联网搜索工具）和 `web_search_count`（成功的联网搜索次数，流式在 `message_end.metadata`；不含模型通道原生联网）；终端联网次数用完时还有 `web_search_limited`；流式模式事件为 `message`、`message_end`（含 `images`、`videos` 与 `metadata`）、`guardrail`、`error`。自定义 HTTP 协议通道不支持流式，会一次性推送。中途停止直接断开连接即可（`POST /open/v1/chat-messages/{taskId}/stop` 返回 `not_supported`）。
 
 **FAQ 回答附图（`images`）与视频（`videos`）**：命中带图片或视频的 FAQ 且相似度达到阈值时，`images`（最多 9 张）和 `videos`（最多 3 个）分别返回最高分 FAQ 的完整媒体 URL 数组（站内文件自动补全根地址，外部 `http(s)://` 链接原样保留）；域名经反向代理对外时需配置 `app.public-base-url`（环境变量 `APP_PUBLIC_BASE_URL`）。
 
@@ -44,6 +44,7 @@
 - 输入超过终端最大字符：`422 input_too_long`。
 - 当天次数用完：`429 daily_call_limit_exceeded`（带 `Retry-After`，到次日 00:00 自动恢复）。
 - 总次数用完：`429 call_limit_exceeded`（累计计算，需管理员清零或调高上限）。两个都设置时先达到哪个就按哪个拦截，两个都用完时报总次数；调用失败不计次。
+- 联网搜索次数（每日 / 总数，规则同上）：只在智能体启用了博查或 DeepSeek 联网搜索工具、且模型真正联网时，按对话计次：一次对话只要有一次搜索成功就计 1 次，同一次对话里搜索多次也只算 1 次；没装、关闭、停用联网工具，或这次对话的搜索全部失败都不计。用完后对话不会被拒绝，只是不再联网，响应里带 `web_search_limited`（`daily` 或 `total`，流式在 `message_end.metadata`）。模型通道自带的原生联网搜索不计入。
 
 ## 5. 多轮对话、记忆与思考模式
 

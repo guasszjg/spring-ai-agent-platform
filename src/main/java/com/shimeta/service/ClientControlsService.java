@@ -16,11 +16,12 @@ public class ClientControlsService {
     static final int MAX_INPUT_CHARS = 100_000;
 
     public record ClientControls(Integer rateLimitRpm, Long dailyTokenQuota, Integer maxInputChars,
-                                 String allowedHours, Long chatCallLimit, Long chatDailyLimit) {
+                                 String allowedHours, Long chatCallLimit, Long chatDailyLimit,
+                                 Long webSearchLimit, Long webSearchDailyLimit) {
     }
 
-    /** 清零哪个计数：总次数或今日次数，两者互不影响 */
-    public enum ResetScope { TOTAL, DAILY }
+    /** 清零哪个计数：对话总次数 / 对话今日次数 / 联网总次数 / 联网今日次数，互不影响 */
+    public enum ResetScope { TOTAL, DAILY, WEB_TOTAL, WEB_DAILY }
 
     private final ClientCredentialRepository clientRepository;
     private final AuditRecorder auditRecorder;
@@ -48,6 +49,8 @@ public class ClientControlsService {
         client.setAllowedHours(normalized.allowedHours());
         client.setChatCallLimit(normalized.chatCallLimit());
         client.setChatDailyLimit(normalized.chatDailyLimit());
+        client.setWebSearchLimit(normalized.webSearchLimit());
+        client.setWebSearchDailyLimit(normalized.webSearchDailyLimit());
         ClientCredential saved = clientRepository.save(client);
         auditRecorder.record("client.controls", "CLIENT", id, "SUCCESS", null, "MEDIUM",
                 client.getClientId() + " " + before + " -> " + summary(saved));
@@ -58,6 +61,24 @@ public class ClientControlsService {
     @Transactional
     public ClientCredential resetCalls(String id, ResetScope scope, CurrentActor actor) {
         ClientCredential client = requireManageable(id, actor);
+        if (scope == ResetScope.WEB_DAILY) {
+            long used = client.getWebSearchToday();
+            clientRepository.resetDailyWebSearch(id);
+            auditRecorder.record("client.web_search_reset", "CLIENT", id, "SUCCESS", null, "MEDIUM",
+                    client.getClientId() + " today=" + used + " -> 0");
+            client.setWebSearchDailyUsed(0L);
+            return client;
+        }
+        if (scope == ResetScope.WEB_TOTAL) {
+            long used = client.getWebSearchUsed();
+            LocalDateTime now = LocalDateTime.now();
+            clientRepository.resetWebSearch(id, now);
+            auditRecorder.record("client.web_search_reset", "CLIENT", id, "SUCCESS", null, "MEDIUM",
+                    client.getClientId() + " used=" + used + " -> 0");
+            client.setWebSearchUsed(0L);
+            client.setWebSearchResetAt(now);
+            return client;
+        }
         if (scope == ResetScope.DAILY) {
             long used = client.getChatCallsToday();
             clientRepository.resetDailyChatCalls(id);
@@ -110,7 +131,12 @@ public class ClientControlsService {
         if (callLimit != null && dailyLimit != null && dailyLimit > callLimit) {
             throw new IllegalArgumentException("每日对话次数上限（" + dailyLimit + "）不能大于总对话次数上限（" + callLimit + "）");
         }
-        return new ClientControls(rpm, dailyTokens, maxInput, hours, callLimit, dailyLimit);
+        Long webLimit = positiveOrNull(controls.webSearchLimit(), "联网搜索总次数上限");
+        Long webDailyLimit = positiveOrNull(controls.webSearchDailyLimit(), "联网搜索每日次数上限");
+        if (webLimit != null && webDailyLimit != null && webDailyLimit > webLimit) {
+            throw new IllegalArgumentException("联网搜索每日次数上限（" + webDailyLimit + "）不能大于总次数上限（" + webLimit + "）");
+        }
+        return new ClientControls(rpm, dailyTokens, maxInput, hours, callLimit, dailyLimit, webLimit, webDailyLimit);
     }
 
     static <T extends Number> T positiveOrNull(T value, String label) {
@@ -126,6 +152,7 @@ public class ClientControlsService {
     static String summary(ClientCredential c) {
         return "rpm=" + c.getRateLimitRpm() + " dailyTokens=" + c.getDailyTokenQuota()
                 + " maxInput=" + c.getMaxInputChars() + " hours=" + c.getAllowedHours()
-                + " callLimit=" + c.getChatCallLimit() + " dailyCallLimit=" + c.getChatDailyLimit();
+                + " callLimit=" + c.getChatCallLimit() + " dailyCallLimit=" + c.getChatDailyLimit()
+                + " webLimit=" + c.getWebSearchLimit() + " webDailyLimit=" + c.getWebSearchDailyLimit();
     }
 }

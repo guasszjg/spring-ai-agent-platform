@@ -146,4 +146,95 @@ class OpenChatTerminalControlTest {
         assertThat(((ResponseEntity<?>) failed).getStatusCode().value()).isEqualTo(502);
         verify(terminal).releaseChatCall(reservation);
     }
+
+    @Test
+    void passesWebSearchQuotaToTheModelAndFlagsLimitedReplies() {
+        when(terminal.reserveChatCall(client)).thenReturn(granted());
+        client.setWebSearchDailyLimit(3L);
+        TerminalControlService.TerminalWebSearchQuota quota = new TerminalControlService.TerminalWebSearchQuota(terminal, client);
+        when(terminal.webSearchQuota(client)).thenReturn(quota);
+        when(terminal.reserveWebSearch(client)).thenReturn(
+                new TerminalControlService.CallReservation(false, TerminalControlService.LimitHit.DAILY, java.time.LocalDate.now(), client));
+        org.mockito.ArgumentCaptor<com.shimeta.model.ChatRequest> captor = org.mockito.ArgumentCaptor.forClass(com.shimeta.model.ChatRequest.class);
+        when(aiChatService.chat(captor.capture())).thenAnswer(inv -> {
+            // 模型想联网，但次数已用完：工具拿到提示，对话照常回答
+            com.shimeta.model.ChatRequest req = inv.getArgument(0);
+            assertThat(req.getWebSearchQuota().acquire().allowed()).isFalse();
+            return new ChatResponse("a1", "agent", "暂时无法联网，根据已有信息回答", 10L, "m", 5);
+        });
+
+        Object result = service.chat(request("今天深圳天气"), null);
+        ResponseEntity<?> resp = (ResponseEntity<?>) result;
+        assertThat(resp.getStatusCode().value()).isEqualTo(200);
+        java.util.Map<?, ?> data = (java.util.Map<?, ?>) ((com.shimeta.model.ApiResponse<?>) resp.getBody()).getData();
+        assertThat(data.get("web_search_limited")).isEqualTo("daily");
+        assertThat(data.get("web_searched")).isEqualTo(false);
+        assertThat(data.get("web_search_count")).isEqualTo(0);
+        assertThat(captor.getValue().getWebSearchQuota()).isInstanceOf(com.shimeta.tool.WebSearchCounter.class);
+    }
+
+    @Test
+    void reportsHowManyWebSearchesTheReplyUsed() {
+        when(terminal.reserveChatCall(client)).thenReturn(granted());
+        when(aiChatService.chat(any())).thenAnswer(inv -> {
+            com.shimeta.model.ChatRequest req = inv.getArgument(0);
+            // 两次成功的搜索，一次失败退还
+            req.getWebSearchQuota().acquire();
+            req.getWebSearchQuota().acquire();
+            req.getWebSearchQuota().acquire().refund().run();
+            return new ChatResponse("a1", "agent", "联网后的回答", 10L, "m", 5);
+        });
+        ResponseEntity<?> resp = (ResponseEntity<?>) service.chat(request("今天新闻"), null);
+        java.util.Map<?, ?> data = (java.util.Map<?, ?>) ((com.shimeta.model.ApiResponse<?>) resp.getBody()).getData();
+        assertThat(data.get("web_searched")).isEqualTo(true);
+        assertThat(data.get("web_search_count")).isEqualTo(2);
+        assertThat(data.containsKey("web_search_limited")).isFalse();
+    }
+
+    @Test
+    void terminalIsChargedOnceEvenWhenTheReplySearchesThreeTimes() {
+        when(terminal.reserveChatCall(client)).thenReturn(granted());
+        when(terminal.webSearchQuota(client)).thenReturn(new TerminalControlService.TerminalWebSearchQuota(terminal, client));
+        when(terminal.reserveWebSearch(client)).thenReturn(granted());
+        when(aiChatService.chat(any())).thenAnswer(inv -> {
+            com.shimeta.tool.WebSearchQuota q = ((com.shimeta.model.ChatRequest) inv.getArgument(0)).getWebSearchQuota();
+            q.acquire();
+            q.acquire();
+            q.acquire();
+            return new ChatResponse("a1", "agent", "联网后的回答", 10L, "m", 5);
+        });
+        ResponseEntity<?> resp = (ResponseEntity<?>) service.chat(request("今天新闻"), null);
+        java.util.Map<?, ?> data = (java.util.Map<?, ?>) ((com.shimeta.model.ApiResponse<?>) resp.getBody()).getData();
+        assertThat(data.get("web_searched")).isEqualTo(true);
+        assertThat(data.get("web_search_count")).as("实际搜索次数照实返回").isEqualTo(3);
+        verify(terminal, org.mockito.Mockito.times(1)).reserveWebSearch(client);
+        verify(terminal, never()).releaseWebSearch(any());
+    }
+
+    @Test
+    void countsWebSearchesEvenWithoutATerminal() {
+        OpenApiContext.get().setClient(null);
+        when(aiChatService.chat(any())).thenAnswer(inv -> {
+            ((com.shimeta.model.ChatRequest) inv.getArgument(0)).getWebSearchQuota().acquire();
+            return new ChatResponse("a1", "agent", "回答", 10L, "m", 5);
+        });
+        ResponseEntity<?> resp = (ResponseEntity<?>) service.chat(request("你好"), null);
+        java.util.Map<?, ?> data = (java.util.Map<?, ?>) ((com.shimeta.model.ApiResponse<?>) resp.getBody()).getData();
+        assertThat(data.get("web_searched")).isEqualTo(true);
+        assertThat(data.get("web_search_count")).isEqualTo(1);
+        verify(terminal, never()).reserveChatCall(any());
+    }
+
+    @Test
+    void repliesWithoutWebSearchHaveNoLimitFlag() {
+        when(terminal.reserveChatCall(client)).thenReturn(granted());
+        when(terminal.webSearchQuota(client)).thenReturn(new TerminalControlService.TerminalWebSearchQuota(terminal, client));
+        when(aiChatService.chat(any())).thenReturn(new ChatResponse("a1", "agent", "回答", 10L, "m", 5));
+        ResponseEntity<?> resp = (ResponseEntity<?>) service.chat(request("你好"), null);
+        java.util.Map<?, ?> data = (java.util.Map<?, ?>) ((com.shimeta.model.ApiResponse<?>) resp.getBody()).getData();
+        assertThat(data.containsKey("web_search_limited")).isFalse();
+        assertThat(data.get("web_searched")).isEqualTo(false);
+        assertThat(data.get("web_search_count")).isEqualTo(0);
+        verify(terminal, never()).reserveWebSearch(any());
+    }
 }

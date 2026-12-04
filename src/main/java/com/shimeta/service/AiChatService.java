@@ -281,6 +281,8 @@ public class AiChatService {
             }
         }
         toolRegistry.setCurrentContextAgentId(agent.getId());
+        // 接入终端的联网搜索次数控制（只有开放接口带终端时才有）
+        toolRegistry.setWebSearchQuota(request.getWebSearchQuota());
         // 启用了 DeepSeek 联网搜索时才取 Key（工具管理页单独填写的优先，否则用模型网关 DeepSeek 通道的）
         if (platformToolService != null && hasTool(tools, "deepseek_web_search")) {
             toolRegistry.setCurrentContextDeepSeekKey(platformToolService.resolveDeepSeekSearchKey());

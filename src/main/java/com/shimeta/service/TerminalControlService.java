@@ -92,6 +92,108 @@ public class TerminalControlService {
         return "该接入终端的对话总次数已用完（总上限 " + c.getChatCallLimit() + " 次），请联系管理员在「设备管控」里调整或清零";
     }
 
+    /** 占用一次联网搜索次数，规则与对话次数相同：总次数和当天次数同时检查、同时加 1 */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public CallReservation reserveWebSearch(ClientCredential client) {
+        if (client == null || client.getId() == null) {
+            return CallReservation.none();
+        }
+        LocalDate today = LocalDate.now();
+        if (clientRepository.reserveWebSearch(client.getId(), today) > 0) {
+            return new CallReservation(true, null, today, client);
+        }
+        ClientCredential fresh = clientRepository.findById(client.getId()).orElse(client);
+        boolean totalUsedUp = fresh.getWebSearchLimit() != null && fresh.getWebSearchUsed() >= fresh.getWebSearchLimit();
+        return new CallReservation(false, totalUsedUp ? LimitHit.TOTAL : LimitHit.DAILY, today, fresh);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void releaseWebSearch(CallReservation reservation) {
+        if (reservation == null || !reservation.allowed() || reservation.client() == null || reservation.day() == null) {
+            return;
+        }
+        try {
+            clientRepository.releaseWebSearch(reservation.client().getId(), reservation.day());
+        } catch (Exception e) {
+            log.warn("退还终端联网搜索次数失败 client={}: {}", reservation.client().getId(), e.getMessage());
+        }
+    }
+
+    /** 交给模型的工具结果：不搜索，让模型照常回答并告诉用户拿不到最新信息 */
+    public static String webSearchDeniedMessage(CallReservation r) {
+        ClientCredential c = r.client();
+        String reason = r.hit() == LimitHit.DAILY
+                ? "该设备今日联网搜索次数已用完（每日上限 " + c.getWebSearchDailyLimit() + " 次，明天 00:00 恢复）"
+                : "该设备联网搜索总次数已用完（总上限 " + c.getWebSearchLimit() + " 次）";
+        return "【联网搜索次数已用完】" + reason + "，本次没有联网。请不要再调用联网搜索工具，"
+                + "直接根据知识库和已有知识回答，并告诉用户暂时无法获取最新的网络信息。";
+    }
+
+    /**
+     * 为一次开放对话创建联网搜索次数控制。终端为空时返回 null（不限制、不计数）。
+     * 按对话计次：一次对话里只要有一次搜索成功就扣 1 次，同一次对话里再搜索不再扣；
+     * 这次对话的搜索全部失败时退还。第一次被拒后不再查库，后面的搜索直接拒绝
+     */
+    public TerminalWebSearchQuota webSearchQuota(ClientCredential client) {
+        return client == null || client.getId() == null ? null : new TerminalWebSearchQuota(this, client);
+    }
+
+    public static final class TerminalWebSearchQuota implements com.shimeta.tool.WebSearchQuota {
+        private final TerminalControlService service;
+        private final ClientCredential client;
+        private String deniedMessage;
+        private LimitHit deniedBy;
+        /** 本次对话已经扣掉的那 1 次；为空表示还没扣 */
+        private CallReservation reserved;
+        /** 本次对话已放行、还没退还的搜索数（工具按顺序执行，退还时之前的搜索都已结束，没退还的就是成功的） */
+        private int outstanding;
+
+        TerminalWebSearchQuota(TerminalControlService service, ClientCredential client) {
+            this.service = service;
+            this.client = client;
+        }
+
+        @Override
+        public synchronized Grant acquire() {
+            if (deniedMessage != null) {
+                return Grant.deny(deniedMessage);
+            }
+            if (reserved == null) {
+                CallReservation r = service.reserveWebSearch(client);
+                if (!r.allowed()) {
+                    deniedBy = r.hit();
+                    deniedMessage = webSearchDeniedMessage(r);
+                    return Grant.deny(deniedMessage);
+                }
+                reserved = r;
+            }
+            outstanding++;
+            return Grant.allow(this::searchFailed);
+        }
+
+        /** 一次搜索没有产生费用：如果这次对话还没有成功的搜索，就把扣掉的 1 次退回去 */
+        private synchronized void searchFailed() {
+            outstanding = Math.max(0, outstanding - 1);
+            if (outstanding == 0 && reserved != null) {
+                service.releaseWebSearch(reserved);
+                reserved = null;
+            }
+        }
+
+        /** 本次对话是否扣了联网次数 */
+        public synchronized boolean charged() {
+            return reserved != null;
+        }
+
+        /** 本次对话里联网搜索是否因次数用完被拦过；为空表示没有 */
+        public synchronized String limitedBy() {
+            if (deniedBy == null) {
+                return null;
+            }
+            return deniedBy == LimitHit.DAILY ? "daily" : "total";
+        }
+    }
+
     /** 距离明天 00:00 的秒数，用作每日次数用完时的 Retry-After */
     public static long secondsUntilTomorrow(LocalDateTime now) {
         return Math.max(1, Duration.between(now, now.toLocalDate().plusDays(1).atStartOfDay()).getSeconds());

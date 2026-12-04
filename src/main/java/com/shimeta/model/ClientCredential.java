@@ -87,6 +87,25 @@ public class ClientCredential {
     @Column(name = "chat_daily_date", insertable = false, updatable = false)
     private java.time.LocalDate chatDailyDate;
 
+    /** 设备管控：联网搜索总次数上限 / 每日上限，为空不限；已用次数同样只由计数语句原子增减 */
+    @Column(name = "web_search_limit")
+    private Long webSearchLimit;
+
+    @Column(name = "web_search_used", insertable = false, updatable = false)
+    private Long webSearchUsed;
+
+    @Column(name = "web_search_reset_at", insertable = false, updatable = false)
+    private LocalDateTime webSearchResetAt;
+
+    @Column(name = "web_search_daily_limit")
+    private Long webSearchDailyLimit;
+
+    @Column(name = "web_search_daily_used", insertable = false, updatable = false)
+    private Long webSearchDailyUsed;
+
+    @Column(name = "web_search_daily_date", insertable = false, updatable = false)
+    private java.time.LocalDate webSearchDailyDate;
+
     @Column(length = 16)
     private String status = "ACTIVE";
 
@@ -164,6 +183,24 @@ public class ClientCredential {
     public void setChatDailyUsed(Long chatDailyUsed) { this.chatDailyUsed = chatDailyUsed; }
     public java.time.LocalDate getChatDailyDate() { return chatDailyDate; }
     public void setChatDailyDate(java.time.LocalDate chatDailyDate) { this.chatDailyDate = chatDailyDate; }
+
+    public Long getWebSearchLimit() { return webSearchLimit; }
+    public void setWebSearchLimit(Long webSearchLimit) { this.webSearchLimit = webSearchLimit; }
+    public Long getWebSearchUsed() { return webSearchUsed != null ? webSearchUsed : 0L; }
+    public void setWebSearchUsed(Long webSearchUsed) { this.webSearchUsed = webSearchUsed; }
+    public LocalDateTime getWebSearchResetAt() { return webSearchResetAt; }
+    public void setWebSearchResetAt(LocalDateTime webSearchResetAt) { this.webSearchResetAt = webSearchResetAt; }
+    public Long getWebSearchDailyLimit() { return webSearchDailyLimit; }
+    public void setWebSearchDailyLimit(Long webSearchDailyLimit) { this.webSearchDailyLimit = webSearchDailyLimit; }
+    public Long getWebSearchDailyUsed() { return webSearchDailyUsed != null ? webSearchDailyUsed : 0L; }
+    public void setWebSearchDailyUsed(Long webSearchDailyUsed) { this.webSearchDailyUsed = webSearchDailyUsed; }
+    public java.time.LocalDate getWebSearchDailyDate() { return webSearchDailyDate; }
+    public void setWebSearchDailyDate(java.time.LocalDate webSearchDailyDate) { this.webSearchDailyDate = webSearchDailyDate; }
+
+    /** 今天的已用联网搜索次数：计数日期不是今天时为 0 */
+    public long getWebSearchToday() {
+        return java.time.LocalDate.now().equals(webSearchDailyDate) ? getWebSearchDailyUsed() : 0L;
+    }
 
     /** 今天的已用对话次数：计数日期不是今天时为 0（每天 00:00 自动重置，按服务器时区） */
     public long getChatCallsToday() {

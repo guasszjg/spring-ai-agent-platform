@@ -7278,5 +7278,88 @@
       ]
     },
     "referenceAnswer": "打开「开放与安全 › 关于」标签页查看当前版本、后端编译时间与前端构建时间。"
+  },
+  {
+    "id": "terminal-controls-standard",
+    "category": "模式与边界",
+    "capabilityId": "security.terminal.controls",
+    "variant": "standard",
+    "role": "SUPER_ADMIN",
+    "question": "怎么限制某台广告机每天最多对话 50 次、每天最多联网 10 次？",
+    "expect": {
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "设备管控",
+        "接入终端"
+      ]
+    },
+    "referenceAnswer": "在「开放与安全 › 接入终端」找到已启用的终端，点操作栏的「设备管控」，在「智能体对话次数」的每日次数填 50，在「联网搜索次数」的每日次数填 10 后保存；每日次数每天 00:00 自动重置，待审批或已停用的终端不能设置。"
+  },
+  {
+    "id": "terminal-controls-paraphrase",
+    "category": "模式与边界",
+    "capabilityId": "security.terminal.controls",
+    "variant": "paraphrase",
+    "role": "DEVELOPER",
+    "question": "联网搜索要花钱，能不能按设备控制联网次数？用完了会怎样？",
+    "expect": {
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "设备管控",
+        "联网搜索次数",
+        "web_search_limited"
+      ]
+    },
+    "referenceAnswer": "可以。在「接入终端 › 设备管控」设置联网搜索的每日 / 总次数；只有智能体打开了博查或 DeepSeek 联网工具且模型真正联网时才计次，按对话计（一次对话搜索多次也只算 1 次），搜索全部失败不计；用完后对话照常回答但不再联网，开放接口响应带 web_search_limited。"
+  },
+  {
+    "id": "websearch-modes-standard",
+    "category": "使用问答",
+    "capabilityId": "tool.websearch.modes",
+    "variant": "standard",
+    "role": "DEVELOPER",
+    "question": "调试页的「原生联网」关掉了，为什么智能体还是会联网？",
+    "expect": {
+      "toolsAny": [
+        "search_platform_docs"
+      ],
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "工具",
+        "原生联网"
+      ]
+    },
+    "referenceAnswer": "「原生联网」只控制模型通道自带的原生联网，且只在调试页生效、不是总开关；智能体「工具」区打开了博查或 DeepSeek 联网搜索工具就会联网，要关闭请在工具区关掉。"
+  },
+  {
+    "id": "websearch-modes-paraphrase",
+    "category": "使用问答",
+    "capabilityId": "tool.websearch.modes",
+    "variant": "paraphrase",
+    "role": "DEVELOPER",
+    "question": "开放接口返回里怎么知道这次回答有没有上网查？",
+    "expect": {
+      "toolsAny": [
+        "search_platform_docs"
+      ],
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "web_searched",
+        "web_search_count"
+      ]
+    },
+    "referenceAnswer": "看响应里的 web_searched（是否成功调用了联网搜索工具）和 web_search_count（成功的联网搜索次数），流式在 message_end 的 metadata 里；模型通道原生联网不计入。"
   }
 ]

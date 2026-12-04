@@ -218,4 +218,47 @@ class SecurityPlatformServiceP2Test {
         assertTrue(errors.get(2).contains("不能为负数"));
         assertTrue(errors.get(3).contains("不能大于总对话次数上限"));
     }
+
+    @Test
+    void csvCarriesWebSearchLimits() {
+        CurrentActor actor = new CurrentActor("dev-1", "dev_user", UserRole.DEVELOPER);
+        ClientCredential c = new ClientCredential();
+        c.setId("cli-1");
+        c.setOwnerId("dev-1");
+        c.setClientType("SN");
+        c.setClientId("SN12345");
+        c.setStatus("ACTIVE");
+        c.setWebSearchLimit(500L);
+        c.setWebSearchUsed(12L);
+        c.setWebSearchDailyLimit(20L);
+        c.setWebSearchDailyUsed(4L);
+        c.setWebSearchDailyDate(java.time.LocalDate.now());
+        when(clientRepository.findByOwnerIdOrderByUpdatedAtDesc("dev-1")).thenReturn(List.of(c));
+        String csv = service.exportClientsCsv(actor);
+        assertTrue(csv.contains("今日已用次数,联网总次数上限,联网已用次数,联网每日次数上限,联网今日已用次数"));
+        assertTrue(csv.contains(",500,12,20,4"));
+
+        List<ClientCredential> saved = new java.util.ArrayList<>();
+        when(clientRepository.save(any(ClientCredential.class))).thenAnswer(inv -> {
+            saved.add(inv.getArgument(0));
+            return inv.getArgument(0);
+        });
+        String standard = "终端类型,终端标识,标签名称,授权智能体,限流RPM,每日Token配额,最大输入字符,允许调用时段,总对话次数上限,每日对话次数上限,联网总次数上限,联网每日次数上限\n" +
+                "SN,SN-W001,,,,,,,,,300,10\n" +
+                "SN,SN-W002,,,,,,,,,5,10\n";
+        Map<String, Object> result = service.importClientsCsv(standard, actor);
+        assertEquals(1, result.get("imported"));
+        ClientCredential w = saved.stream().filter(x -> "SN-W001".equals(x.getClientId())).reduce((a, b) -> b).orElseThrow();
+        assertEquals(300L, w.getWebSearchLimit());
+        assertEquals(10L, w.getWebSearchDailyLimit());
+
+        saved.clear();
+        String exported = "ID,终端类型,终端标识,标签名称,所属开发者,状态,限流RPM,每日Token配额,授权智能体,最近活跃时间,最大输入字符,允许调用时段,总对话次数上限,已用对话次数,每日对话次数上限,今日已用次数,联网总次数上限,联网已用次数,联网每日次数上限,联网今日已用次数\n" +
+                "cli-x,SN,SN-W003,,dev_user,ACTIVE,,,,,,,,0,,0,80,7,8,3\n";
+        assertEquals(1, service.importClientsCsv(exported, actor).get("imported"));
+        ClientCredential e = saved.get(saved.size() - 1);
+        assertEquals(80L, e.getWebSearchLimit());
+        assertEquals(8L, e.getWebSearchDailyLimit());
+        assertEquals(0L, e.getWebSearchUsed(), "已用次数只导出不导入");
+    }
 }

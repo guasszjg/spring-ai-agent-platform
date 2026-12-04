@@ -804,19 +804,9 @@ public class LlmGatewayService {
         if (provider == null) {
             return false;
         }
-        if (isWebSearchEnabled(provider.getCustomConfig())) {
-            return true;
-        }
-        // 智能兜底：只要接口是定制中转端点 (包含 modelLlmModel) 或为 Header 鉴权的 deepseek-v4-flash，默认自动开启服务端原生联网搜索
-        String url = provider.getBaseUrl();
-        if (url != null && url.contains("modelLlmModel")) {
-            return true;
-        }
-        String model = provider.getDefaultModel();
-        if (model != null && model.equalsIgnoreCase("deepseek-v4-flash") && hasCustomHeaders(provider.getCustomConfig())) {
-            return true;
-        }
-        return false;
+        // 只有通道里明确勾选了「启用服务端原生联网搜索」才开启。原生联网由供应商按次计费，
+        // 不再按接口地址或模型名自动开启，避免在管理员不知情的情况下产生费用
+        return isWebSearchEnabled(provider.getCustomConfig());
     }
 
     public static boolean isWebSearchEnabled(String customConfigJson) {

@@ -198,6 +198,7 @@
     { "id": "template.delete", "menu": "构建 › 场景模板", "tabId": "templates", "action": "删除场景模板", "handling": "WRITE", "risk": "D", "tool": "delete_resource", "roles": ["SUPER_ADMIN", "DEVELOPER"], "docAnchor": "场景模板" },
 
     { "id": "tool.builtin.explain", "menu": "构建 › 工具", "tabId": "tools", "action": "了解时间工具、DeepSeek 联网搜索与博查联网搜索", "handling": "DOC", "roles": ["SUPER_ADMIN", "DEVELOPER", "VIEWER"], "docAnchor": "工具" },
+    { "id": "tool.websearch.modes", "menu": "构建 › 工具", "tabId": "tools", "action": "了解联网工具与模型原生联网的区别、什么时候会联网和计费、开放接口怎么判断这次回答有没有联网", "handling": "DOC", "roles": ["SUPER_ADMIN", "DEVELOPER", "VIEWER"], "docAnchor": "工具" },
     { "id": "tool.bocha.config", "menu": "构建 › 工具", "tabId": "tools", "action": "配置博查联网搜索 API Key", "handling": "GUIDE", "roles": ["SUPER_ADMIN", "DEVELOPER"], "docAnchor": "工具" },
     { "id": "tool.http.explain", "menu": "构建 › 工具", "tabId": "tools", "action": "查看内置与自定义 HTTP 工具清单与状态", "handling": "READ", "tool": "list_resources", "roles": ["SUPER_ADMIN", "DEVELOPER", "VIEWER"], "docAnchor": "工具" },
     { "id": "tool.http.create", "menu": "构建 › 工具", "tabId": "tools", "action": "新建自定义 HTTP 工具", "handling": "WRITE", "risk": "A", "tool": "create_http_tool", "roles": ["SUPER_ADMIN", "DEVELOPER"], "docAnchor": "工具" },
@@ -280,6 +281,7 @@
     { "id": "security.api_key.revoke", "menu": "管理 › 开放与安全 › 开放凭证", "tabId": "security", "action": "停用、轮换或吊销开放 API 凭证", "handling": "WRITE", "risk": "D", "tool": "revoke_api_key", "roles": ["SUPER_ADMIN", "DEVELOPER"], "docAnchor": "2. 凭证：权限与范围" },
     { "id": "security.terminal.explain", "menu": "管理 › 开放与安全 › 接入终端", "tabId": "security", "action": "了解接入终端管控模式与 X-Client-Id 请求头规范", "handling": "DOC", "roles": ["SUPER_ADMIN", "DEVELOPER", "VIEWER"], "docAnchor": "4. 接入终端（X-Client-Id）" },
     { "id": "security.terminal.list", "menu": "管理 › 开放与安全 › 接入终端", "tabId": "security", "action": "查看接入终端设备列表与状态", "handling": "READ", "tool": "list_resources", "roles": ["SUPER_ADMIN", "DEVELOPER", "VIEWER"], "docAnchor": "4. 接入终端（X-Client-Id）" },
+    { "id": "security.terminal.controls", "menu": "管理 › 开放与安全 › 接入终端", "tabId": "security", "action": "为已启用的接入终端设置设备管控（RPM、每日 Token、最大输入、允许时段、对话次数与联网搜索次数的每日 / 总数上限）并清零已用次数", "handling": "GUIDE", "roles": ["SUPER_ADMIN", "DEVELOPER"], "docAnchor": "4. 接入终端（X-Client-Id）" },
     { "id": "security.usage.ratelimit", "menu": "管理 › 开放与安全 › 用量统计", "tabId": "security", "action": "了解开放接口限流（RPM）、每日 Token 配额与幂等（Idempotency-Key）", "handling": "DOC", "roles": ["SUPER_ADMIN", "DEVELOPER", "VIEWER"], "docAnchor": "6. 限流、配额与幂等" },
     { "id": "security.guardrail.explain", "menu": "管理 › 开放与安全 › 护栏策略", "tabId": "security", "action": "查看当前生效的护栏策略（敏感词、PII 脱敏、注入检测、紧急停用、最大历史轮数）", "handling": "READ", "tool": "get_resource", "roles": ["SUPER_ADMIN", "DEVELOPER", "VIEWER"], "docAnchor": "开放与安全" },
     { "id": "security.guardrail.update", "menu": "管理 › 开放与安全 › 护栏策略", "tabId": "security", "action": "修改护栏策略配置", "handling": "WRITE", "risk": "D", "tool": "update_guardrail_policy", "roles": ["SUPER_ADMIN", "DEVELOPER"], "docAnchor": "开放与安全" },
