@@ -43,6 +43,9 @@ public class OpenKnowledgeBaseController {
     /** 批量录入问答对单次上限。 */
     static final int MAX_BATCH_FAQS = 100;
 
+    /** 单次上传关联 FAQ 附件的文件数上限（图片 9 + 视频 3）。 */
+    static final int MAX_MEDIA_FILES_PER_REQUEST = KnowledgeBaseService.MAX_FAQ_IMAGES + KnowledgeBaseService.MAX_FAQ_VIDEOS;
+
     /**
      * 批量录入请求体：{"faqs": [...], "on_duplicate": "SKIP"}。faqs 也接受 "items"；
      * on_duplicate 为 SKIP（默认）/ OVERWRITE / ADD，也接受 "onDuplicate"。
@@ -252,6 +255,63 @@ public class OpenKnowledgeBaseController {
     }
 
     /**
+     * 录入问答对并一起上传附件（multipart）：字段与 JSON 录入相同，另加 file（可重复，也接受 files）。
+     * 文件和外部链接合计超过图片 9 张、视频 3 个，或任一文件格式 / 大小不合格时，整条不创建、文件不保存。
+     */
+    @PostMapping(value = "/{id}/faqs", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<?> createFaqMultipart(@PathVariable String id,
+                                                @RequestParam(value = "question", required = false) String question,
+                                                @RequestParam(value = "answer", required = false) String answer,
+                                                @RequestParam(value = "category", required = false) String category,
+                                                @RequestParam(value = "image_urls", required = false) List<String> imageUrls,
+                                                @RequestParam(value = "video_urls", required = false) List<String> videoUrls,
+                                                @RequestParam(value = "file", required = false) List<MultipartFile> file,
+                                                @RequestParam(value = "files", required = false) List<MultipartFile> filesAlias) {
+        OpenApiContext ctx = OpenApiContext.get();
+        if (ctx == null || !ctx.hasScope(OpenApiScopes.KB_WRITE)) {
+            return error(HttpStatus.FORBIDDEN, "scope_missing", "当前凭证缺少 kb:write 权限");
+        }
+        KnowledgeBase kb = knowledgeBaseRepository.findById(id).orElse(null);
+        if (kb == null || !authorizationService.canManageKnowledgeBase(ctx.asActor(), kb)) {
+            return error(HttpStatus.FORBIDDEN, "kb_out_of_scope", "无权创建问答对");
+        }
+        List<MultipartFile> files = new ArrayList<>();
+        if (file != null) {
+            files.addAll(file);
+        }
+        if (filesAlias != null) {
+            files.addAll(filesAlias);
+        }
+        if (files.size() > MAX_MEDIA_FILES_PER_REQUEST) {
+            return error(HttpStatus.BAD_REQUEST, "too_many_files",
+                    "单次最多上传 " + MAX_MEDIA_FILES_PER_REQUEST + " 个文件（图片 9 张 + 视频 3 个），本次 " + files.size() + " 个");
+        }
+        CreateFaqRequest req = new CreateFaqRequest();
+        req.setQuestion(question);
+        req.setAnswer(answer);
+        if (category != null && !category.isBlank()) {
+            req.setCategory(category);
+        }
+        req.setImageUrls(imageUrls);
+        req.setVideoUrls(videoUrls);
+        try {
+            KnowledgeFaq faq = knowledgeBaseService.createFaqWithMedia(id, req, files, ctx.asActor());
+            auditRecorder.record("kb.faq_create_with_media", "KNOWLEDGE_BASE", id, "SUCCESS", null, "LOW",
+                    "faq=" + faq.getId() + ",files=" + files.size());
+            usageRecorder.record("kb.faq_create", null, null, 200, null, 20, 0, 0, null);
+            return ResponseEntity.ok(ApiResponse.ok("创建问答成功", faq));
+        } catch (KnowledgeBaseService.FaqMediaException e) {
+            return error(HttpStatus.BAD_REQUEST, e.getCode(), e.getMessage());
+        } catch (IllegalArgumentException e) {
+            return error(HttpStatus.BAD_REQUEST, "invalid_parameter", e.getMessage());
+        } catch (IllegalStateException e) {
+            return error(HttpStatus.FORBIDDEN, "kb_out_of_scope", e.getMessage());
+        } catch (Exception e) {
+            return error(HttpStatus.INTERNAL_SERVER_ERROR, "upload_failed", e.getMessage());
+        }
+    }
+
+    /**
      * 批量录入问答对：每条独立保存，单条失败不影响其他条目，逐条返回结果。
      */
     @PostMapping("/{id}/faqs/batch")
@@ -343,39 +403,41 @@ public class OpenKnowledgeBaseController {
     }
 
     /**
-     * 上传 FAQ 附件（图片或视频），返回的 url 填入问答对的 image_urls / video_urls。
+     * 上传图片 / 视频并直接关联到指定 FAQ，一次可传多个文件（表单字段 file，可重复；也接受 files）。
+     * 按顺序处理，图片最多 9 张、视频最多 3 个（含已有附件）；名额用完的文件不保存、标为 media_limit_reached。
+     * 至少一个成功时返回 200，全部失败时返回 400，两种情况都带逐个文件的结果。
      */
-    @PostMapping(value = "/{id}/faqs/media", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public ResponseEntity<?> uploadFaqMedia(@PathVariable String id, @RequestParam("file") MultipartFile file) {
+    @PostMapping(value = "/{id}/faqs/{faqId}/media", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<?> attachFaqMedia(@PathVariable String id, @PathVariable String faqId,
+                                            @RequestParam(value = "file", required = false) List<MultipartFile> file,
+                                            @RequestParam(value = "files", required = false) List<MultipartFile> filesAlias) {
         OpenApiContext ctx = OpenApiContext.get();
         if (ctx == null || !ctx.hasScope(OpenApiScopes.KB_WRITE)) {
             return error(HttpStatus.FORBIDDEN, "scope_missing", "当前凭证缺少 kb:write 权限");
         }
         KnowledgeBase kb = knowledgeBaseRepository.findById(id).orElse(null);
         if (kb == null || !authorizationService.canManageKnowledgeBase(ctx.asActor(), kb)) {
-            return error(HttpStatus.FORBIDDEN, "kb_out_of_scope", "无权向该知识库上传问答附件");
+            return error(HttpStatus.FORBIDDEN, "kb_out_of_scope", "无权修改该知识库问答对");
         }
-        if (file == null || file.isEmpty()) {
-            return error(HttpStatus.BAD_REQUEST, "invalid_parameter", "上传文件不能为空");
+        List<MultipartFile> files = new ArrayList<>();
+        if (file != null) {
+            files.addAll(file);
         }
-        String kind = KnowledgeBaseService.faqMediaKind(file.getOriginalFilename());
-        if (kind == null) {
-            return error(HttpStatus.BAD_REQUEST, "unsupported_media_type",
-                    "仅支持图片（PNG、JPG、JPEG、GIF、WEBP、SVG）或视频（MP4、WEBM、MOV）");
+        if (filesAlias != null) {
+            files.addAll(filesAlias);
         }
+        if (files.isEmpty()) {
+            return error(HttpStatus.BAD_REQUEST, "invalid_parameter", "请用表单字段 file 上传至少一个文件");
+        }
+        if (files.size() > MAX_MEDIA_FILES_PER_REQUEST) {
+            return error(HttpStatus.BAD_REQUEST, "too_many_files",
+                    "单次最多上传 " + MAX_MEDIA_FILES_PER_REQUEST + " 个文件（图片 9 张 + 视频 3 个），本次 " + files.size() + " 个");
+        }
+        KnowledgeBaseService.FaqMediaAttachOutcome outcome;
         try {
-            String url = "image".equals(kind)
-                    ? knowledgeBaseService.saveFaqImage(file, ctx.asActor())
-                    : knowledgeBaseService.saveFaqVideo(file, ctx.asActor());
-            auditRecorder.record("kb.faq_media_upload", "KNOWLEDGE_BASE", id, "SUCCESS", null, "LOW",
-                    kind + ":" + file.getOriginalFilename());
-            usageRecorder.record("kb.faq_media_upload", null, null, 200, null, 20, 0, 0, null);
-            Map<String, Object> data = new LinkedHashMap<>();
-            data.put("url", url);
-            data.put("type", kind);
-            data.put("filename", file.getOriginalFilename());
-            data.put("size", file.getSize());
-            return ResponseEntity.ok(ApiResponse.ok("上传成功", data));
+            outcome = knowledgeBaseService.attachFaqMedia(id, faqId, files, ctx.asActor());
+        } catch (java.util.NoSuchElementException e) {
+            return error(HttpStatus.NOT_FOUND, "faq_not_found", e.getMessage());
         } catch (IllegalArgumentException e) {
             return error(HttpStatus.BAD_REQUEST, "invalid_parameter", e.getMessage());
         } catch (IllegalStateException e) {
@@ -383,6 +445,55 @@ public class OpenKnowledgeBaseController {
         } catch (Exception e) {
             return error(HttpStatus.INTERNAL_SERVER_ERROR, "upload_failed", e.getMessage());
         }
+
+        List<Map<String, Object>> rows = new ArrayList<>();
+        int attached = 0;
+        for (KnowledgeBaseService.FaqMediaAttachResult r : outcome.results()) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("index", r.index());
+            row.put("filename", r.filename());
+            row.put("type", r.type());
+            row.put("success", r.success());
+            if (r.success()) {
+                row.put("url", r.url());
+                attached++;
+            } else {
+                row.put("code", r.code());
+                row.put("error", r.error());
+            }
+            rows.add(row);
+        }
+        int failed = rows.size() - attached;
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("faq_id", faqId);
+        data.put("attached", attached);
+        data.put("failed", failed);
+        data.put("image_count", outcome.imageCount());
+        data.put("video_count", outcome.videoCount());
+        data.put("image_remaining", KnowledgeBaseService.MAX_FAQ_IMAGES - outcome.imageCount());
+        data.put("video_remaining", KnowledgeBaseService.MAX_FAQ_VIDEOS - outcome.videoCount());
+        data.put("results", rows);
+
+        if (attached == 0) {
+            String code = rows.stream().map(r -> (String) r.get("code")).distinct().count() == 1
+                    ? (String) rows.get(0).get("code") : "media_attach_failed";
+            auditRecorder.record("kb.faq_media_attach", "KNOWLEDGE_BASE", id, "ERROR", code, "LOW",
+                    "faq=" + faqId + ",attached=0,failed=" + failed);
+            data.put("code", code);
+            OpenApiContext c = OpenApiContext.get();
+            if (c != null) {
+                data.put("request_id", c.getRequestId());
+            }
+            String message = "media_limit_reached".equals(code)
+                    ? "关联失败：该 FAQ 的附件名额已满（图片最多 9 张、视频最多 3 个）"
+                    : "关联失败：" + rows.get(0).get("error");
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(ApiResponse.error(message, data));
+        }
+        auditRecorder.record("kb.faq_media_attach", "KNOWLEDGE_BASE", id, failed == 0 ? "SUCCESS" : "WARNING", null, "LOW",
+                "faq=" + faqId + ",attached=" + attached + ",failed=" + failed);
+        usageRecorder.record("kb.faq_media_attach", null, null, 200, null, 20, 0, 0, null);
+        String message = failed == 0 ? "已关联 " + attached + " 个附件" : "已关联 " + attached + " 个附件，" + failed + " 个失败";
+        return ResponseEntity.ok(ApiResponse.ok(message, data));
     }
 
     @PutMapping("/{id}/faqs/{faqId}")

@@ -253,38 +253,128 @@ class OpenKnowledgeBaseFaqTest {
     }
 
     @Test
-    @DisplayName("附件上传：图片走 saveFaqImage、视频走 saveFaqVideo，返回 url 与 type")
-    void uploadMediaRoutesByExtension() {
+    @DisplayName("路由：同一路径 POST /faqs，JSON 走原录入，multipart 走带文件录入")
+    void createFaqRoutesByContentType() throws Exception {
         context(OpenApiScopes.KB_WRITE);
         manageable();
-        MockMultipartFile img = new MockMultipartFile("file", "logo.PNG", "image/png", new byte[]{1, 2, 3});
-        MockMultipartFile vid = new MockMultipartFile("file", "intro.mp4", "video/mp4", new byte[]{4, 5});
-        when(knowledgeBaseService.saveFaqImage(eq(img), any())).thenReturn("/uploads/knowledge/img_1.png");
-        when(knowledgeBaseService.saveFaqVideo(eq(vid), any())).thenReturn("/uploads/knowledge/vid_1.mp4");
+        KnowledgeFaq saved = new KnowledgeFaq();
+        saved.setId("faq-9");
+        when(knowledgeBaseService.createFaq(eq("kb-1"), any(CreateFaqRequest.class))).thenReturn(saved);
+        when(knowledgeBaseService.createFaqWithMedia(eq("kb-1"), any(CreateFaqRequest.class), any(), any())).thenReturn(saved);
+        org.springframework.test.web.servlet.MockMvc mvc =
+                org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).build();
 
-        ResponseEntity<?> r1 = controller.uploadFaqMedia("kb-1", img);
-        assertThat(r1.getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(data(r1)).containsEntry("url", "/uploads/knowledge/img_1.png").containsEntry("type", "image");
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/open/v1/knowledge-bases/kb-1/faqs")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"question\":\"q\",\"answer\":\"a\",\"image_urls\":[\"https://x.com/1.png\"]}"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk());
+        verify(knowledgeBaseService).createFaq(eq("kb-1"), any(CreateFaqRequest.class));
 
-        ResponseEntity<?> r2 = controller.uploadFaqMedia("kb-1", vid);
-        assertThat(data(r2)).containsEntry("url", "/uploads/knowledge/vid_1.mp4").containsEntry("type", "video");
+        MockMultipartFile img = new MockMultipartFile("file", "a.png", "image/png", new byte[]{1});
+        MockMultipartFile vid = new MockMultipartFile("file", "b.mp4", "video/mp4", new byte[]{2});
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart("/open/v1/knowledge-bases/kb-1/faqs")
+                        .file(img).file(vid)
+                        .param("question", "三丽鸥在哪").param("answer", "D区B1 DB135").param("category", "商户")
+                        .param("image_urls", "https://x.com/1.png", "https://x.com/2.png"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk());
+        org.mockito.ArgumentCaptor<CreateFaqRequest> req = org.mockito.ArgumentCaptor.forClass(CreateFaqRequest.class);
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<List<org.springframework.web.multipart.MultipartFile>> files =
+                org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(knowledgeBaseService).createFaqWithMedia(eq("kb-1"), req.capture(), files.capture(), any());
+        assertThat(req.getValue().getQuestion()).isEqualTo("三丽鸥在哪");
+        assertThat(req.getValue().getCategory()).isEqualTo("商户");
+        assertThat(req.getValue().getImageUrls()).containsExactly("https://x.com/1.png", "https://x.com/2.png");
+        assertThat(files.getValue()).extracting(org.springframework.web.multipart.MultipartFile::getOriginalFilename)
+                .containsExactly("a.png", "b.mp4");
+        verify(knowledgeBaseService, times(1)).createFaq(any(), any(CreateFaqRequest.class));
     }
 
     @Test
-    @DisplayName("附件上传：不支持的格式 400 unsupported_media_type；缺 kb:write 403")
-    void uploadMediaGuards() {
+    @DisplayName("带文件录入：超上限返回 400 media_limit_reached（整条未创建）")
+    void createFaqMultipartLimit() {
         context(OpenApiScopes.KB_WRITE);
         manageable();
-        MockMultipartFile exe = new MockMultipartFile("file", "a.exe", "application/octet-stream", new byte[]{1});
-        ResponseEntity<?> bad = controller.uploadFaqMedia("kb-1", exe);
-        assertThat(bad.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
-        assertThat(data(bad).get("code")).isEqualTo("unsupported_media_type");
+        when(knowledgeBaseService.createFaqWithMedia(eq("kb-1"), any(), any(), any()))
+                .thenThrow(new KnowledgeBaseService.FaqMediaException("media_limit_reached", "关联失败：图片共 10 张"));
+        MockMultipartFile img = new MockMultipartFile("file", "a.png", "image/png", new byte[]{1});
+        ResponseEntity<?> resp = controller.createFaqMultipart("kb-1", "q", "a", null, null, null, List.of(img), null);
+        assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(data(resp).get("code")).isEqualTo("media_limit_reached");
+    }
+
+    @Test
+    @DisplayName("附件关联：部分成功返回 200，带逐个结果与剩余名额")
+    void attachMediaPartial() {
+        context(OpenApiScopes.KB_WRITE);
+        manageable();
+        MockMultipartFile a = new MockMultipartFile("file", "a.png", "image/png", new byte[]{1});
+        MockMultipartFile b = new MockMultipartFile("file", "b.png", "image/png", new byte[]{1});
+        KnowledgeFaq faq = new KnowledgeFaq();
+        faq.setId("faq-1");
+        when(knowledgeBaseService.attachFaqMedia(eq("kb-1"), eq("faq-1"), eq(List.of(a, b)), any()))
+                .thenReturn(new KnowledgeBaseService.FaqMediaAttachOutcome(List.of(
+                        new KnowledgeBaseService.FaqMediaAttachResult(0, "a.png", "image", "/uploads/knowledge/img_1.png", null, null),
+                        new KnowledgeBaseService.FaqMediaAttachResult(1, "b.png", "image", null, "media_limit_reached",
+                                "关联失败：该 FAQ 的图片已达上限 9 个")), faq, 9, 0));
+
+        ResponseEntity<?> resp = controller.attachFaqMedia("kb-1", "faq-1", List.of(a), List.of(b));
+
+        assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.OK);
+        Map<String, Object> d = data(resp);
+        assertThat(d).containsEntry("attached", 1).containsEntry("failed", 1)
+                .containsEntry("image_count", 9).containsEntry("image_remaining", 0).containsEntry("video_remaining", 3);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) d.get("results");
+        assertThat(rows.get(0)).containsEntry("success", true).containsEntry("url", "/uploads/knowledge/img_1.png");
+        assertThat(rows.get(1)).containsEntry("success", false).containsEntry("code", "media_limit_reached");
+    }
+
+    @Test
+    @DisplayName("附件关联：名额已满全部失败时返回 400 media_limit_reached，提示关联失败")
+    void attachMediaAllFull() {
+        context(OpenApiScopes.KB_WRITE);
+        manageable();
+        MockMultipartFile a = new MockMultipartFile("file", "a.png", "image/png", new byte[]{1});
+        when(knowledgeBaseService.attachFaqMedia(eq("kb-1"), eq("faq-1"), any(), any()))
+                .thenReturn(new KnowledgeBaseService.FaqMediaAttachOutcome(List.of(
+                        new KnowledgeBaseService.FaqMediaAttachResult(0, "a.png", "image", null, "media_limit_reached",
+                                "关联失败：该 FAQ 的图片已达上限 9 个")), new KnowledgeFaq(), 9, 0));
+
+        ResponseEntity<?> resp = controller.attachFaqMedia("kb-1", "faq-1", List.of(a), null);
+
+        assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        ApiResponse<?> body = (ApiResponse<?>) resp.getBody();
+        assertThat(body.getMessage()).contains("关联失败");
+        assertThat(data(resp)).containsEntry("code", "media_limit_reached").containsEntry("attached", 0);
+    }
+
+    @Test
+    @DisplayName("附件关联：没有文件 400；超过 12 个 400 too_many_files；FAQ 不存在 404；缺 kb:write 403")
+    void attachMediaGuards() {
+        context(OpenApiScopes.KB_WRITE);
+        manageable();
+        ResponseEntity<?> none = controller.attachFaqMedia("kb-1", "faq-1", null, null);
+        assertThat(none.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+
+        List<org.springframework.web.multipart.MultipartFile> many = new ArrayList<>();
+        for (int i = 0; i <= OpenKnowledgeBaseController.MAX_MEDIA_FILES_PER_REQUEST; i++) {
+            many.add(new MockMultipartFile("file", i + ".png", "image/png", new byte[]{1}));
+        }
+        ResponseEntity<?> tooMany = controller.attachFaqMedia("kb-1", "faq-1", many, null);
+        assertThat(tooMany.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(data(tooMany).get("code")).isEqualTo("too_many_files");
+
+        MockMultipartFile a = new MockMultipartFile("file", "a.png", "image/png", new byte[]{1});
+        when(knowledgeBaseService.attachFaqMedia(eq("kb-1"), eq("faq-x"), any(), any()))
+                .thenThrow(new java.util.NoSuchElementException("FAQ 不存在或不属于该知识库: faq-x"));
+        ResponseEntity<?> missing = controller.attachFaqMedia("kb-1", "faq-x", List.of(a), null);
+        assertThat(missing.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(data(missing).get("code")).isEqualTo("faq_not_found");
 
         context(OpenApiScopes.KB_READ);
-        MockMultipartFile img = new MockMultipartFile("file", "a.png", "image/png", new byte[]{1});
-        ResponseEntity<?> noScope = controller.uploadFaqMedia("kb-1", img);
+        ResponseEntity<?> noScope = controller.attachFaqMedia("kb-1", "faq-1", List.of(a), null);
         assertThat(noScope.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
-        verify(knowledgeBaseService, never()).saveFaqImage(any(), any());
-        verify(knowledgeBaseService, never()).saveFaqVideo(any(), any());
+        verify(knowledgeBaseService, times(1)).attachFaqMedia(any(), any(), any(), any());
     }
 }

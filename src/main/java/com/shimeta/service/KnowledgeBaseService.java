@@ -1804,6 +1804,196 @@ public class KnowledgeBaseService {
 
     // ==================== FAQ 媒体附件上传与校验辅助 ====================
 
+    /** 单个附件的关联结果：成功时 url 非空，失败时 code / error 非空。 */
+    public record FaqMediaAttachResult(int index, String filename, String type, String url, String code, String error) {
+        public boolean success() {
+            return url != null;
+        }
+    }
+
+    /** 上传附件并关联到 FAQ 的结果：逐个文件的结果与更新后的 FAQ。 */
+    public record FaqMediaAttachOutcome(List<FaqMediaAttachResult> results, KnowledgeFaq faq,
+                                        int imageCount, int videoCount) {
+    }
+
+    /**
+     * 上传图片 / 视频并直接追加到指定 FAQ。按文件顺序处理：先查格式和剩余名额，再存盘，
+     * 名额已满的文件不写入磁盘、标为 media_limit_reached；其余文件照常关联。
+     * 锁住这条 FAQ，并发上传不会超出上限；事务回滚时删除本次已存盘的文件。
+     */
+    @Transactional
+    public FaqMediaAttachOutcome attachFaqMedia(String knowledgeBaseId, String faqId, List<MultipartFile> files,
+                                                CurrentActor actor) {
+        KnowledgeBase kb = knowledgeBaseRepository.findById(knowledgeBaseId)
+                .orElseThrow(() -> new IllegalArgumentException("知识库不存在: " + knowledgeBaseId));
+        if (!resourceAuthorizationService.canManageKnowledgeBase(actor, kb)) {
+            throw new IllegalStateException("权限不足：您无权修改该知识库FAQ");
+        }
+        KnowledgeFaq faq = faqRepository.findForUpdate(faqId)
+                .filter(f -> kb.getId().equals(f.getKnowledgeBaseId()))
+                .orElseThrow(() -> new java.util.NoSuchElementException("FAQ 不存在或不属于该知识库: " + faqId));
+
+        List<String> images = new ArrayList<>(parseMediaUrls(faq.getImageUrls(), MAX_FAQ_IMAGES));
+        List<String> videos = new ArrayList<>(parseMediaUrls(faq.getVideoUrls(), MAX_FAQ_VIDEOS));
+        List<String> savedThisCall = new ArrayList<>();
+        deleteFilesOnRollback(savedThisCall);
+
+        List<FaqMediaAttachResult> results = new ArrayList<>();
+        for (int i = 0; i < files.size(); i++) {
+            MultipartFile file = files.get(i);
+            String name = file == null ? null : file.getOriginalFilename();
+            String kind = faqMediaKind(name);
+            if (file == null || file.isEmpty()) {
+                results.add(new FaqMediaAttachResult(i, name, kind, null, "invalid_parameter", "文件为空"));
+                continue;
+            }
+            if (kind == null) {
+                results.add(new FaqMediaAttachResult(i, name, null, null, "unsupported_media_type",
+                        "仅支持图片（PNG、JPG、JPEG、GIF、WEBP、SVG）或视频（MP4、WEBM、MOV）"));
+                continue;
+            }
+            boolean image = "image".equals(kind);
+            List<String> target = image ? images : videos;
+            int max = image ? MAX_FAQ_IMAGES : MAX_FAQ_VIDEOS;
+            if (target.size() >= max) {
+                results.add(new FaqMediaAttachResult(i, name, kind, null, "media_limit_reached",
+                        "关联失败：该 FAQ 的" + (image ? "图片" : "视频") + "已达上限 " + max + " 个"));
+                continue;
+            }
+            try {
+                String url = image ? saveFaqImage(file, actor) : saveFaqVideo(file, actor);
+                savedThisCall.add(url);
+                target.add(url);
+                results.add(new FaqMediaAttachResult(i, name, kind, url, null, null));
+            } catch (IllegalArgumentException e) {
+                results.add(new FaqMediaAttachResult(i, name, kind, null, "invalid_parameter", e.getMessage()));
+            }
+        }
+
+        if (!savedThisCall.isEmpty()) {
+            try {
+                faq.setImageUrls(images.isEmpty() ? null : objectMapper.writeValueAsString(images));
+                faq.setVideoUrls(videos.isEmpty() ? null : objectMapper.writeValueAsString(videos));
+            } catch (Exception e) {
+                throw new IllegalStateException("保存 FAQ 附件地址失败: " + e.getMessage(), e);
+            }
+            if (faq.getContentType() == null || faq.getContentType().isBlank() || "TEXT".equalsIgnoreCase(faq.getContentType())) {
+                faq.setContentType("MIXED");
+            }
+            faq = faqRepository.save(faq);
+        }
+        return new FaqMediaAttachOutcome(results, faq, images.size(), videos.size());
+    }
+
+    /** FAQ 附件校验失败，code 为开放接口错误码（media_limit_reached / unsupported_media_type / invalid_parameter）。 */
+    public static class FaqMediaException extends IllegalArgumentException {
+        private final String code;
+
+        public FaqMediaException(String code, String message) {
+            super(message);
+            this.code = code;
+        }
+
+        public String getCode() {
+            return code;
+        }
+    }
+
+    /**
+     * 录入 FAQ 时一起上传附件：先校验全部文件（格式、大小、与 req 里外部链接合计的数量上限），
+     * 任何一个不通过就整条不创建、文件也不落盘；全部通过后存盘并创建 FAQ。事务回滚时删除已存盘的文件。
+     */
+    @Transactional
+    public KnowledgeFaq createFaqWithMedia(String knowledgeBaseId, CreateFaqRequest req, List<MultipartFile> files,
+                                           CurrentActor actor) {
+        KnowledgeBase kb = knowledgeBaseRepository.findById(knowledgeBaseId)
+                .orElseThrow(() -> new IllegalArgumentException("知识库不存在: " + knowledgeBaseId));
+        if (!resourceAuthorizationService.canManageKnowledgeBase(actor, kb)) {
+            throw new IllegalStateException("权限不足：您无权在该知识库创建FAQ");
+        }
+        if (req.getQuestion() == null || req.getQuestion().trim().isEmpty()) {
+            throw new IllegalArgumentException("FAQ 问题不能为空");
+        }
+        if (req.getAnswer() == null || req.getAnswer().trim().isEmpty()) {
+            throw new IllegalArgumentException("FAQ 答案不能为空");
+        }
+        List<String> images = new ArrayList<>(validateFaqMediaUrls(req.getImageUrls(), Integer.MAX_VALUE, "图片"));
+        List<String> videos = new ArrayList<>(validateFaqMediaUrls(req.getVideoUrls(), Integer.MAX_VALUE, "视频"));
+        List<MultipartFile> imageFiles = new ArrayList<>();
+        List<MultipartFile> videoFiles = new ArrayList<>();
+        for (MultipartFile file : files == null ? List.<MultipartFile>of() : files) {
+            if (file == null || file.isEmpty()) {
+                continue;
+            }
+            String name = file.getOriginalFilename();
+            String kind = faqMediaKind(name);
+            if (kind == null) {
+                throw new FaqMediaException("unsupported_media_type", "文件 " + name
+                        + " 格式不支持：仅支持图片（PNG、JPG、JPEG、GIF、WEBP、SVG）或视频（MP4、WEBM、MOV）");
+            }
+            if ("image".equals(kind)) {
+                if (file.getSize() > MAX_FAQ_IMAGE_SIZE_BYTES) {
+                    throw new FaqMediaException("invalid_parameter", "图片 " + name + " 超过 10MB");
+                }
+                imageFiles.add(file);
+            } else {
+                if (file.getSize() > MAX_FAQ_VIDEO_SIZE_BYTES) {
+                    throw new FaqMediaException("invalid_parameter", "视频 " + name + " 超过 500MB");
+                }
+                videoFiles.add(file);
+            }
+        }
+        int imageTotal = images.size() + imageFiles.size();
+        int videoTotal = videos.size() + videoFiles.size();
+        if (imageTotal > MAX_FAQ_IMAGES) {
+            throw new FaqMediaException("media_limit_reached", "关联失败：图片共 " + imageTotal + " 张（链接 " + images.size()
+                    + " + 文件 " + imageFiles.size() + "），超过每条 FAQ 上限 " + MAX_FAQ_IMAGES + " 张，本条未创建");
+        }
+        if (videoTotal > MAX_FAQ_VIDEOS) {
+            throw new FaqMediaException("media_limit_reached", "关联失败：视频共 " + videoTotal + " 个（链接 " + videos.size()
+                    + " + 文件 " + videoFiles.size() + "），超过每条 FAQ 上限 " + MAX_FAQ_VIDEOS + " 个，本条未创建");
+        }
+
+        List<String> saved = new ArrayList<>();
+        deleteFilesOnRollback(saved);
+        for (MultipartFile f : imageFiles) {
+            String url = saveFaqImage(f, actor);
+            saved.add(url);
+            images.add(url);
+        }
+        for (MultipartFile f : videoFiles) {
+            String url = saveFaqVideo(f, actor);
+            saved.add(url);
+            videos.add(url);
+        }
+        req.setImageUrls(images);
+        req.setVideoUrls(videos);
+        return createFaq(knowledgeBaseId, req, actor);
+    }
+
+    /** 事务回滚时删掉本次已存盘的附件，避免留下没有 FAQ 引用的文件。 */
+    private void deleteFilesOnRollback(List<String> urls) {
+        if (!org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            return;
+        }
+        org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                new org.springframework.transaction.support.TransactionSynchronization() {
+                    @Override
+                    public void afterCompletion(int status) {
+                        if (status != STATUS_COMMITTED) {
+                            for (String url : urls) {
+                                try {
+                                    Files.deleteIfExists(Paths.get("uploads", "knowledge",
+                                            url.substring(url.lastIndexOf('/') + 1)));
+                                } catch (IOException e) {
+                                    log.warn("回滚后删除 FAQ 附件失败 {}: {}", url, e.getMessage());
+                                }
+                            }
+                        }
+                    }
+                });
+    }
+
     /**
      * 按扩展名判断 FAQ 附件类型：返回 "image"、"video"，不支持的格式返回 null。
      */

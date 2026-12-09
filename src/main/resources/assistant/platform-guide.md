@@ -239,8 +239,27 @@ AI 助手自身消耗的 token 也计入概览的用量与成本；超级管理�
 
 1. 在「开放与安全」创建 API Key，授权要调用的智能体；
 2. 请求 `POST /open/v1/chat-messages`，请求头 `Authorization: Bearer <API Key>`；
-3. 请求体包含 `agentId`（智能体 ID 或编码）、`message`（用户问题）、`responseMode`（`streaming` 为 SSE 流式输出，其他值如 `blocking` 为一次性返回 JSON），可选 `conversationId` 续接多轮对话（若智能体开启了记忆压缩，早期对话摘要自动在服务端生效），可选 `inputs` 传入自定义提示词变量键值对；
+3. 请求体包含 `agentId`（智能体 ID 或编码）、`message`（用户问题）、`responseMode`（`streaming` 为 SSE 流式输出，其他值如 `blocking` 为一次性返回 JSON），可选 `conversationId` 续接多轮对话（若智能体开启了记忆压缩，早期对话摘要自动在服务端生效），可选 `inputs` 传入自定义提示词变量键值对，可选 `knowledge_base_ids` 只为本次请求指定检索的知识库（省略用智能体的绑定，`[]` 本轮不查知识库，最多 10 个，需要 `kb:read` 和对应知识库的使用权限）；
 4. 可选请求头：`X-End-User` 标识终端用户，`Idempotency-Key` 防止重复提交，`X-Request-Id` 便于排查。
+
+### 通过开放 API 维护 FAQ
+
+凭证需要 `kb:write`，账号要能管理该知识库。自建知识库和 Dify 知识库都支持。
+
+| 要做的事 | 接口 | 说明 |
+|---|---|---|
+| 录入一条 FAQ | `POST /open/v1/knowledge-bases/{id}/faqs`（JSON） | `question`、`answer` 必填，可带 `category`、`image_urls`（外部链接，≤ 9）、`video_urls`（≤ 3） |
+| 录入一条 FAQ 并上传本地图片 / 视频 | 同一地址，改用 multipart | 表单字段 `question`、`answer`、`category`、`image_urls` / `video_urls` 和 `file`（可重复，单次 ≤ 12 个）；文件和链接合计超过 9 张图或 3 个视频、格式不支持或超大小时整条不创建，文件也不保存 |
+| 给已有 FAQ 补图片 / 视频 | `POST …/faqs/{faqId}/media`（multipart） | 上传后直接关联到这条 FAQ，可一次传多个；已有附件算在内，名额满了的文件不保存，提示「关联失败」（`media_limit_reached`），其余照常关联 |
+| 修改、删除附件或调整顺序 | `PUT …/faqs/{faqId}` | 传完整的 `image_urls` / `video_urls` 整体替换，传 `[]` 清空 |
+| 批量录入 | `POST …/faqs/batch`（JSON） | 单次 ≤ 100 条，逐条返回成败；按问题查重，`on_duplicate` 取 `SKIP`（默认，已有就跳过）、`OVERWRITE`（覆盖）或 `ADD`（不查重） |
+
+- 每条 FAQ 最多 9 张图片、3 个视频，平台上传的文件和外部链接合并计数，图片和视频分开算；
+- 图片 PNG / JPG / JPEG / GIF / WEBP / SVG，单张 ≤ 10MB；视频 MP4 / WEBM / MOV，单个 ≤ 500MB；
+- 批量录入只接受 JSON。带本地文件时，先批量录入，再按返回的 `faq_id` 调 `…/faqs/{faqId}/media` 补附件；
+- Excel / CSV 导入（预览、查重）、导出、批量启用 / 停用 / 改分类 / 删除只在页面「FAQ」页提供。
+
+完整的字段、返回示例和错误码见「开放与安全 → 接入文档」。
 
 ## AI 助手
 
@@ -292,6 +311,20 @@ AI 助手支持**实时界面联动与跨页面操作（Live UI Co-pilot）**：
 ### 开放 API 返回 429，或回答没有联网
 
 429 是限流或次数用完：`rate_limited`（每分钟请求数）、`quota_exceeded`（每日 Token）、`daily_call_limit_exceeded`（终端今日对话次数用完，次日 00:00 恢复）、`call_limit_exceeded`（终端对话总次数用完，需在「接入终端 › 设备管控」清零或调高上限）。回答正常但响应里带 `web_search_limited`，说明该终端的联网搜索次数用完了，这次没有联网。
+
+### 开放 API 能给 FAQ 加图片和视频、批量录入吗？
+
+能，见「开放与安全 › 通过开放 API 维护 FAQ」。新建时用 multipart 调 `POST /open/v1/knowledge-bases/{id}/faqs`，问题、答案和文件一次提交，不需要先有 `faqId`；已有的 FAQ 补附件调 `POST …/faqs/{faqId}/media`，上传后直接关联。批量录入 `POST …/faqs/batch` 单次最多 100 条，只接受 JSON，图片视频写外部链接，或录入后再按 `faq_id` 补文件。Excel 导入、导出和批量启停只在页面上。
+
+### 用接口上传 FAQ 图片提示「关联失败」
+
+每条 FAQ 最多 9 张图片、3 个视频，已有的附件（平台上传和外部链接）都算在内，图片和视频分开算。
+- `POST …/faqs/{faqId}/media` 返回 `media_limit_reached`：这条 FAQ 的名额满了，多出的文件没有保存。先用 `PUT …/faqs/{faqId}` 传新的 `image_urls` / `video_urls` 删掉不要的，再上传；响应里的 `image_remaining` / `video_remaining` 是剩余名额。部分文件成功时返回 200，`results` 里逐个列出成败。
+- multipart 录入 `POST …/faqs` 返回 `media_limit_reached`：文件加链接超过上限，这条 FAQ 没有创建，文件也没保存，减少附件后重新提交即可。
+
+### 接口批量录入 FAQ，同一个问题会不会录成两条？
+
+默认不会。`POST …/faqs/batch` 按问题查重（去掉首尾空白、连续空白算一个空格、不区分大小写和全角半角），`on_duplicate` 默认 `SKIP`：已有相同问题就跳过并返回已有的 `faq_id`，所以超时或部分失败后整批重提也不会重复。`OVERWRITE` 会用新内容覆盖已有 FAQ 的答案、分类和附件，`ADD` 不查重。同一请求里重复的问题只处理第一条，其余标 `duplicate_in_request`。单条录入 `POST …/faqs` 不查重。
 
 ### 原生联网怎么开？通道勾选后还要打开调试页的「原生联网」开关吗？
 

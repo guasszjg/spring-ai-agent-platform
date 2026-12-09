@@ -7424,10 +7424,10 @@
       "answerContainsAny": [
         "image_urls",
         "faqs/batch",
-        "faqs/media"
+        "/media"
       ]
     },
-    "referenceAnswer": "支持。录入和修改 FAQ 时可带 image_urls（最多 9 张）和 video_urls（最多 3 个），也兼容驼峰；本地文件先调 POST /open/v1/knowledge-bases/{id}/faqs/media 上传拿到 url；POST …/faqs/batch 一次最多录入 100 条，逐条返回成功或失败。需要 kb:write。Excel 导入、导出和批量启停只在页面上。批量录入按问题查重：on_duplicate 默认 SKIP 跳过已有问题，可选 OVERWRITE 覆盖或 ADD 不查重。"
+    "referenceAnswer": "支持。录入和修改 FAQ 时可带 image_urls（最多 9 张）和 video_urls（最多 3 个），也兼容驼峰；本地文件调 POST /open/v1/knowledge-bases/{id}/faqs/{faqId}/media 上传并直接关联到这条 FAQ，可一次传多个；POST …/faqs/batch 一次最多录入 100 条，逐条返回成功或失败，按问题查重（on_duplicate 默认 SKIP）。需要 kb:write。Excel 导入、导出和批量启停只在页面上。"
   },
   {
     "id": "openapi-faq-batch-partial",
@@ -7475,5 +7475,49 @@
       ]
     },
     "referenceAnswer": "批量录入 POST …/faqs/batch 默认不会：按问题查重（规则同页面导入），on_duplicate 默认 SKIP，已有相同问题就跳过并返回已有 faq_id；OVERWRITE 用新内容覆盖；ADD 才会新增第二条。同一请求里重复的问题只处理第一条，其余标 duplicate_in_request。单条录入 POST …/faqs 不查重。"
+  },
+  {
+    "id": "openapi-faq-media-limit",
+    "category": "使用问答",
+    "capabilityId": "security.docs.kb_faq_api",
+    "variant": "paraphrase",
+    "role": "DEVELOPER",
+    "question": "用接口给一条 FAQ 上传图片，它已经有 9 张了会怎样？",
+    "expect": {
+      "toolsAny": [
+        "search_platform_docs"
+      ],
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "关联失败",
+        "media_limit_reached"
+      ]
+    },
+    "referenceAnswer": "上传接口 POST …/faqs/{faqId}/media 会直接关联到这条 FAQ，每条最多 9 张图片、3 个视频（已有附件含外部链接都算）。已经 9 张时再传图片不会保存，提示「关联失败」，code 为 media_limit_reached；全部失败返回 400，部分成功返回 200 并逐个列出结果和剩余名额。要换图先用修改接口删掉不要的。"
+  },
+  {
+    "id": "openapi-faq-create-with-files",
+    "category": "使用问答",
+    "capabilityId": "security.docs.kb_faq_api",
+    "variant": "paraphrase",
+    "role": "DEVELOPER",
+    "question": "上传 FAQ 图片要先有 faqId 吗？能不能新建 FAQ 的时候直接带上图片？",
+    "expect": {
+      "toolsAny": [
+        "search_platform_docs"
+      ],
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "multipart",
+        "file"
+      ]
+    },
+    "referenceAnswer": "可以不先拿 faqId：POST /open/v1/knowledge-bases/{id}/faqs 也接受 multipart，表单里填 question、answer，再用 file 字段带上图片或视频（可重复，单次最多 12 个），创建 FAQ 的同时保存附件；文件和外部链接合计超过 9 张图或 3 个视频时整条不创建，返回 400 media_limit_reached。已有 FAQ 补附件用 POST …/faqs/{faqId}/media。批量录入只接受 JSON，本地文件要先录入再按 faq_id 上传。"
   }
 ]
