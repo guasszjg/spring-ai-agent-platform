@@ -73,9 +73,17 @@
 基础地址 `/open/v1`：
 - 对话与状态：`POST /chat-messages`、`GET /status`
 - 智能体：`GET/POST /agents`、`GET/PUT/DELETE /agents/{id}`、`POST /agents/{id}/publish|pause`、`GET/PUT /agents/{id}/knowledge-bases`
-- 知识库：`GET/POST /knowledge-bases`、`GET/PUT/DELETE /knowledge-bases/{id}`、`GET/POST /knowledge-bases/{id}/documents`、`DELETE …/documents/{docId}`、`GET/POST/PUT/DELETE …/faqs`、`POST /knowledge-bases/{id}/retrieve`
+- 知识库：`GET/POST /knowledge-bases`、`GET/PUT/DELETE /knowledge-bases/{id}`、`GET/POST /knowledge-bases/{id}/documents`、`DELETE …/documents/{docId}`、`GET/POST/PUT/DELETE …/faqs`、`POST …/faqs/batch`（批量录入）、`POST …/faqs/media`（上传 FAQ 附件）、`POST /knowledge-bases/{id}/retrieve`
 - 会话：`GET /conversations`、`GET /conversations/{id}/messages`、`DELETE /conversations/{id}`
 - 用量与审计：`GET /usage/summary`、`GET /usage/daily`、`GET /audit/events`
 - 账号对接：`GET /account`、`GET/POST/DELETE /account/identities`、`POST /webhooks/identity/{providerCode}`
+
+### FAQ 附图、视频与批量录入（开放接口）
+
+- **能否通过 API 给 FAQ 加图片和视频**：可以。`POST /open/v1/knowledge-bases/{id}/faqs`（录入）和 `PUT …/faqs/{faqId}`（修改）可带 `image_urls`（最多 9 张）和 `video_urls`（最多 3 个），也兼容驼峰 `imageUrls` / `videoUrls`。地址只能是平台上传返回的 `/uploads/...` 或外部 `http(s)://` 链接，否则返回 `400 invalid_parameter`。修改时传数组整体替换，传 `[]` 清空，不传保持原样。带媒体时类型自动为 `MIXED`。返回的 FAQ 对象里 `imageUrls` / `videoUrls` 是 JSON 字符串。
+- **上传本地图片或视频**：`POST /open/v1/knowledge-bases/{id}/faqs/media`（multipart，字段 `file`，需要 `kb:write` 和该库管理权限），按扩展名识别：图片 PNG/JPG/JPEG/GIF/WEBP/SVG ≤ 10MB，视频 MP4/WEBM/MOV ≤ 500MB；其他格式 `400 unsupported_media_type`。返回 `url`、`type`（`image` / `video`）、`filename`、`size`，把 `url` 填进 `image_urls` 或 `video_urls`。
+- **批量录入**：`POST /open/v1/knowledge-bases/{id}/faqs/batch`，请求体 `{"faqs": [...], "on_duplicate": "SKIP"}`（`faqs` 也兼容 `items`，`on_duplicate` 也兼容 `onDuplicate`），每项字段同单条录入，单次最多 100 条，超出 `400 too_many_faqs`。每条单独保存，某条失败不影响其他条；返回 HTTP 200，`data` 含 `on_duplicate`、`total`、`created`、`updated`、`skipped`、`failed`、`results`（逐条 `index`、`question`、`success`；成功带 `action`（`created` / `updated` / `skipped`）和 `faq_id`，新增或覆盖的带 `index_status`；失败带 `code` 与 `error`）。`index_status` 为 `FAILED` 表示已保存但建索引失败，到页面 FAQ 列表重试即可。每条同步建索引，100 条可能要几十秒。
+- **批量录入会按问题查重**：规则同页面导入（去掉首尾空白、连续空白算一个空格、不区分大小写和全角半角）。`on_duplicate` 取 `SKIP`（默认，已有相同问题就跳过，返回已有 `faq_id`，超时或失败后整批重提也不会重复）、`OVERWRITE`（用本条替换已有 FAQ 的答案、分类、图片和视频，没传图片或视频视为清空）或 `ADD`（不查重，照常新增），其他值返回 `400 invalid_parameter`。同一请求里问题重复时，`SKIP` / `OVERWRITE` 只处理第一条，后面的标为失败 `duplicate_in_request`。查重时锁住知识库，并发的批量请求逐条排队，不会因并发产生重复。单条录入 `POST …/faqs` 不查重。
+- **开放接口没有的**：Excel/CSV 导入（预览、查重）、导出、批量启用/停用/改分类/删除只在页面「FAQ」页提供；接口可逐条 `PUT`（`enabled`）或 `DELETE`。
 
 早期 `/api/v1/chat-messages` 仅作兼容保留（带 `Deprecation: true`），新接入请使用 `/open/v1/chat-messages`。

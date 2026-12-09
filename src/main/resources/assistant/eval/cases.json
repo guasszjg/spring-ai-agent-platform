@@ -7405,5 +7405,75 @@
       ]
     },
     "referenceAnswer": "不只千问，但支持的不多：阿里云百炼（千问及百炼托管的 DeepSeek V4 等，认 enable_search）、OpenAI 搜索专用模型和部分中转支持；DeepSeek 官方接口、智谱、Kimi 不支持，勾了也不会联网。原生联网由供应商计费且不受设备管控联网次数限制，一般建议用工具区的博查 / DeepSeek 联网搜索工具。"
+  },
+  {
+    "id": "openapi-faq-media-batch",
+    "category": "使用问答",
+    "capabilityId": "security.docs.kb_faq_api",
+    "variant": "canonical",
+    "role": "DEVELOPER",
+    "question": "页面上 FAQ 能加图片视频、还能批量，开放 API 支持吗？",
+    "expect": {
+      "toolsAny": [
+        "search_platform_docs"
+      ],
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "image_urls",
+        "faqs/batch",
+        "faqs/media"
+      ]
+    },
+    "referenceAnswer": "支持。录入和修改 FAQ 时可带 image_urls（最多 9 张）和 video_urls（最多 3 个），也兼容驼峰；本地文件先调 POST /open/v1/knowledge-bases/{id}/faqs/media 上传拿到 url；POST …/faqs/batch 一次最多录入 100 条，逐条返回成功或失败。需要 kb:write。Excel 导入、导出和批量启停只在页面上。批量录入按问题查重：on_duplicate 默认 SKIP 跳过已有问题，可选 OVERWRITE 覆盖或 ADD 不查重。"
+  },
+  {
+    "id": "openapi-faq-batch-partial",
+    "category": "使用问答",
+    "capabilityId": "security.docs.kb_faq_api",
+    "variant": "paraphrase",
+    "role": "DEVELOPER",
+    "question": "用接口批量导入 FAQ 返回 200，但 failed 是 2，是不是全部没导进去？要整批重提吗？",
+    "expect": {
+      "toolsAny": [
+        "search_platform_docs"
+      ],
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "逐条",
+        "success",
+        "跳过",
+        "SKIP"
+      ]
+    },
+    "referenceAnswer": "不是。批量录入每条单独保存，只有 results 里 success=false 的那 2 条没写入，原因看该条 code 和 error。修正后可以只重提这 2 条；默认 on_duplicate=SKIP 时整批重提也行，已录入的会被跳过（action=skipped），不会重复。"
+  },
+  {
+    "id": "openapi-faq-batch-dedupe",
+    "category": "使用问答",
+    "capabilityId": "security.docs.kb_faq_api",
+    "variant": "paraphrase",
+    "role": "DEVELOPER",
+    "question": "接口批量导入 FAQ，同一个问题提交两次会不会变成两条？",
+    "expect": {
+      "toolsAny": [
+        "search_platform_docs"
+      ],
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "on_duplicate",
+        "SKIP",
+        "跳过"
+      ]
+    },
+    "referenceAnswer": "批量录入 POST …/faqs/batch 默认不会：按问题查重（规则同页面导入），on_duplicate 默认 SKIP，已有相同问题就跳过并返回已有 faq_id；OVERWRITE 用新内容覆盖；ADD 才会新增第二条。同一请求里重复的问题只处理第一条，其余标 duplicate_in_request。单条录入 POST …/faqs 不查重。"
   }
 ]

@@ -1,13 +1,18 @@
 package com.shimeta.rag.dto;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
+
 import java.util.List;
 
 public class UpdateFaqRequest {
     private String question;
     private String answer;
     private String category;
+    @JsonAlias("content_type")
     private String contentType;
+    @JsonAlias("image_urls")
     private List<String> imageUrls;
+    @JsonAlias("video_urls")
     private List<String> videoUrls;
     private Boolean enabled;
 

@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.shimeta.model.KnowledgeBase;
 import com.shimeta.model.KnowledgeFaq;
 import com.shimeta.rag.cache.SemanticCacheService;
+import com.shimeta.rag.dto.CreateFaqRequest;
+import com.shimeta.rag.dto.UpdateFaqRequest;
 import com.shimeta.rag.parser.DocumentParsingService;
 import com.shimeta.repository.KnowledgeBaseRepository;
 import com.shimeta.repository.KnowledgeDocumentChunkRepository;
@@ -385,6 +387,68 @@ public class FaqImportService {
         return view;
     }
 
+    // ==================== 开放接口批量录入（逐条查重） ====================
+
+    public static final String ACTION_CREATED = "created";
+    public static final String ACTION_UPDATED = "updated";
+    public static final String ACTION_SKIPPED = "skipped";
+
+    /** 开放接口批量录入单条的结果：action 为 created / updated / skipped。 */
+    public record ApiUpsertResult(String action, String faqId, String indexStatus) {
+    }
+
+    /** 校验并规范化重复处理方式，默认 SKIP。 */
+    public static String normalizeDuplicateMode(String mode) {
+        String m = mode == null || mode.isBlank() ? MODE_SKIP : mode.trim().toUpperCase(Locale.ROOT);
+        if (!Set.of(MODE_SKIP, MODE_OVERWRITE, MODE_ADD).contains(m)) {
+            throw new IllegalArgumentException("on_duplicate 只能是 SKIP、OVERWRITE 或 ADD");
+        }
+        return m;
+    }
+
+    /**
+     * 录入一条 FAQ，按问题查重（与页面导入相同：忽略首尾和连续空白、大小写、全角半角）。
+     * SKIP：已有相同问题时不写入；OVERWRITE：用本条替换已有 FAQ 的答案、分类、图片和视频；ADD：不查重直接新增。
+     * 每条单独一个事务，并锁住知识库这一行：并发的批量请求（包括客户端超时后重试）逐条串行，查重才可靠，多实例部署同样有效。
+     * 自建知识库和 Dify 知识库都支持。权限由调用方先行校验，这里的 createFaq / updateFaq 还会再校验一次。
+     */
+    @Transactional
+    public ApiUpsertResult upsertForApi(String kbId, CreateFaqRequest req, String mode) {
+        knowledgeBaseRepository.findForUpdate(kbId)
+                .orElseThrow(() -> new IllegalArgumentException("知识库不存在: " + kbId));
+        String key = questionKey(req.getQuestion());
+        String existingId = key.isEmpty() || MODE_ADD.equals(mode) ? null : findIdByQuestionKey(kbId, key);
+        if (existingId != null && MODE_SKIP.equals(mode)) {
+            return new ApiUpsertResult(ACTION_SKIPPED, existingId, null);
+        }
+        if (existingId != null && MODE_OVERWRITE.equals(mode)) {
+            if (req.getAnswer() == null || req.getAnswer().isBlank()) {
+                throw new IllegalArgumentException("FAQ 答案不能为空");
+            }
+            UpdateFaqRequest update = new UpdateFaqRequest();
+            update.setAnswer(req.getAnswer());
+            update.setCategory(req.getCategory());
+            // 覆盖即整条替换：没传图片 / 视频视为清空，与页面导入的「覆盖」一致
+            update.setImageUrls(req.getImageUrls() != null ? req.getImageUrls() : List.of());
+            update.setVideoUrls(req.getVideoUrls() != null ? req.getVideoUrls() : List.of());
+            KnowledgeFaq updated = knowledgeBaseService.updateFaq(kbId, existingId, update);
+            // 答案变了：清掉语义缓存，避免继续答出旧内容
+            scheduleAfterCommit(kbId, true);
+            return new ApiUpsertResult(ACTION_UPDATED, updated.getId(), updated.getIndexStatus());
+        }
+        KnowledgeFaq created = knowledgeBaseService.createFaq(kbId, req);
+        return new ApiUpsertResult(ACTION_CREATED, created.getId(), created.getIndexStatus());
+    }
+
+    private String findIdByQuestionKey(String kbId, String key) {
+        for (Object[] row : faqRepository.findIdAndQuestionByKnowledgeBaseId(kbId)) {
+            if (key.equals(questionKey((String) row[1]))) {
+                return (String) row[0];
+            }
+        }
+        return null;
+    }
+
     // ==================== 索引状态与重试 ====================
 
     public Map<String, Object> indexStatus(String kbId, CurrentActor actor) {
@@ -648,7 +712,7 @@ public class FaqImportService {
     // ==================== 校验与查重 ====================
 
     /** 查重用的问题：全角半角统一、合并空白、忽略大小写 */
-    static String questionKey(String question) {
+    public static String questionKey(String question) {
         if (question == null) {
             return "";
         }

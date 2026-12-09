@@ -129,7 +129,7 @@ class OpenApiP1EndpointsTest {
         mockContext(List.of(OpenApiScopes.CHAT), List.of());
         OpenKnowledgeBaseController controller = new OpenKnowledgeBaseController(
                 knowledgeBaseService, knowledgeBaseRepository,
-                authorizationService, auditRecorder, usageRecorder);
+                authorizationService, auditRecorder, usageRecorder, null);
 
         ResponseEntity<?> response = controller.listKnowledgeBases();
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);

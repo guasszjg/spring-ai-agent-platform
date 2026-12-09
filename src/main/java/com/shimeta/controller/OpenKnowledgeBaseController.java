@@ -1,5 +1,7 @@
 package com.shimeta.controller;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.shimeta.model.ApiResponse;
 import com.shimeta.model.KnowledgeBase;
 import com.shimeta.model.KnowledgeDocument;
@@ -13,6 +15,7 @@ import com.shimeta.repository.KnowledgeBaseRepository;
 import com.shimeta.security.OpenApiContext;
 import com.shimeta.security.OpenApiScopes;
 import com.shimeta.service.AuditRecorder;
+import com.shimeta.service.FaqImportService;
 import com.shimeta.service.KnowledgeBaseService;
 import com.shimeta.service.ResourceAuthorizationService;
 import com.shimeta.service.UsageRecorder;
@@ -22,6 +25,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -36,11 +40,29 @@ public class OpenKnowledgeBaseController {
     private final AuditRecorder auditRecorder;
     private final UsageRecorder usageRecorder;
 
+    /** 批量录入问答对单次上限。 */
+    static final int MAX_BATCH_FAQS = 100;
+
+    /**
+     * 批量录入请求体：{"faqs": [...], "on_duplicate": "SKIP"}。faqs 也接受 "items"；
+     * on_duplicate 为 SKIP（默认）/ OVERWRITE / ADD，也接受 "onDuplicate"。
+     */
+    public record FaqBatchRequest(@JsonAlias("items") List<CreateFaqRequest> faqs,
+                                  @JsonProperty("on_duplicate") @JsonAlias("onDuplicate") String onDuplicate) {
+        public FaqBatchRequest(List<CreateFaqRequest> faqs) {
+            this(faqs, null);
+        }
+    }
+
+    private final FaqImportService faqImportService;
+
     public OpenKnowledgeBaseController(KnowledgeBaseService knowledgeBaseService,
                                        KnowledgeBaseRepository knowledgeBaseRepository,
                                        ResourceAuthorizationService authorizationService,
                                        AuditRecorder auditRecorder,
-                                       UsageRecorder usageRecorder) {
+                                       UsageRecorder usageRecorder,
+                                       FaqImportService faqImportService) {
+        this.faqImportService = faqImportService;
         this.knowledgeBaseService = knowledgeBaseService;
         this.knowledgeBaseRepository = knowledgeBaseRepository;
         this.authorizationService = authorizationService;
@@ -219,8 +241,148 @@ public class OpenKnowledgeBaseController {
         if (kb == null || !authorizationService.canManageKnowledgeBase(ctx.asActor(), kb)) {
             return error(HttpStatus.FORBIDDEN, "kb_out_of_scope", "无权创建问答对");
         }
-        KnowledgeFaq faq = knowledgeBaseService.createFaq(id, req);
-        return ResponseEntity.ok(ApiResponse.ok("创建问答成功", faq));
+        try {
+            KnowledgeFaq faq = knowledgeBaseService.createFaq(id, req);
+            return ResponseEntity.ok(ApiResponse.ok("创建问答成功", faq));
+        } catch (IllegalArgumentException e) {
+            return error(HttpStatus.BAD_REQUEST, "invalid_parameter", e.getMessage());
+        } catch (IllegalStateException e) {
+            return error(HttpStatus.FORBIDDEN, "kb_out_of_scope", e.getMessage());
+        }
+    }
+
+    /**
+     * 批量录入问答对：每条独立保存，单条失败不影响其他条目，逐条返回结果。
+     */
+    @PostMapping("/{id}/faqs/batch")
+    public ResponseEntity<?> batchCreateFaqs(@PathVariable String id, @RequestBody(required = false) FaqBatchRequest body) {
+        OpenApiContext ctx = OpenApiContext.get();
+        if (ctx == null || !ctx.hasScope(OpenApiScopes.KB_WRITE)) {
+            return error(HttpStatus.FORBIDDEN, "scope_missing", "当前凭证缺少 kb:write 权限");
+        }
+        KnowledgeBase kb = knowledgeBaseRepository.findById(id).orElse(null);
+        if (kb == null || !authorizationService.canManageKnowledgeBase(ctx.asActor(), kb)) {
+            return error(HttpStatus.FORBIDDEN, "kb_out_of_scope", "无权创建问答对");
+        }
+        List<CreateFaqRequest> items = body == null ? null : body.faqs();
+        if (items == null || items.isEmpty()) {
+            return error(HttpStatus.BAD_REQUEST, "invalid_parameter", "faqs 不能为空");
+        }
+        if (items.size() > MAX_BATCH_FAQS) {
+            return error(HttpStatus.BAD_REQUEST, "too_many_faqs",
+                    "单次最多录入 " + MAX_BATCH_FAQS + " 条问答对，本次 " + items.size() + " 条");
+        }
+        String mode;
+        try {
+            mode = FaqImportService.normalizeDuplicateMode(body.onDuplicate());
+        } catch (IllegalArgumentException e) {
+            return error(HttpStatus.BAD_REQUEST, "invalid_parameter", e.getMessage());
+        }
+        boolean dedupe = !FaqImportService.MODE_ADD.equals(mode);
+        Map<String, Integer> firstIndexByQuestion = new java.util.HashMap<>();
+        List<Map<String, Object>> results = new ArrayList<>(items.size());
+        int created = 0;
+        int updated = 0;
+        int skipped = 0;
+        for (int i = 0; i < items.size(); i++) {
+            CreateFaqRequest item = items.get(i);
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("index", i);
+            if (item == null) {
+                fail(row, "invalid_parameter", "条目为空");
+                results.add(row);
+                continue;
+            }
+            row.put("question", item.getQuestion());
+            String key = FaqImportService.questionKey(item.getQuestion());
+            if (dedupe && !key.isEmpty()) {
+                Integer first = firstIndexByQuestion.putIfAbsent(key, i);
+                if (first != null) {
+                    // 同一请求里问题重复：只处理第一条，避免 OVERWRITE 时后一条悄悄覆盖前一条
+                    fail(row, "duplicate_in_request", "与第 " + first + " 条（index）问题重复，本条未处理");
+                    results.add(row);
+                    continue;
+                }
+            }
+            try {
+                FaqImportService.ApiUpsertResult r = faqImportService.upsertForApi(id, item, mode);
+                row.put("success", true);
+                row.put("action", r.action());
+                row.put("faq_id", r.faqId());
+                if (r.indexStatus() != null) {
+                    row.put("index_status", r.indexStatus());
+                }
+                switch (r.action()) {
+                    case FaqImportService.ACTION_CREATED -> created++;
+                    case FaqImportService.ACTION_UPDATED -> updated++;
+                    default -> skipped++;
+                }
+            } catch (IllegalArgumentException e) {
+                fail(row, "invalid_parameter", e.getMessage());
+            } catch (Exception e) {
+                fail(row, "faq_create_failed", e.getMessage());
+            }
+            results.add(row);
+        }
+        int succeeded = created + updated + skipped;
+        int failed = items.size() - succeeded;
+        auditRecorder.record("kb.faq_batch_create", "KNOWLEDGE_BASE", id, failed == 0 ? "SUCCESS" : (succeeded == 0 ? "ERROR" : "WARNING"),
+                null, updated > 0 ? "MEDIUM" : "LOW", "mode=" + mode + ",total=" + items.size() + ",created=" + created
+                        + ",updated=" + updated + ",skipped=" + skipped + ",failed=" + failed);
+        usageRecorder.record("kb.faq_batch_create", null, null, 200, null, 15 + items.size(), 0, 0, null);
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("on_duplicate", mode);
+        data.put("total", items.size());
+        data.put("created", created);
+        data.put("updated", updated);
+        data.put("skipped", skipped);
+        data.put("failed", failed);
+        data.put("results", results);
+        String message = failed == 0 ? "批量录入成功" : "批量录入完成，" + failed + " 条失败";
+        return ResponseEntity.ok(ApiResponse.ok(message, data));
+    }
+
+    /**
+     * 上传 FAQ 附件（图片或视频），返回的 url 填入问答对的 image_urls / video_urls。
+     */
+    @PostMapping(value = "/{id}/faqs/media", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<?> uploadFaqMedia(@PathVariable String id, @RequestParam("file") MultipartFile file) {
+        OpenApiContext ctx = OpenApiContext.get();
+        if (ctx == null || !ctx.hasScope(OpenApiScopes.KB_WRITE)) {
+            return error(HttpStatus.FORBIDDEN, "scope_missing", "当前凭证缺少 kb:write 权限");
+        }
+        KnowledgeBase kb = knowledgeBaseRepository.findById(id).orElse(null);
+        if (kb == null || !authorizationService.canManageKnowledgeBase(ctx.asActor(), kb)) {
+            return error(HttpStatus.FORBIDDEN, "kb_out_of_scope", "无权向该知识库上传问答附件");
+        }
+        if (file == null || file.isEmpty()) {
+            return error(HttpStatus.BAD_REQUEST, "invalid_parameter", "上传文件不能为空");
+        }
+        String kind = KnowledgeBaseService.faqMediaKind(file.getOriginalFilename());
+        if (kind == null) {
+            return error(HttpStatus.BAD_REQUEST, "unsupported_media_type",
+                    "仅支持图片（PNG、JPG、JPEG、GIF、WEBP、SVG）或视频（MP4、WEBM、MOV）");
+        }
+        try {
+            String url = "image".equals(kind)
+                    ? knowledgeBaseService.saveFaqImage(file, ctx.asActor())
+                    : knowledgeBaseService.saveFaqVideo(file, ctx.asActor());
+            auditRecorder.record("kb.faq_media_upload", "KNOWLEDGE_BASE", id, "SUCCESS", null, "LOW",
+                    kind + ":" + file.getOriginalFilename());
+            usageRecorder.record("kb.faq_media_upload", null, null, 200, null, 20, 0, 0, null);
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("url", url);
+            data.put("type", kind);
+            data.put("filename", file.getOriginalFilename());
+            data.put("size", file.getSize());
+            return ResponseEntity.ok(ApiResponse.ok("上传成功", data));
+        } catch (IllegalArgumentException e) {
+            return error(HttpStatus.BAD_REQUEST, "invalid_parameter", e.getMessage());
+        } catch (IllegalStateException e) {
+            return error(HttpStatus.FORBIDDEN, "kb_out_of_scope", e.getMessage());
+        } catch (Exception e) {
+            return error(HttpStatus.INTERNAL_SERVER_ERROR, "upload_failed", e.getMessage());
+        }
     }
 
     @PutMapping("/{id}/faqs/{faqId}")
@@ -233,8 +395,14 @@ public class OpenKnowledgeBaseController {
         if (kb == null || !authorizationService.canManageKnowledgeBase(ctx.asActor(), kb)) {
             return error(HttpStatus.FORBIDDEN, "kb_out_of_scope", "无权更新问答对");
         }
-        KnowledgeFaq faq = knowledgeBaseService.updateFaq(id, faqId, req);
-        return ResponseEntity.ok(ApiResponse.ok("更新问答成功", faq));
+        try {
+            KnowledgeFaq faq = knowledgeBaseService.updateFaq(id, faqId, req);
+            return ResponseEntity.ok(ApiResponse.ok("更新问答成功", faq));
+        } catch (IllegalArgumentException e) {
+            return error(HttpStatus.BAD_REQUEST, "invalid_parameter", e.getMessage());
+        } catch (IllegalStateException e) {
+            return error(HttpStatus.FORBIDDEN, "kb_out_of_scope", e.getMessage());
+        }
     }
 
     @DeleteMapping("/{id}/faqs/{faqId}")
@@ -247,7 +415,13 @@ public class OpenKnowledgeBaseController {
         if (kb == null || !authorizationService.canManageKnowledgeBase(ctx.asActor(), kb)) {
             return error(HttpStatus.FORBIDDEN, "kb_out_of_scope", "无权删除问答对");
         }
-        knowledgeBaseService.deleteFaq(id, faqId);
+        try {
+            knowledgeBaseService.deleteFaq(id, faqId);
+        } catch (IllegalArgumentException e) {
+            return error(HttpStatus.BAD_REQUEST, "invalid_parameter", e.getMessage());
+        } catch (IllegalStateException e) {
+            return error(HttpStatus.FORBIDDEN, "kb_out_of_scope", e.getMessage());
+        }
         return ResponseEntity.ok(ApiResponse.ok("删除问答成功", Map.of("faq_id", faqId)));
     }
 
@@ -269,6 +443,12 @@ public class OpenKnowledgeBaseController {
         List<RetrievedChunk> chunks = knowledgeBaseService.retrieveChunks(id, query, topK);
         usageRecorder.record("kb.retrieve", null, null, 200, null, 25, 0, 0, null);
         return ResponseEntity.ok(ApiResponse.ok(chunks));
+    }
+
+    private static void fail(Map<String, Object> row, String code, String message) {
+        row.put("success", false);
+        row.put("code", code);
+        row.put("error", message);
     }
 
     private ResponseEntity<ApiResponse<Map<String, Object>>> error(HttpStatus status, String code, String message) {

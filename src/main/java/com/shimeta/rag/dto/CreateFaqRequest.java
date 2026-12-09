@@ -1,13 +1,18 @@
 package com.shimeta.rag.dto;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
+
 import java.util.List;
 
 public class CreateFaqRequest {
     private String question;
     private String answer;
     private String category = "通用问答";
+    @JsonAlias("content_type")
     private String contentType = "TEXT";
+    @JsonAlias("image_urls")
     private List<String> imageUrls;
+    @JsonAlias("video_urls")
     private List<String> videoUrls;
 
     public String getQuestion() {

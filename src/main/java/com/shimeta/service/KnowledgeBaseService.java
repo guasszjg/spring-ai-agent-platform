@@ -1804,6 +1804,20 @@ public class KnowledgeBaseService {
 
     // ==================== FAQ 媒体附件上传与校验辅助 ====================
 
+    /**
+     * 按扩展名判断 FAQ 附件类型：返回 "image"、"video"，不支持的格式返回 null。
+     */
+    public static String faqMediaKind(String filename) {
+        String ext = getFileExtension(filename).toLowerCase();
+        if (ALLOWED_IMAGE_EXTENSIONS.contains(ext)) {
+            return "image";
+        }
+        if (ALLOWED_VIDEO_EXTENSIONS.contains(ext)) {
+            return "video";
+        }
+        return null;
+    }
+
     public String saveFaqImage(MultipartFile file) {
         return saveFaqImage(file, CurrentActor.get());
     }
@@ -1941,7 +1955,7 @@ public class KnowledgeBaseService {
         }
     }
 
-    private String getFileExtension(String filename) {
+    private static String getFileExtension(String filename) {
         if (filename == null || !filename.contains(".")) return "";
         return filename.substring(filename.lastIndexOf(".") + 1);
     }
