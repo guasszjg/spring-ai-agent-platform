@@ -4,6 +4,7 @@ import com.shimeta.model.Agent;
 import com.shimeta.model.AgentTemplate;
 import com.shimeta.model.AppUser;
 import com.shimeta.model.KnowledgeBase;
+import com.shimeta.rag.KnowledgeSourcePolicy;
 import com.shimeta.model.ResourceGrant;
 import com.shimeta.model.UserRole;
 import com.shimeta.model.UserStatus;
@@ -287,6 +288,16 @@ public class ResourceAuthorizationService {
                 throw new IllegalStateException("依赖检查失败：知识库 [" + kb.getName() + "] 未获得使用授权或授权已被撤销，禁止调用！");
             }
         }
+    }
+
+    @Transactional(readOnly = true)
+    public void checkRequestedKnowledgeBases(CurrentActor actor, List<String> ids) {
+        var knowledgeBases = knowledgeBaseRepository.findAllById(ids);
+        if (knowledgeBases.size() != ids.size() || knowledgeBases.stream()
+                .anyMatch(kb -> Boolean.FALSE.equals(kb.getEnabled()) || !canUseKnowledgeBase(actor, kb))) {
+            throw new IllegalStateException("指定的知识库不可用或无使用权限");
+        }
+        KnowledgeSourcePolicy.requireSingleSource(knowledgeBases);
     }
 
     // ==================== 授权管理接口 ====================

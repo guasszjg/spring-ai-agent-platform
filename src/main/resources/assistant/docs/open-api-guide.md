@@ -29,7 +29,19 @@
 - `response_mode`：`blocking`（完整 JSON）或 `streaming`（SSE，默认）
 - `conversation_id`：续接多轮对话时传上一轮返回的会话 ID
 - `user` / `end_user`：终端用户标识，同一会话必须保持一致
+- `knowledge_base_ids`（可选）：本次请求使用的知识库 ID 数组。省略或传 `null` 时使用智能体已保存的绑定，传 `["kb-a","kb-b"]` 时只查这两库，传 `[]` 时本轮跳过知识库检索。指定库时，凭证需要 `chat` 和 `kb:read`，凭证所属账号需要对每个库有使用权限。一次最多 10 个；多个库须使用同一种知识源。字段名也兼容驼峰写法 `knowledgeBaseIds`。本次用了哪些库会记入审计日志。错误码：`400 invalid_knowledge_base_ids`（ID 为空）、`400 too_many_knowledge_bases`（超过 10 个）、`400 mixed_knowledge_sources`（混用自建和 Dify 库）、`403 scope_missing`（缺 `kb:read`）、`403 kb_out_of_scope`（库不存在、已停用或无使用权限）。该列表仅用于本轮检索，页面上的绑定仍由智能体配置管理。续接同一会话仍会带入历史问答，需要隔离历史时开启新会话。
 - `inputs`（可选，兼容 `variables`）：自定义提示词变量键值对（如 `{"store_name":"深圳南山店"}`），自动替换系统提示词中的 `{{store_name}}`；不传时自动回退默认值，兼容已有调用方
+
+以下请求在本轮使用指定知识库。
+
+```json
+{
+  "agent_id": "agent-2e839a1c",
+  "message": "哪些商户不计积分？",
+  "response_mode": "blocking",
+  "knowledge_base_ids": ["kb-7f3a91c2"]
+}
+```
 
 阻塞模式返回 `conversation_id`、`message_id`、`reply`、`images`、`videos`、`model`、`tool_called`、`tokens_used`、`latency_ms`、`request_id`，以及 `web_searched`（这次回答是否成功调用了博查 / DeepSeek 联网搜索工具）和 `web_search_count`（成功的联网搜索次数，流式在 `message_end.metadata`；不含模型通道原生联网）；终端联网次数用完时还有 `web_search_limited`；流式模式事件为 `message`、`message_end`（含 `images`、`videos` 与 `metadata`）、`guardrail`、`error`。自定义 HTTP 协议通道不支持流式，会一次性推送。中途停止直接断开连接即可（`POST /open/v1/chat-messages/{taskId}/stop` 返回 `not_supported`）。
 

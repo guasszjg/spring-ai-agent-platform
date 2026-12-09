@@ -39,6 +39,15 @@ import java.util.concurrent.CompletableFuture;
 public class OpenChatService {
 
     private static final Logger log = LoggerFactory.getLogger(OpenChatService.class);
+    /** 一次对话请求最多指定的知识库数量 */
+    static final int MAX_REQUEST_KNOWLEDGE_BASES = 10;
+    private static final int KB_AUDIT_MAX_CHARS = 500;
+
+    /** 审计里记录本次指定的知识库，超长截断；[] 记为本次不使用知识库 */
+    static String knowledgeBaseAuditDetail(List<String> ids) {
+        String detail = "kb_override=" + (ids.isEmpty() ? "[]（本次不使用知识库）" : String.join(",", ids));
+        return detail.length() > KB_AUDIT_MAX_CHARS ? detail.substring(0, KB_AUDIT_MAX_CHARS) + "…" : detail;
+    }
 
     private final AgentRepository agentRepository;
     private final AiChatService aiChatService;
@@ -117,12 +126,44 @@ public class OpenChatService {
             auditRecorder.record("chat.denied", "AGENT", agent.getId(), "DENIED", "agent_out_of_scope", "MEDIUM", null);
             return error(HttpStatus.FORBIDDEN, "agent_out_of_scope", "无权调用该智能体");
         }
-        try {
-            authorizationService.checkAgentKnowledgeBaseDependencies(agent);
-        } catch (IllegalStateException e) {
-            auditRecorder.record("chat.denied", "AGENT", agent.getId(), "DENIED", "dependency_invalid", "HIGH", e.getMessage());
-            return error(HttpStatus.FORBIDDEN, "dependency_invalid", e.getMessage());
+        List<String> requestedKnowledgeBases = request.getKnowledgeBaseIds();
+        List<String> knowledgeBaseOverride = null;
+        if (requestedKnowledgeBases == null) {
+            try {
+                authorizationService.checkAgentKnowledgeBaseDependencies(agent);
+            } catch (IllegalStateException e) {
+                auditRecorder.record("chat.denied", "AGENT", agent.getId(), "DENIED", "dependency_invalid", "HIGH", e.getMessage());
+                return error(HttpStatus.FORBIDDEN, "dependency_invalid", e.getMessage());
+            }
+        } else {
+            if (requestedKnowledgeBases.stream().anyMatch(id -> id == null || id.isBlank())) {
+                return error(HttpStatus.BAD_REQUEST, "invalid_knowledge_base_ids", "知识库 ID 不能为空");
+            }
+            knowledgeBaseOverride = requestedKnowledgeBases.stream().map(String::strip).distinct().toList();
+            // 每个库都要单独检索一次，限制数量，避免一次请求放大成大量检索和外部调用
+            if (knowledgeBaseOverride.size() > MAX_REQUEST_KNOWLEDGE_BASES) {
+                return error(HttpStatus.BAD_REQUEST, "too_many_knowledge_bases",
+                        "一次最多指定 " + MAX_REQUEST_KNOWLEDGE_BASES + " 个知识库");
+            }
+            if (!knowledgeBaseOverride.isEmpty()) {
+                if (!ctx.hasScope(OpenApiScopes.KB_READ)) {
+                    return error(HttpStatus.FORBIDDEN, "scope_missing", "指定知识库需要 kb:read 权限");
+                }
+                try {
+                    authorizationService.checkRequestedKnowledgeBases(actor, knowledgeBaseOverride);
+                } catch (IllegalStateException e) {
+                    auditRecorder.record("chat.denied", "AGENT", agent.getId(), "DENIED", "kb_out_of_scope", "HIGH",
+                            knowledgeBaseAuditDetail(knowledgeBaseOverride));
+                    return error(HttpStatus.FORBIDDEN, "kb_out_of_scope", e.getMessage());
+                } catch (IllegalArgumentException e) {
+                    auditRecorder.record("chat.denied", "AGENT", agent.getId(), "DENIED", "mixed_knowledge_sources", "MEDIUM",
+                            knowledgeBaseAuditDetail(knowledgeBaseOverride));
+                    return error(HttpStatus.BAD_REQUEST, "mixed_knowledge_sources", e.getMessage());
+                }
+            }
         }
+        // 本次指定了知识库时，成功调用的审计里记下实际用了哪些库，便于事后追查
+        String invokeAuditDetail = knowledgeBaseOverride != null ? knowledgeBaseAuditDetail(knowledgeBaseOverride) : null;
 
         GuardrailPolicy policy = policyRepository.findById(ctx.getOwner().getId())
                 .or(() -> policyRepository.findById("GLOBAL"))
@@ -151,6 +192,7 @@ public class OpenChatService {
         }
 
         ChatRequest chatReq = new ChatRequest();
+        chatReq.setKnowledgeBaseOverride(knowledgeBaseOverride);
         chatReq.setAgentId(agent.getId());
         chatReq.setMessage(inputCheck.getProcessedText().trim());
         chatReq.setConversationId(request.getConversationId());
@@ -243,7 +285,7 @@ public class OpenChatService {
             if (webLimited != null) {
                 data.put("web_search_limited", webLimited);
             }
-            auditRecorder.record("chat.invoke", "AGENT", agent.getId(), "SUCCESS", null, "LOW", null);
+            auditRecorder.record("chat.invoke", "AGENT", agent.getId(), "SUCCESS", null, "LOW", invokeAuditDetail);
             usageRecorder.record("chat", agent.getId(), chatResp.getConversationId(), 200, null,
                     chatResp.getLatencyMs() != null ? chatResp.getLatencyMs().intValue() : 0,
                     tokens(chatResp.getPromptTokens()), tokens(chatResp.getCompletionTokens()),
@@ -336,7 +378,8 @@ public class OpenChatService {
                 writer.write(writer.streamed ? stripper.flush() : chatResp.getReply());
                 writer.finish(chatResp, webCounter.count(), webSearchLimited(webQuota, ctx != null ? ctx.getClient() : null));
                 if (!writer.blocked) {
-                    auditRecorder.record("chat.invoke", "AGENT", agent.getId(), "SUCCESS", null, "LOW", null);
+                    auditRecorder.record("chat.invoke", "AGENT", agent.getId(), "SUCCESS", null, "LOW",
+                            chatReq.getKnowledgeBaseOverride() != null ? knowledgeBaseAuditDetail(chatReq.getKnowledgeBaseOverride()) : null);
                 }
                 usageRecorder.record("chat", agent.getId(), chatResp.getConversationId(), writer.blocked ? 422 : 200, null,
                         chatResp.getLatencyMs() != null ? chatResp.getLatencyMs().intValue() : 0,

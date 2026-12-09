@@ -19,6 +19,20 @@ public class ChatRequest {
     /** 是否采集调用链路详情：调试页默认开启（可由前端关闭），开放接口按平台开关决定（默认关闭） */
     private Boolean traceEnabled;
 
+    // 只由开放对话服务在校验权限后设置。
+    @JsonIgnore
+    private List<String> knowledgeBaseOverride;
+
+    @JsonIgnore
+    public List<String> getKnowledgeBaseOverride() {
+        return knowledgeBaseOverride;
+    }
+
+    @JsonIgnore
+    public void setKnowledgeBaseOverride(List<String> knowledgeBaseOverride) {
+        this.knowledgeBaseOverride = knowledgeBaseOverride == null ? null : List.copyOf(knowledgeBaseOverride);
+    }
+
     public ChatRequest() {
     }
 

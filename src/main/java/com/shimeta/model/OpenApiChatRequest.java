@@ -2,6 +2,7 @@ package com.shimeta.model;
 
 import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import java.util.List;
 
 public class OpenApiChatRequest {
 
@@ -30,6 +31,18 @@ public class OpenApiChatRequest {
     @JsonProperty("inputs")
     @JsonAlias({"variables"})
     private java.util.Map<String, Object> inputs;
+
+    @JsonProperty("knowledge_base_ids")
+    @JsonAlias({"knowledgeBaseIds"})
+    private List<String> knowledgeBaseIds;
+
+    public List<String> getKnowledgeBaseIds() {
+        return knowledgeBaseIds;
+    }
+
+    public void setKnowledgeBaseIds(List<String> knowledgeBaseIds) {
+        this.knowledgeBaseIds = knowledgeBaseIds;
+    }
 
     public String getMessage() {
         return message;

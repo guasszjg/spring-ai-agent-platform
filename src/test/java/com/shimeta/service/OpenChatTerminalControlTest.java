@@ -6,6 +6,7 @@ import com.shimeta.model.Agent;
 import com.shimeta.model.AgentStatus;
 import com.shimeta.model.AppUser;
 import com.shimeta.model.ChatResponse;
+import com.shimeta.model.ChatRequest;
 import com.shimeta.model.ClientCredential;
 import com.shimeta.model.OpenApiChatRequest;
 import com.shimeta.model.OpenApiKey;
@@ -40,12 +41,13 @@ class OpenChatTerminalControlTest {
     private final GuardrailPolicyRepository policyRepository = mock(GuardrailPolicyRepository.class);
     private final ContentGuardService guard = mock(ContentGuardService.class);
     private final TerminalControlService terminal = mock(TerminalControlService.class);
+    private final AuditRecorder audit = mock(AuditRecorder.class);
     private OpenChatService service;
     private ClientCredential client;
 
     @BeforeEach
     void setUp() {
-        service = new OpenChatService(agentRepository, aiChatService, auth, policyRepository, mock(AuditRecorder.class),
+        service = new OpenChatService(agentRepository, aiChatService, auth, policyRepository, audit,
                 mock(UsageRecorder.class), new ObjectMapper(), guard, mock(AgentConversationService.class),
                 mock(PublicUrlResolver.class));
         service.setTerminalControlService(terminal);
@@ -94,6 +96,88 @@ class OpenChatTerminalControlTest {
 
     private TerminalControlService.CallReservation granted() {
         return new TerminalControlService.CallReservation(true, null, java.time.LocalDate.now(), client);
+    }
+
+    @Test
+    void appliesKnowledgeBaseSelectionOnlyToTheCurrentRequest() throws Exception {
+        OpenApiContext.get().getKey().setScopes(List.of("chat", "kb:read"));
+        Agent agent = agentRepository.findById("a1").orElseThrow();
+        agent.setKnowledgeBaseIds(List.of("kb-static"));
+        when(terminal.reserveChatCall(client)).thenReturn(granted());
+        when(aiChatService.chat(any())).thenReturn(new ChatResponse("a1", "agent", "回答", 10L, "m", 5));
+
+        var request = new ObjectMapper().readValue("""
+                {"agent_id":"a1","message":"你好","stream":false,"knowledge_base_ids":[" kb-runtime","kb-runtime"]}
+                """, OpenApiChatRequest.class);
+        assertThat(((ResponseEntity<?>) service.chat(request, null)).getStatusCode().value()).isEqualTo(200);
+        request.setKnowledgeBaseIds(List.of());
+        service.chat(request, null);
+        service.chat(request("你好"), null);
+
+        var captor = org.mockito.ArgumentCaptor.forClass(ChatRequest.class);
+        verify(aiChatService, org.mockito.Mockito.times(3)).chat(captor.capture());
+        assertThat(captor.getAllValues()).extracting(ChatRequest::getKnowledgeBaseOverride)
+                .containsExactly(List.of("kb-runtime"), List.of(), null);
+        assertThat(agent.getKnowledgeBaseIds()).containsExactly("kb-static");
+        verify(auth).checkRequestedKnowledgeBases(any(), org.mockito.ArgumentMatchers.eq(List.of("kb-runtime")));
+    }
+
+    @Test
+    void acceptsCamelCaseKnowledgeBaseIds() throws Exception {
+        var request = new ObjectMapper().readValue("""
+                {"agent_id":"a1","message":"你好","knowledgeBaseIds":["kb-camel"]}
+                """, OpenApiChatRequest.class);
+        assertThat(request.getKnowledgeBaseIds()).containsExactly("kb-camel");
+    }
+
+    @Test
+    void rejectsTooManyKnowledgeBasesBeforeAnyLookup() {
+        OpenApiContext.get().getKey().setScopes(List.of("chat", "kb:read"));
+        var request = request("你好");
+        request.setKnowledgeBaseIds(java.util.stream.IntStream.rangeClosed(1, OpenChatService.MAX_REQUEST_KNOWLEDGE_BASES + 1)
+                .mapToObj(i -> "kb-" + i).toList());
+        assertThat(((ResponseEntity<?>) service.chat(request, null)).getStatusCode().value()).isEqualTo(400);
+        assertThat(code(service.chat(request, null))).isEqualTo("too_many_knowledge_bases");
+        verify(auth, never()).checkRequestedKnowledgeBases(any(), any());
+        verify(aiChatService, never()).chat(any());
+    }
+
+    @Test
+    void auditsWhichKnowledgeBasesWereUsed() {
+        OpenApiContext.get().getKey().setScopes(List.of("chat", "kb:read"));
+        when(terminal.reserveChatCall(client)).thenReturn(granted());
+        when(aiChatService.chat(any())).thenReturn(new ChatResponse("a1", "agent", "回答", 10L, "m", 5));
+        var request = request("你好");
+        request.setKnowledgeBaseIds(List.of("kb-a", "kb-b"));
+        service.chat(request, null);
+        verify(audit).record(org.mockito.ArgumentMatchers.eq("chat.invoke"), any(), any(), any(), any(), any(),
+                org.mockito.ArgumentMatchers.eq("kb_override=kb-a,kb-b"));
+
+        org.mockito.Mockito.doThrow(new IllegalArgumentException("一种知识来源")).when(auth)
+                .checkRequestedKnowledgeBases(any(), org.mockito.ArgumentMatchers.eq(List.of("kb-mixed")));
+        request.setKnowledgeBaseIds(List.of("kb-mixed"));
+        assertThat(code(service.chat(request, null))).isEqualTo("mixed_knowledge_sources");
+        verify(audit).record(org.mockito.ArgumentMatchers.eq("chat.denied"), any(), any(), any(),
+                org.mockito.ArgumentMatchers.eq("mixed_knowledge_sources"), any(), org.mockito.ArgumentMatchers.eq("kb_override=kb-mixed"));
+    }
+
+    @Test
+    void auditDetailIsTruncatedAndExplainsEmptyList() {
+        assertThat(OpenChatService.knowledgeBaseAuditDetail(List.of())).isEqualTo("kb_override=[]（本次不使用知识库）");
+        String longDetail = OpenChatService.knowledgeBaseAuditDetail(java.util.Collections.nCopies(10, "x".repeat(80)));
+        assertThat(longDetail.length()).isLessThanOrEqualTo(501);
+    }
+
+    @Test
+    void rejectsKnowledgeBaseSelectionWithoutScopeOrResourcePermission() {
+        var request = request("你好");
+        request.setKnowledgeBaseIds(List.of("kb-private"));
+        assertThat(code(service.chat(request, null))).isEqualTo("scope_missing");
+        OpenApiContext.get().getKey().setScopes(List.of("chat", "kb:read"));
+        org.mockito.Mockito.doThrow(new IllegalStateException("无使用权限")).when(auth)
+                .checkRequestedKnowledgeBases(any(), org.mockito.ArgumentMatchers.eq(List.of("kb-private")));
+        assertThat(code(service.chat(request, null))).isEqualTo("kb_out_of_scope");
+        verify(aiChatService, never()).chat(any());
     }
 
     @Test

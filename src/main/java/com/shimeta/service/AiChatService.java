@@ -217,13 +217,17 @@ public class AiChatService {
             // 强校验智能体绑定的知识库依赖权限：
             // 智能体拥有者对所绑定的每一个知识库必须拥有有效的 USE 权限；
             // 若依赖失效或授权已撤销，在此立即阻断，严禁调用 LLM 或 Dify，且不产生任何数据库会话写入与外部调用！
-            resourceAuthorizationService.checkAgentKnowledgeBaseDependencies(agent);
+            if (request.getKnowledgeBaseOverride() == null) {
+                resourceAuthorizationService.checkAgentKnowledgeBaseDependencies(agent);
+            }
         } catch (RuntimeException e) {
             if (traceCtx != null && prepareStepId != null) {
                 traceCtx.failStep(prepareStepId, e.getMessage(), null);
             }
             throw e;
         }
+        List<String> knowledgeBaseIds = request.getKnowledgeBaseOverride() != null
+                ? request.getKnowledgeBaseOverride() : agent.getKnowledgeBaseIds();
 
         // 上下文记忆：只带最近 N 轮问答（0 = 不带历史），无论调用方传了多少条
         request.setHistory(recentTurns(request.getHistory(), agent.resolveMemoryTurns(), request.getMessage()));
@@ -271,8 +275,8 @@ public class AiChatService {
         // 通道不支持工具调用时 invokeViaGateway 会退回先检索后回答
         KnowledgeSearchSession knowledgeSession = null;
         if (agent.isAgenticKnowledge() && knowledgeBaseService != null
-                && agent.getKnowledgeBaseIds() != null && !agent.getKnowledgeBaseIds().isEmpty()) {
-            java.util.Map<String, String> names = knowledgeBaseService.searchableNames(agent.getKnowledgeBaseIds());
+                && knowledgeBaseIds != null && !knowledgeBaseIds.isEmpty()) {
+            java.util.Map<String, String> names = knowledgeBaseService.searchableNames(knowledgeBaseIds);
             if (!names.isEmpty()) {
                 knowledgeSession = new KnowledgeSearchSession(names, knowledgeBaseService::buildRetrieval);
                 tools = new java.util.ArrayList<>(tools);
@@ -328,7 +332,7 @@ public class AiChatService {
                 : null;
 
         if (traceCtx != null && prepareStepId != null) {
-            int kbCount = agent.getKnowledgeBaseIds() != null ? agent.getKnowledgeBaseIds().size() : 0;
+            int kbCount = knowledgeBaseIds != null ? knowledgeBaseIds.size() : 0;
             int skillCount = agent.getSkillIds() != null ? agent.getSkillIds().size() : 0;
             int toolCount = tools != null ? tools.size() : 0;
             int historyCount = request.getHistory() != null ? request.getHistory().size() : 0;
@@ -358,7 +362,8 @@ public class AiChatService {
 
         try {
             OpenAiCompatibleClient.ChatResult routed = invokeViaGateway(agent, routeChoice, userMessage, request.getHistory(),
-                    request.getGeneration(), request.getPrompt(), request.getInputs(), memorySummary, tools, request.getEnabledTools(), routedModel, trackedSink, trace);
+                    request.getGeneration(), request.getPrompt(), request.getInputs(), memorySummary, tools,
+                    request.getEnabledTools(), knowledgeBaseIds, routedModel, trackedSink, trace);
             if (routed != null && routed.content() != null && !routed.content().isBlank()) {
                 reply = routed.content();
                 executionModel = routedModel[0];
@@ -389,7 +394,7 @@ public class AiChatService {
                 String summaryBlock = (memorySummary != null && !memorySummary.isBlank())
                         ? "【早期对话记忆摘要】\n" + memorySummary.trim() : null;
                 PromptLayout layout = buildPromptLayout(request.getPrompt(), agent, userMessage, request.getEnabledTools(),
-                        null, summaryBlock, true, request.getInputs());
+                        null, summaryBlock, true, request.getInputs(), knowledgeBaseIds);
                 var clientRequest = chatClient.prompt()
                         .system(layout.system());
 
@@ -604,6 +609,7 @@ public class AiChatService {
                                                                String memorySummary,
                                                                List<java.util.Map<String, Object>> tools,
                                                                List<String> enabledTools,
+                                                               List<String> knowledgeBaseIds,
                                                                String[] routedModel, StreamSink sink, RouteTrace trace) {
         ChatGeneration effective = generation != null ? generation : fromAgent(agent);
         return resolveAgentRoute(routeChoice).map(agentRoute -> {
@@ -654,7 +660,8 @@ public class AiChatService {
             List<ChatMessage> fittedHistory = history;
             PromptLayout layout;
             if (plan == null) {
-                layout = buildPromptLayout(livePrompt, agent, userMessage, layoutTools, null, systemAppendix, retrieveFirst, inputs);
+                layout = buildPromptLayout(livePrompt, agent, userMessage, layoutTools, null, systemAppendix,
+                        retrieveFirst, inputs, knowledgeBaseIds);
             } else {
                 int toolTokens = Math.max(estimateTokens(toolsJson(primaryToolDefs)), estimateTokens(toolsJson(fallbackToolDefs)));
                 // 知识库检索先给技能正文让出一部分（最多输入预算的四分之一，不超过最长那个技能）
@@ -664,7 +671,7 @@ public class AiChatService {
                         bare -> plan.inputBudget() - toolTokens - skillReserve
                                 - ContextWindowPlanner.messageTokens(bare.system())
                                 - ContextWindowPlanner.messageTokens(bare.user())
-                                - KNOWLEDGE_FRAME_TOKENS, systemAppendix, retrieveFirst, inputs);
+                                - KNOWLEDGE_FRAME_TOKENS, systemAppendix, retrieveFirst, inputs, knowledgeBaseIds);
                 int used = toolTokens + ContextWindowPlanner.messageTokens(layout.system())
                         + ContextWindowPlanner.messageTokens(layout.user());
                 if (skills != null) {
@@ -780,7 +787,8 @@ public class AiChatService {
     PromptLayout buildPromptLayout(String rawPrompt, Agent agent, String userMessage, List<String> enabledTools,
                                    java.util.function.ToIntFunction<PromptLayout> knowledgeBudget, String systemAppendix,
                                    boolean retrieveFirst) {
-        return buildPromptLayout(rawPrompt, agent, userMessage, enabledTools, knowledgeBudget, systemAppendix, retrieveFirst, null);
+        return buildPromptLayout(rawPrompt, agent, userMessage, enabledTools, knowledgeBudget, systemAppendix,
+                retrieveFirst, null, agent.getKnowledgeBaseIds());
     }
 
     /**
@@ -790,7 +798,7 @@ public class AiChatService {
      */
     PromptLayout buildPromptLayout(String rawPrompt, Agent agent, String userMessage, List<String> enabledTools,
                                    java.util.function.ToIntFunction<PromptLayout> knowledgeBudget, String systemAppendix,
-                                   boolean retrieveFirst, java.util.Map<String, Object> inputs) {
+                                   boolean retrieveFirst, java.util.Map<String, Object> inputs, List<String> knowledgeBaseIds) {
         String skillCatalog = systemAppendix;
         String base = firstNonBlank(rawPrompt, agent.getSystemPrompt(), "你是一个通用智能助手。");
 
@@ -864,17 +872,17 @@ public class AiChatService {
             return new PromptLayout(system, buildUserContent(currentTime, null, userMessage));
         }
         if (knowledgeBudget == null) {
-            return new PromptLayout(system, buildUserContent(currentTime, retrieveKnowledge(agent, userMessage, null), userMessage));
+            return new PromptLayout(system, buildUserContent(currentTime, retrieveKnowledge(knowledgeBaseIds, userMessage, null), userMessage));
         }
         PromptLayout bare = new PromptLayout(system, buildUserContent(currentTime, null, userMessage));
         int budget = knowledgeBudget.applyAsInt(bare);
         if (budget < ContextWindowPlanner.MIN_KNOWLEDGE_TOKENS) {
-            if (agent.getKnowledgeBaseIds() != null && !agent.getKnowledgeBaseIds().isEmpty()) {
+            if (knowledgeBaseIds != null && !knowledgeBaseIds.isEmpty()) {
                 log.warn("Context window too small for knowledge base content (budget {} tokens), skipping retrieval", budget);
             }
             return bare;
         }
-        return new PromptLayout(system, buildUserContent(currentTime, retrieveKnowledge(agent, userMessage, budget), userMessage));
+        return new PromptLayout(system, buildUserContent(currentTime, retrieveKnowledge(knowledgeBaseIds, userMessage, budget), userMessage));
     }
 
     private static String buildUserContent(String currentTime, String knowledge, String userMessage) {
@@ -885,10 +893,10 @@ public class AiChatService {
         return content.append("【用户问题】\n").append(userMessage).toString();
     }
 
-    private String retrieveKnowledge(Agent agent, String userMessage, Integer maxContextTokens) {
+    private String retrieveKnowledge(List<String> knowledgeBaseIds, String userMessage, Integer maxContextTokens) {
         KnowledgeBaseService.RetrievalContext retrieval = maxContextTokens == null
-                ? knowledgeBaseService.buildRetrieval(agent.getKnowledgeBaseIds(), userMessage)
-                : knowledgeBaseService.buildRetrieval(agent.getKnowledgeBaseIds(), userMessage, maxContextTokens);
+                ? knowledgeBaseService.buildRetrieval(knowledgeBaseIds, userMessage)
+                : knowledgeBaseService.buildRetrieval(knowledgeBaseIds, userMessage, maxContextTokens);
         if (retrieval == null) {
             return "";
         }

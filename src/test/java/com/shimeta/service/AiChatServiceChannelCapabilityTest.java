@@ -300,6 +300,41 @@ class AiChatServiceChannelCapabilityTest {
     }
 
     @Test
+    @DisplayName("开放接口按次指定知识库：先检索后回答只查指定的库，智能体绑定不变")
+    void requestKnowledgeBaseOverrideIsUsedForPreRetrieval() {
+        ChatRequest request = request(null);
+        request.setKnowledgeBaseOverride(List.of("kb-runtime"));
+        service.chat(request);
+        verify(knowledgeBaseService).buildRetrieval(eq(List.of("kb-runtime")), eq("你好"));
+        verify(knowledgeBaseService, never()).buildRetrieval(eq(List.of("kb1")), any());
+        assertThat(agent.getKnowledgeBaseIds()).containsExactly("kb1");
+    }
+
+    @Test
+    @DisplayName("开放接口传 []：本次检索的知识库列表为空，不会查智能体绑定的库")
+    void emptyKnowledgeBaseOverrideSkipsRetrieval() {
+        ChatRequest request = request(null);
+        request.setKnowledgeBaseOverride(List.of());
+        service.chat(request);
+        // buildRetrieval 收到空列表会直接返回空结果（KnowledgeBaseService 里的判断），这里确认没有用到智能体绑定的 kb1
+        verify(knowledgeBaseService).buildRetrieval(eq(List.of()), eq("你好"));
+        verify(knowledgeBaseService, never()).buildRetrieval(eq(List.of("kb1")), any());
+        verify(knowledgeBaseService, never()).buildRetrieval(eq(List.of("kb1")), any(), any());
+    }
+
+    @Test
+    @DisplayName("开放接口按次指定知识库：模型自主检索也只能搜指定的库")
+    void requestKnowledgeBaseOverrideIsUsedForAgenticSearch() {
+        agenticKnowledge();
+        when(knowledgeBaseService.searchableNames(List.of("kb-runtime"))).thenReturn(Map.of("kb-runtime", "运行时库"));
+        ChatRequest request = request(null);
+        request.setKnowledgeBaseOverride(List.of("kb-runtime"));
+        service.chat(request);
+        verify(knowledgeBaseService).searchableNames(List.of("kb-runtime"));
+        verify(knowledgeBaseService, never()).searchableNames(List.of("kb1"));
+    }
+
+    @Test
     @DisplayName("配置了 4096 窗口：给自主检索的资料留出预算")
     void windowLimitsAgenticSearch() {
         var holder = agenticKnowledge();
