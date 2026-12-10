@@ -552,6 +552,8 @@ public class AssistantQueryTools {
         m.put("maxTokens", a.getMaxTokens());
         m.put("memoryTurns", a.resolveMemoryTurns());
         m.put("memoryCompression", a.isMemoryCompressionEnabled());
+        // 是否允许开放接口用 system_prompt 按次覆盖提示词（在「访问入口 → 后端服务 API」开关）
+        m.put("apiPromptOverride", a.isApiPromptOverrideEnabled());
         m.put("thinkingMode", Agent.normalizeThinkingMode(a.getThinkingMode()));
         if (a.getPromptVariables() != null && !a.getPromptVariables().isEmpty()) {
             m.put("promptVariables", a.getPromptVariables().stream().map(v -> Map.of(

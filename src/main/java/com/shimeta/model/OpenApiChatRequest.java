@@ -35,6 +35,26 @@ public class OpenApiChatRequest {
     @JsonProperty("knowledge_base_ids")
     @JsonAlias({"knowledgeBaseIds"})
     private List<String> knowledgeBaseIds;
+    /** 本轮使用的提示词；需要智能体打开「允许接口覆盖提示词」 */
+    @JsonProperty("system_prompt")
+    @JsonAlias({"systemPrompt"})
+    private String systemPrompt;
+    /** replace（默认）替换智能体提示词；append 追加在智能体提示词之后 */
+    @JsonProperty("prompt_mode")
+    @JsonAlias({"promptMode"})
+    private String promptMode;
+    public String getSystemPrompt() {
+        return systemPrompt;
+    }
+    public void setSystemPrompt(String systemPrompt) {
+        this.systemPrompt = systemPrompt;
+    }
+    public String getPromptMode() {
+        return promptMode;
+    }
+    public void setPromptMode(String promptMode) {
+        this.promptMode = promptMode;
+    }
 
     public List<String> getKnowledgeBaseIds() {
         return knowledgeBaseIds;

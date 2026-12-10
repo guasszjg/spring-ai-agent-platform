@@ -239,8 +239,25 @@ AI 助手自身消耗的 token 也计入概览的用量与成本；超级管理�
 
 1. 在「开放与安全」创建 API Key，授权要调用的智能体；
 2. 请求 `POST /open/v1/chat-messages`，请求头 `Authorization: Bearer <API Key>`；
-3. 请求体包含 `agentId`（智能体 ID 或编码）、`message`（用户问题）、`responseMode`（`streaming` 为 SSE 流式输出，其他值如 `blocking` 为一次性返回 JSON），可选 `conversationId` 续接多轮对话（若智能体开启了记忆压缩，早期对话摘要自动在服务端生效），可选 `inputs` 传入自定义提示词变量键值对，可选 `knowledge_base_ids` 只为本次请求指定检索的知识库（省略用智能体的绑定，`[]` 本轮不查知识库，最多 10 个，需要 `kb:read` 和对应知识库的使用权限）；
+3. 请求体包含 `agentId`（智能体 ID 或编码）、`message`（用户问题）、`responseMode`（`streaming` 为 SSE 流式输出，其他值如 `blocking` 为一次性返回 JSON），可选 `conversationId` 续接多轮对话（若智能体开启了记忆压缩，早期对话摘要自动在服务端生效），可选 `inputs` 传入自定义提示词变量键值对，可选 `knowledge_base_ids` 只为本次请求指定检索的知识库（省略用智能体的绑定，`[]` 本轮不查知识库，最多 10 个，需要 `kb:read` 和对应知识库的使用权限），可选 `system_prompt` 只为本次请求更换提示词（见下方「按次覆盖提示词」）；
 4. 可选请求头：`X-End-User` 标识终端用户，`Idempotency-Key` 防止重复提交，`X-Request-Id` 便于排查。
+
+### 按次覆盖提示词（一个智能体服务多个场景）
+
+1. 智能体管理者打开调试页「访问入口 → 后端服务 API」，打开 **「允许接口覆盖提示词」**。默认关闭；这个开关只能在这里改，保存智能体配置和 AI 助手都不会改动它。
+2. 客户端调用 `POST /open/v1/chat-messages` 时传：
+   - `system_prompt`：本轮使用的提示词，最多 8000 字；
+   - `prompt_mode`：`replace`（默认）替换智能体提示词，`append` 追加在智能体提示词之后、保留原有规则；
+   - 需要时一起传 `knowledge_base_ids` 按场景选库。
+
+说明：
+- 只对本轮生效，智能体保存的提示词、调试页和其他调用方都不受影响；同一会话每轮可以传不同的提示词；
+- 只替换提示词本身，平台附加的时间说明、知识库检索说明、工具规则和技能目录照常加上；提示词里的 `{{变量}}` 照常用 `inputs` 替换；
+- 提示词要过护栏策略的敏感词检查，输出护栏照常生效；
+- 审计日志记下本轮覆盖了提示词（方式、长度和前 100 字）；
+- 错误码：没打开开关 `403 prompt_override_disabled`，超过 8000 字 `400 system_prompt_too_long`，`prompt_mode` 写错 `400 invalid_prompt_mode`，命中敏感词 `422 sensitive_content`。
+
+只是部分说法因场景不同时，也可以不开这个开关：在智能体提示词里留 `{{scene}}` 这类变量，客户端用 `inputs` 传值。
 
 ### 通过开放 API 维护 FAQ
 
@@ -311,6 +328,10 @@ AI 助手支持**实时界面联动与跨页面操作（Live UI Co-pilot）**：
 ### 开放 API 返回 429，或回答没有联网
 
 429 是限流或次数用完：`rate_limited`（每分钟请求数）、`quota_exceeded`（每日 Token）、`daily_call_limit_exceeded`（终端今日对话次数用完，次日 00:00 恢复）、`call_limit_exceeded`（终端对话总次数用完，需在「接入终端 › 设备管控」清零或调高上限）。回答正常但响应里带 `web_search_limited`，说明该终端的联网搜索次数用完了，这次没有联网。
+
+### 开放 API 返回 403 prompt_override_disabled
+
+请求里传了 `system_prompt`，但这个智能体没有允许接口覆盖提示词。由智能体管理者在调试页「访问入口 → 后端服务 API」打开「允许接口覆盖提示词」；或者去掉 `system_prompt`，改用 `inputs` 变量。
 
 ### 开放 API 能给 FAQ 加图片和视频、批量录入吗？
 

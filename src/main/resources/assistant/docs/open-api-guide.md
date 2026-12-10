@@ -30,6 +30,7 @@
 - `conversation_id`：续接多轮对话时传上一轮返回的会话 ID
 - `user` / `end_user`：终端用户标识，同一会话必须保持一致
 - `knowledge_base_ids`（可选）：本次请求使用的知识库 ID 数组。省略或传 `null` 时使用智能体已保存的绑定，传 `["kb-a","kb-b"]` 时只查这两库，传 `[]` 时本轮跳过知识库检索。指定库时，凭证需要 `chat` 和 `kb:read`，凭证所属账号需要对每个库有使用权限。一次最多 10 个；多个库须使用同一种知识源。字段名也兼容驼峰写法 `knowledgeBaseIds`。本次用了哪些库会记入审计日志。错误码：`400 invalid_knowledge_base_ids`（ID 为空）、`400 too_many_knowledge_bases`（超过 10 个）、`400 mixed_knowledge_sources`（混用自建和 Dify 库）、`403 scope_missing`（缺 `kb:read`）、`403 kb_out_of_scope`（库不存在、已停用或无使用权限）。该列表仅用于本轮检索，页面上的绑定仍由智能体配置管理。续接同一会话仍会带入历史问答，需要隔离历史时开启新会话。
+- `system_prompt`（可选，兼容 `systemPrompt`）：只为本次请求使用的提示词，最多 8000 字，用于「一个智能体服务多个场景」。需要智能体管理者先在调试页「访问入口 → 后端服务 API」打开「允许接口覆盖提示词」（默认关闭，只能在这里改，普通保存配置和 AI 助手都不会改它），否则返回 `403 prompt_override_disabled`。`prompt_mode`（兼容 `promptMode`）：`replace`（默认）替换智能体提示词，`append` 追加在智能体提示词之后；其他值 `400 invalid_prompt_mode`；超长 `400 system_prompt_too_long`；不传或空白时用智能体提示词。只替换提示词本身，平台附加的时间说明、知识库检索说明、工具规则和技能目录照常加上；`{{变量}}` 照常用 `inputs` 替换，智能体上必填的变量仍要传。提示词要过护栏敏感词检查（拦截时 `422 sensitive_content`），越狱检测不作用在提示词上，输出护栏照常生效。同一会话每轮可传不同提示词。审计 `chat.invoke` 记录方式、长度和前 100 字，不存全文。智能体保存的提示词、调试页和其他调用方都不受影响。
 - `inputs`（可选，兼容 `variables`）：自定义提示词变量键值对（如 `{"store_name":"深圳南山店"}`），自动替换系统提示词中的 `{{store_name}}`；不传时自动回退默认值，兼容已有调用方
 
 以下请求在本轮使用指定知识库。

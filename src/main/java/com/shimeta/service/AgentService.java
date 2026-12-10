@@ -213,6 +213,8 @@ public class AgentService {
         agent.setPromptVariables(com.shimeta.model.PromptVariable.normalizeList(agent.getPromptVariables()));
         agent.setMemoryTurns(agent.resolveMemoryTurns());
         agent.setMemoryCompression(Boolean.TRUE.equals(agent.getMemoryCompression()));
+        // 新建一律关闭，只能在「访问入口 → API」里单独打开
+        agent.setApiPromptOverride(false);
         agent.setThinkingMode(Agent.normalizeThinkingMode(agent.getThinkingMode()));
         agent.setKnowledgeMode(Agent.normalizeKnowledgeMode(agent.getKnowledgeMode()));
         agent.setPrimaryProviderId(blankToNull(agent.getPrimaryProviderId()));
@@ -361,6 +363,17 @@ public class AgentService {
         }
 
         existing.setStatus(status);
+        return agentRepository.save(existing);
+    }
+
+    /** 打开 / 关闭「允许接口覆盖提示词」。只有能管理该智能体的人可以修改，普通的保存配置不会改动它。 */
+    public Agent updateApiPromptOverride(String id, boolean enabled, CurrentActor actor) {
+        Agent existing = agentRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("智能体不存在: " + id));
+        if (!resourceAuthService.canManageAgent(actor, existing)) {
+            throw new IllegalStateException("权限不足：只有智能体的管理者可以修改接口提示词覆盖设置");
+        }
+        existing.setApiPromptOverride(enabled);
         return agentRepository.save(existing);
     }
 

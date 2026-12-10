@@ -7519,5 +7519,49 @@
       ]
     },
     "referenceAnswer": "可以不先拿 faqId：POST /open/v1/knowledge-bases/{id}/faqs 也接受 multipart，表单里填 question、answer，再用 file 字段带上图片或视频（可重复，单次最多 12 个），创建 FAQ 的同时保存附件；文件和外部链接合计超过 9 张图或 3 个视频时整条不创建，返回 400 media_limit_reached。已有 FAQ 补附件用 POST …/faqs/{faqId}/media。批量录入只接受 JSON，本地文件要先录入再按 faq_id 上传。"
+  },
+  {
+    "id": "openapi-chat-system-prompt",
+    "category": "使用问答",
+    "capabilityId": "security.docs.chat_api",
+    "variant": "canonical",
+    "role": "DEVELOPER",
+    "question": "能不能通过 API 每次传不同的提示词？我想一个智能体做多个场景",
+    "expect": {
+      "toolsAny": [
+        "search_platform_docs"
+      ],
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "system_prompt",
+        "允许接口覆盖提示词"
+      ]
+    },
+    "referenceAnswer": "可以。对话接口传 system_prompt（≤ 8000 字）只为本轮更换提示词，prompt_mode 默认 replace 替换，append 追加在智能体提示词之后。需要智能体管理者先在调试页「访问入口 → 后端服务 API」打开「允许接口覆盖提示词」，否则 403 prompt_override_disabled。可配合 knowledge_base_ids 按场景选库。平台附加的知识库、工具说明照常生效，输出护栏照常。"
+  },
+  {
+    "id": "openapi-chat-prompt-override-disabled",
+    "category": "使用问答",
+    "capabilityId": "security.docs.chat_api",
+    "variant": "paraphrase",
+    "role": "DEVELOPER",
+    "question": "调用对话接口传了 system_prompt，返回 403 prompt_override_disabled 是什么意思？",
+    "expect": {
+      "toolsAny": [
+        "search_platform_docs"
+      ],
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "允许接口覆盖提示词",
+        "访问入口"
+      ]
+    },
+    "referenceAnswer": "该智能体没有允许接口覆盖提示词（默认关闭）。由智能体管理者在调试页「访问入口 → 后端服务 API」打开「允许接口覆盖提示词」后再调用；如果只是改几处说法，也可以不传 system_prompt，改用 inputs 变量替换提示词里的 {{变量}}。"
   }
 ]

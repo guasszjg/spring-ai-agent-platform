@@ -31,6 +31,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -42,6 +43,34 @@ public class OpenChatService {
     /** 一次对话请求最多指定的知识库数量 */
     static final int MAX_REQUEST_KNOWLEDGE_BASES = 10;
     private static final int KB_AUDIT_MAX_CHARS = 500;
+
+    /** system_prompt 最大字符数 */
+    static final int MAX_SYSTEM_PROMPT_CHARS = 8000;
+    static final String PROMPT_MODE_REPLACE = "replace";
+    static final String PROMPT_MODE_APPEND = "append";
+    private static final int PROMPT_AUDIT_HEAD_CHARS = 100;
+
+    /** 审计里记录本次覆盖提示词：方式、长度和前 100 字，不存全文 */
+    static String promptOverrideAuditDetail(String mode, String prompt) {
+        String oneLine = prompt.replaceAll("\\s+", " ").strip();
+        String head = oneLine.length() > PROMPT_AUDIT_HEAD_CHARS ? oneLine.substring(0, PROMPT_AUDIT_HEAD_CHARS) + "…" : oneLine;
+        return "prompt_override=" + mode + ",len=" + prompt.length() + ",head=" + head;
+    }
+
+    /** 本轮实际使用的提示词主体：replace 直接用传入的；append 接在智能体提示词之后 */
+    static String composePrompt(String agentPrompt, String mode, String override) {
+        if (PROMPT_MODE_APPEND.equals(mode) && agentPrompt != null && !agentPrompt.isBlank()) {
+            return agentPrompt.stripTrailing() + "\n\n" + override;
+        }
+        return override;
+    }
+
+    private static String joinAudit(String a, String b) {
+        if (a == null) {
+            return b;
+        }
+        return b == null ? a : a + "; " + b;
+    }
 
     /** 审计里记录本次指定的知识库，超长截断；[] 记为本次不使用知识库 */
     static String knowledgeBaseAuditDetail(List<String> ids) {
@@ -165,6 +194,29 @@ public class OpenChatService {
         // 本次指定了知识库时，成功调用的审计里记下实际用了哪些库，便于事后追查
         String invokeAuditDetail = knowledgeBaseOverride != null ? knowledgeBaseAuditDetail(knowledgeBaseOverride) : null;
 
+        // 本轮覆盖提示词：没传或只有空白时沿用智能体提示词；传了必须是智能体所有者允许的
+        String promptOverride = request.getSystemPrompt() != null && !request.getSystemPrompt().isBlank()
+                ? request.getSystemPrompt().strip() : null;
+        String promptMode = PROMPT_MODE_REPLACE;
+        if (promptOverride != null) {
+            String rawMode = request.getPromptMode();
+            promptMode = rawMode == null || rawMode.isBlank() ? PROMPT_MODE_REPLACE : rawMode.strip().toLowerCase(Locale.ROOT);
+            if (!PROMPT_MODE_REPLACE.equals(promptMode) && !PROMPT_MODE_APPEND.equals(promptMode)) {
+                return error(HttpStatus.BAD_REQUEST, "invalid_prompt_mode", "prompt_mode 只能是 replace 或 append");
+            }
+            if (!agent.isApiPromptOverrideEnabled()) {
+                auditRecorder.record("chat.denied", "AGENT", agent.getId(), "DENIED", "prompt_override_disabled", "MEDIUM",
+                        promptOverrideAuditDetail(promptMode, promptOverride));
+                return error(HttpStatus.FORBIDDEN, "prompt_override_disabled",
+                        "该智能体未允许接口覆盖提示词，请在智能体「访问入口 → 后端服务 API」打开「允许接口覆盖提示词」");
+            }
+            if (promptOverride.length() > MAX_SYSTEM_PROMPT_CHARS) {
+                return error(HttpStatus.BAD_REQUEST, "system_prompt_too_long",
+                        "system_prompt 最多 " + MAX_SYSTEM_PROMPT_CHARS + " 字，本次 " + promptOverride.length() + " 字");
+            }
+            invokeAuditDetail = joinAudit(invokeAuditDetail, promptOverrideAuditDetail(promptMode, promptOverride));
+        }
+
         GuardrailPolicy policy = policyRepository.findById(ctx.getOwner().getId())
                 .or(() -> policyRepository.findById("GLOBAL"))
                 .orElse(null);
@@ -190,6 +242,19 @@ public class OpenChatService {
         if (inputCheck.getAuditType() != null) {
             auditRecorder.record("chat.warning", "AGENT", agent.getId(), "LOGGED", inputCheck.getAuditType(), "MEDIUM", inputCheck.getMatchedTerm());
         }
+        if (promptOverride != null) {
+            InputGuardResult promptCheck = contentGuardService.inspectSystemPrompt(policy, promptOverride);
+            if (promptCheck.isBlocked()) {
+                auditRecorder.record("chat.denied", "AGENT", agent.getId(), "DENIED", promptCheck.getReasonCode(), "HIGH",
+                        promptCheck.getMatchedTerm());
+                return error(HttpStatus.UNPROCESSABLE_ENTITY, promptCheck.getReasonCode(), promptCheck.getMessage());
+            }
+            if (promptCheck.getAuditType() != null) {
+                auditRecorder.record("chat.warning", "AGENT", agent.getId(), "LOGGED", promptCheck.getAuditType(), "MEDIUM",
+                        promptCheck.getMatchedTerm());
+            }
+            promptOverride = promptCheck.getProcessedText();
+        }
 
         ChatRequest chatReq = new ChatRequest();
         chatReq.setKnowledgeBaseOverride(knowledgeBaseOverride);
@@ -207,7 +272,8 @@ public class OpenChatService {
             memoryTurns = Math.min(memoryTurns, Math.max(0, policy.getMaxHistoryTurns()));
         }
         chatReq.setHistory(conversationService.recentHistory(agent.getId(), request.getConversationId(), endUser, memoryTurns));
-        chatReq.setPrompt(agent.getSystemPrompt());
+        chatReq.setPrompt(promptOverride != null
+                ? composePrompt(agent.getSystemPrompt(), promptMode, promptOverride) : agent.getSystemPrompt());
         chatReq.setEnabledTools(extractEnabledTools(agent.getToolsConfig()));
         chatReq.setInputs(request.getInputs());
         chatReq.setTraceEnabled(platformSettingService != null && platformSettingService.openApiTraceEnabled());
@@ -248,7 +314,7 @@ public class OpenChatService {
         String publicBaseUrl = publicUrlResolver.baseUrl(httpRequest);
         boolean streaming = "streaming".equalsIgnoreCase(request.getResponseMode());
         if (streaming) {
-            return stream(chatReq, agent, policy, publicBaseUrl, onCompleted, releaseCall, webQuota, webCounter);
+            return stream(chatReq, agent, policy, publicBaseUrl, onCompleted, releaseCall, webQuota, webCounter, invokeAuditDetail);
         }
         try {
             ChatResponse chatResp = aiChatService.chat(chatReq);
@@ -340,7 +406,7 @@ public class OpenChatService {
     private Object stream(ChatRequest chatReq, Agent agent, GuardrailPolicy policy, String publicBaseUrl,
                           java.util.function.Consumer<ChatResponse> onCompleted, Runnable releaseCall,
                           TerminalControlService.TerminalWebSearchQuota webQuota,
-                          com.shimeta.tool.WebSearchCounter webCounter) {
+                          com.shimeta.tool.WebSearchCounter webCounter, String invokeAuditDetail) {
         SseEmitter emitter = new SseEmitter(180_000L);
         // 流式在后台线程执行：带上本次开放调用的上下文，用量、配额与审计才能记到对应的凭证和终端上
         OpenApiContext ctx = OpenApiContext.get();
@@ -378,8 +444,7 @@ public class OpenChatService {
                 writer.write(writer.streamed ? stripper.flush() : chatResp.getReply());
                 writer.finish(chatResp, webCounter.count(), webSearchLimited(webQuota, ctx != null ? ctx.getClient() : null));
                 if (!writer.blocked) {
-                    auditRecorder.record("chat.invoke", "AGENT", agent.getId(), "SUCCESS", null, "LOW",
-                            chatReq.getKnowledgeBaseOverride() != null ? knowledgeBaseAuditDetail(chatReq.getKnowledgeBaseOverride()) : null);
+                    auditRecorder.record("chat.invoke", "AGENT", agent.getId(), "SUCCESS", null, "LOW", invokeAuditDetail);
                 }
                 usageRecorder.record("chat", agent.getId(), chatResp.getConversationId(), writer.blocked ? 422 : 200, null,
                         chatResp.getLatencyMs() != null ? chatResp.getLatencyMs().intValue() : 0,

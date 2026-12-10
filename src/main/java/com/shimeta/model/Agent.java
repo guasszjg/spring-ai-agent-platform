@@ -55,6 +55,9 @@ public class Agent {
     /** 超长对话自动记忆压缩：开启后超出记忆轮数的早期对话在后台异步浓缩为摘要，默认关闭；null 表示更新请求未修改 */
     @Column(name = "memory_compression")
     private Boolean memoryCompression;
+    /** 是否允许开放接口在对话请求里用 system_prompt 覆盖本智能体的提示词，默认关闭；只能通过专用接口修改 */
+    @Column(name = "api_prompt_override")
+    private Boolean apiPromptOverride;
     /** 思考模式：AUTO 跟随模型默认 / ON 开启 / OFF 关闭 */
     @Column(name = "thinking_mode", length = 8)
     private String thinkingMode = DEFAULT_THINKING_MODE;
@@ -300,6 +303,15 @@ public class Agent {
     public boolean isMemoryCompressionEnabled() {
         return Boolean.TRUE.equals(memoryCompression) && resolveMemoryTurns() > 0;
     }
+    public Boolean getApiPromptOverride() {
+        return apiPromptOverride;
+    }
+    public void setApiPromptOverride(Boolean apiPromptOverride) {
+        this.apiPromptOverride = apiPromptOverride;
+    }
+    public boolean isApiPromptOverrideEnabled() {
+        return Boolean.TRUE.equals(apiPromptOverride);
+    }
 
     public void setMaxTokens(Integer maxTokens) {
         this.maxTokens = maxTokens;
@@ -446,6 +458,9 @@ public class Agent {
         }
         if (memoryCompression == null) {
             memoryCompression = false;
+        }
+        if (apiPromptOverride == null) {
+            apiPromptOverride = false;
         }
         if (callCount == null) {
             callCount = 0L;

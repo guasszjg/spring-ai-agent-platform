@@ -73,6 +73,35 @@ public class ContentGuardService {
         return InputGuardResult.allow(currentText, null, null);
     }
 
+    /**
+     * 检查开放接口传入的 system_prompt：只做敏感词检查（BLOCK 拦截、MASK 打码、LOG 记录）。
+     * 不做输入长度、个人信息脱敏和越狱检测：提示词本来就是「你是……」「必须……」这类指令，越狱规则会大量误报，
+     * 长度上限另外校验。
+     */
+    public InputGuardResult inspectSystemPrompt(GuardrailPolicy policy, String prompt) {
+        if (prompt == null || policy == null) {
+            return InputGuardResult.allow(prompt, null, null);
+        }
+        List<String> words = policy.getSensitiveWords();
+        if (words == null || words.isEmpty()) {
+            return InputGuardResult.allow(prompt, null, null);
+        }
+        SensitiveWordMatcher matcher = getOrCreateMatcher(words);
+        Optional<SensitiveWordMatcher.MatchResult> match = matcher.findFirst(prompt);
+        if (match.isEmpty()) {
+            return InputGuardResult.allow(prompt, null, null);
+        }
+        String term = match.get().getWord();
+        String action = policy.getSensitiveAction() != null ? policy.getSensitiveAction().toUpperCase() : "BLOCK";
+        if ("MASK".equals(action)) {
+            return InputGuardResult.allow(matcher.mask(prompt, '*'), null, term);
+        }
+        if ("LOG".equals(action)) {
+            return InputGuardResult.allow(prompt, "SENSITIVE_CONTENT_LOG", term);
+        }
+        return InputGuardResult.block("sensitive_content", "system_prompt 包含敏感或违规内容: " + term, term);
+    }
+
     public OutputGuardResult inspectOutput(GuardrailPolicy policy, String reply) {
         if (reply == null || reply.isBlank() || policy == null) {
             return OutputGuardResult.allow(reply);

@@ -141,6 +141,24 @@ public class AgentController {
         }
     }
 
+    /** 打开 / 关闭「允许接口覆盖提示词」：{"enabled": true} */
+    @PatchMapping("/{id}/api-prompt-override")
+    public ResponseEntity<ApiResponse<Agent>> updateApiPromptOverride(@PathVariable String id,
+                                                                     @RequestBody java.util.Map<String, Object> body) {
+        Object enabled = body == null ? null : body.get("enabled");
+        if (!(enabled instanceof Boolean flag)) {
+            return ResponseEntity.badRequest().body(ApiResponse.error("enabled 必须是 true 或 false"));
+        }
+        try {
+            Agent updated = agentService.updateApiPromptOverride(id, flag, CurrentActor.get());
+            return ResponseEntity.ok(ApiResponse.ok(flag ? "已允许接口覆盖提示词" : "已关闭接口覆盖提示词", updated));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(e.getMessage()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(ApiResponse.error(e.getMessage()));
+        }
+    }
+
     @PostMapping("/{id}/regenerate-api-key")
     public ResponseEntity<ApiResponse<java.util.Map<String, Object>>> regenerateApiKey(@PathVariable String id) {
         return agentService.getById(id).map(agent -> {

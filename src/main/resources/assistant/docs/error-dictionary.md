@@ -26,6 +26,8 @@
 | `429 daily_call_limit_exceeded` | 该终端今天的智能体对话次数已达到「设备管控」的每日上限 | 次日 00:00 自动恢复（响应头 `Retry-After` 给出秒数）；急用时管理员可在「设备管控」清零今日次数或调高每日上限 |
 | `429 call_limit_exceeded` | 该终端的智能体对话次数已达到「设备管控」的总次数上限（累计计算，不按天重置）；每日和总次数都用完时也返回这个 | 管理员在「开放与安全 → 接入终端」对该终端点「设备管控」，清零总次数或调高上限；重试无效 |
 | `200` 但响应带 `web_search_limited` | 不是错误：该终端的联网搜索次数已用完（`daily` 今日用完 / `total` 总数用完），本次对话没有联网，模型基于知识库和已有知识回答 | 等次日 00:00 自动恢复，或管理员在「接入终端 → 设备管控」清零联网次数、调高上限 |
+| `403 prompt_override_disabled` | 对话请求传了 `system_prompt`，但该智能体没有打开「允许接口覆盖提示词」 | 智能体管理者到调试页「访问入口 → 后端服务 API」打开该开关；或去掉 `system_prompt`，改用 `inputs` 变量 |
+| `400 system_prompt_too_long` / `400 invalid_prompt_mode` | `system_prompt` 超过 8000 字；`prompt_mode` 不是 `replace` / `append` | 精简提示词；`prompt_mode` 不传默认 `replace` |
 | `400 too_many_knowledge_bases` | 对话请求的 `knowledge_base_ids` 超过 10 个 | 一次最多指定 10 个知识库，精简列表后重试 |
 | `400 invalid_parameter`（FAQ 录入） | FAQ 问题或答案为空；`image_urls` / `video_urls` 地址不是平台上传的 `/uploads/...` 或 `http(s)://` 链接；附图超过 9 张或视频超过 3 个 | 按 `message` 修正字段；本地文件改用 `POST /open/v1/knowledge-bases/{id}/faqs/{faqId}/media` 上传并直接关联 |
 | `400 too_many_faqs` | 批量录入 `POST …/faqs/batch` 一次超过 100 条 | 拆成每批不超过 100 条分多次提交 |

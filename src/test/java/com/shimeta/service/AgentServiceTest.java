@@ -83,6 +83,36 @@ class AgentServiceTest {
     }
 
     @Test
+    void apiPromptOverride_offOnCreate_untouchedByUpdate_changedOnlyByDedicatedMethod() {
+        when(agentRepository.save(any(Agent.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        Agent created = new Agent();
+        created.setName("导购");
+        created.setApiPromptOverride(true);
+        assertThat(agentService.create(created, null).getApiPromptOverride()).isFalse();
+
+        Agent existing = new Agent();
+        existing.setId("a1");
+        existing.setName("导购");
+        existing.setApiPromptOverride(false);
+        when(agentRepository.findById("a1")).thenReturn(Optional.of(existing));
+        when(resourceAuthService.canManageAgent(any(), eq(existing))).thenReturn(true);
+        com.shimeta.security.CurrentActor admin =
+                new com.shimeta.security.CurrentActor("admin-1", "admin", com.shimeta.model.UserRole.SUPER_ADMIN);
+
+        Agent change = new Agent();
+        change.setApiPromptOverride(true);
+        assertThat(agentService.update("a1", change, admin).getApiPromptOverride()).isFalse();
+
+        assertThat(agentService.updateApiPromptOverride("a1", true, admin).getApiPromptOverride()).isTrue();
+
+        when(resourceAuthService.canManageAgent(any(), eq(existing))).thenReturn(false);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> agentService.updateApiPromptOverride("a1", false,
+                        new com.shimeta.security.CurrentActor("v", "viewer", com.shimeta.model.UserRole.VIEWER)))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(existing.getApiPromptOverride()).isTrue();
+    }
+
+    @Test
     void update_keepsExistingCode() {
         Agent existing = new Agent();
         existing.setId("a1");

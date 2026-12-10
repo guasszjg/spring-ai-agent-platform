@@ -275,7 +275,7 @@
     { "id": "assistant.usage.explain", "menu": "管理 › 助手评测", "tabId": "assistant-eval", "action": "了解 AI 助手执行模式、问答模式、操作卡片、多轮记忆与自动压缩及页面上下文", "handling": "DOC", "roles": ["SUPER_ADMIN", "DEVELOPER", "VIEWER"], "docAnchor": "AI 助手" },
 
     { "id": "security.overview", "menu": "管理 › 开放与安全", "tabId": "security", "action": "了解开放与安全模块功能结构与风险总览", "handling": "DOC", "roles": ["SUPER_ADMIN", "DEVELOPER", "VIEWER"], "docAnchor": "开放与安全" },
-    { "id": "security.docs.chat_api", "menu": "管理 › 开放与安全 › 接入文档", "tabId": "security", "action": "了解通过开放 API 调用智能体对话（阻塞/流式/FAQ附图）", "handling": "DOC", "roles": ["SUPER_ADMIN", "DEVELOPER", "VIEWER"], "docAnchor": "3. 对话接口" },
+    { "id": "security.docs.chat_api", "menu": "管理 › 开放与安全 › 接入文档", "tabId": "security", "action": "了解通过开放 API 调用智能体对话（阻塞/流式/FAQ附图，按次指定知识库 knowledge_base_ids 与提示词 system_prompt / prompt_mode）", "handling": "DOC", "roles": ["SUPER_ADMIN", "DEVELOPER", "VIEWER"], "docAnchor": "3. 对话接口" },
     { "id": "security.docs.endpoints", "menu": "管理 › 开放与安全 › 接入文档", "tabId": "security", "action": "了解开放平台完整接口清单与权限 scope", "handling": "DOC", "roles": ["SUPER_ADMIN", "DEVELOPER", "VIEWER"], "docAnchor": "7. 接口清单" },
     { "id": "security.docs.scopes", "menu": "管理 › 开放与安全 › 开放凭证", "tabId": "security", "action": "了解 API Key 权限 scope、轮换宽限期与智能体范围", "handling": "DOC", "roles": ["SUPER_ADMIN", "DEVELOPER", "VIEWER"], "docAnchor": "2. 凭证：权限与范围" },
     { "id": "security.api_key.list", "menu": "管理 › 开放与安全 › 开放凭证", "tabId": "security", "action": "查看已签发的开放 API 凭证元数据", "handling": "READ", "tool": "list_resources", "roles": ["SUPER_ADMIN", "DEVELOPER", "VIEWER"], "docAnchor": "开放与安全" },
