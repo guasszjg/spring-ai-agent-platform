@@ -58,6 +58,15 @@ public class Agent {
     /** 是否允许开放接口在对话请求里用 system_prompt 覆盖本智能体的提示词，默认关闭；只能通过专用接口修改 */
     @Column(name = "api_prompt_override")
     private Boolean apiPromptOverride;
+    /** FAQ 优先直答：问题与知识库 FAQ 匹配得足够准时直接返回 FAQ 标准答案，不调用模型；默认关闭，null 表示更新请求未修改 */
+    @Column(name = "faq_direct_answer")
+    private Boolean faqDirectAnswer;
+    /** FAQ 直答的向量相似度门槛（0.80~0.99），null 用默认 0.92 */
+    @Column(name = "faq_direct_threshold")
+    private Double faqDirectThreshold;
+    /** 请求传了 system_prompt 时不直答，默认 false（仍直答） */
+    @Column(name = "faq_direct_skip_on_prompt")
+    private Boolean faqDirectSkipOnPrompt;
     /** 思考模式：AUTO 跟随模型默认 / ON 开启 / OFF 关闭 */
     @Column(name = "thinking_mode", length = 8)
     private String thinkingMode = DEFAULT_THINKING_MODE;
@@ -312,6 +321,40 @@ public class Agent {
     public boolean isApiPromptOverrideEnabled() {
         return Boolean.TRUE.equals(apiPromptOverride);
     }
+    public static final double DEFAULT_FAQ_DIRECT_THRESHOLD = 0.92;
+    public static final double MIN_FAQ_DIRECT_THRESHOLD = 0.80;
+    public static final double MAX_FAQ_DIRECT_THRESHOLD = 0.99;
+    public Boolean getFaqDirectAnswer() {
+        return faqDirectAnswer;
+    }
+    public void setFaqDirectAnswer(Boolean faqDirectAnswer) {
+        this.faqDirectAnswer = faqDirectAnswer;
+    }
+    public boolean isFaqDirectAnswerEnabled() {
+        return Boolean.TRUE.equals(faqDirectAnswer);
+    }
+    public Double getFaqDirectThreshold() {
+        return faqDirectThreshold;
+    }
+    public void setFaqDirectThreshold(Double faqDirectThreshold) {
+        this.faqDirectThreshold = faqDirectThreshold;
+    }
+    /** 生效的门槛：没设置用 0.92，超出范围时收到 0.80~0.99 */
+    public double resolveFaqDirectThreshold() {
+        return clampFaqDirectThreshold(faqDirectThreshold);
+    }
+    public static double clampFaqDirectThreshold(Double value) {
+        if (value == null || value.isNaN()) {
+            return DEFAULT_FAQ_DIRECT_THRESHOLD;
+        }
+        return Math.max(MIN_FAQ_DIRECT_THRESHOLD, Math.min(MAX_FAQ_DIRECT_THRESHOLD, value));
+    }
+    public Boolean getFaqDirectSkipOnPrompt() {
+        return faqDirectSkipOnPrompt;
+    }
+    public void setFaqDirectSkipOnPrompt(Boolean faqDirectSkipOnPrompt) {
+        this.faqDirectSkipOnPrompt = faqDirectSkipOnPrompt;
+    }
 
     public void setMaxTokens(Integer maxTokens) {
         this.maxTokens = maxTokens;
@@ -461,6 +504,12 @@ public class Agent {
         }
         if (apiPromptOverride == null) {
             apiPromptOverride = false;
+        }
+        if (faqDirectAnswer == null) {
+            faqDirectAnswer = false;
+        }
+        if (faqDirectSkipOnPrompt == null) {
+            faqDirectSkipOnPrompt = false;
         }
         if (callCount == null) {
             callCount = 0L;

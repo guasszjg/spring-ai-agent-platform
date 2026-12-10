@@ -215,6 +215,11 @@ public class AgentService {
         agent.setMemoryCompression(Boolean.TRUE.equals(agent.getMemoryCompression()));
         // 新建一律关闭，只能在「访问入口 → API」里单独打开
         agent.setApiPromptOverride(false);
+        agent.setFaqDirectAnswer(Boolean.TRUE.equals(agent.getFaqDirectAnswer()));
+        agent.setFaqDirectSkipOnPrompt(Boolean.TRUE.equals(agent.getFaqDirectSkipOnPrompt()));
+        if (agent.getFaqDirectThreshold() != null) {
+            agent.setFaqDirectThreshold(Agent.clampFaqDirectThreshold(agent.getFaqDirectThreshold()));
+        }
         agent.setThinkingMode(Agent.normalizeThinkingMode(agent.getThinkingMode()));
         agent.setKnowledgeMode(Agent.normalizeKnowledgeMode(agent.getKnowledgeMode()));
         agent.setPrimaryProviderId(blankToNull(agent.getPrimaryProviderId()));
@@ -288,6 +293,15 @@ public class AgentService {
         }
         if (agentUpdate.getKnowledgeMode() != null) {
             existing.setKnowledgeMode(Agent.normalizeKnowledgeMode(agentUpdate.getKnowledgeMode()));
+        }
+        if (agentUpdate.getFaqDirectAnswer() != null) {
+            existing.setFaqDirectAnswer(Boolean.TRUE.equals(agentUpdate.getFaqDirectAnswer()));
+        }
+        if (agentUpdate.getFaqDirectThreshold() != null) {
+            existing.setFaqDirectThreshold(Agent.clampFaqDirectThreshold(agentUpdate.getFaqDirectThreshold()));
+        }
+        if (agentUpdate.getFaqDirectSkipOnPrompt() != null) {
+            existing.setFaqDirectSkipOnPrompt(Boolean.TRUE.equals(agentUpdate.getFaqDirectSkipOnPrompt()));
         }
         if (agentUpdate.getTags() != null) {
             existing.getTags().clear();
@@ -402,6 +416,9 @@ public class AgentService {
         clone.setMaxTokens(source.getMaxTokens());
         clone.setMemoryTurns(source.resolveMemoryTurns());
         clone.setMemoryCompression(Boolean.TRUE.equals(source.getMemoryCompression()));
+        clone.setFaqDirectAnswer(Boolean.TRUE.equals(source.getFaqDirectAnswer()));
+        clone.setFaqDirectThreshold(source.getFaqDirectThreshold());
+        clone.setFaqDirectSkipOnPrompt(Boolean.TRUE.equals(source.getFaqDirectSkipOnPrompt()));
         clone.setThinkingMode(Agent.normalizeThinkingMode(source.getThinkingMode()));
         clone.setKnowledgeMode(Agent.normalizeKnowledgeMode(source.getKnowledgeMode()));
         clone.setPrimaryProviderId(source.getPrimaryProviderId());

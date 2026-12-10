@@ -554,6 +554,12 @@ public class AssistantQueryTools {
         m.put("memoryCompression", a.isMemoryCompressionEnabled());
         // 是否允许开放接口用 system_prompt 按次覆盖提示词（在「访问入口 → 后端服务 API」开关）
         m.put("apiPromptOverride", a.isApiPromptOverrideEnabled());
+        // FAQ 优先直答（调试页「知识库」设置里开关）：门槛与「传入提示词时不直答」
+        m.put("faqDirectAnswer", a.isFaqDirectAnswerEnabled());
+        if (a.isFaqDirectAnswerEnabled()) {
+            m.put("faqDirectThreshold", a.resolveFaqDirectThreshold());
+            m.put("faqDirectSkipOnPrompt", Boolean.TRUE.equals(a.getFaqDirectSkipOnPrompt()));
+        }
         m.put("thinkingMode", Agent.normalizeThinkingMode(a.getThinkingMode()));
         if (a.getPromptVariables() != null && !a.getPromptVariables().isEmpty()) {
             m.put("promptVariables", a.getPromptVariables().stream().map(v -> Map.of(

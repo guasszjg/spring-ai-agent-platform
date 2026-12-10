@@ -232,6 +232,12 @@ public class AiChatService {
         // 上下文记忆：只带最近 N 轮问答（0 = 不带历史），无论调用方传了多少条
         request.setHistory(recentTurns(request.getHistory(), agent.resolveMemoryTurns(), request.getMessage()));
 
+        // FAQ 优先直答：问题与 FAQ 匹配得足够准时直接返回标准答案，不调用模型
+        ChatResponse direct = tryFaqDirectAnswer(agent, request, knowledgeBaseIds, sink, startTime, traceCtx, prepareStepId);
+        if (direct != null) {
+            return direct;
+        }
+
         String userMessage = request.getMessage();
         String reply;
         String executionModel = agent.getModelName() != null && !agent.getModelName().isBlank()
@@ -510,6 +516,102 @@ public class AiChatService {
         if (realModelReply && compactionService != null && agent.isMemoryCompressionEnabled()) {
             compactionService.compactAgentAsync(agent, conversation.getId());
         }
+        return response;
+    }
+
+    /** FAQ 直答的模型名：用量统计、会话记录和返回的 model 都用它，区别于真实模型 */
+    public static final String FAQ_DIRECT_MODEL = "faq-direct";
+
+    private FaqDirectAnswerService faqDirectAnswerService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setFaqDirectAnswerService(FaqDirectAnswerService faqDirectAnswerService) {
+        this.faqDirectAnswerService = faqDirectAnswerService;
+    }
+
+    /**
+     * 智能体打开「FAQ 优先直答」时先匹配 FAQ：命中就直接用标准答案组装回答并写入会话，返回非空；
+     * 未命中、没打开、本轮不查知识库、或传了提示词且设置了「传入提示词时不直答」时返回 null，走正常流程。
+     */
+    private ChatResponse tryFaqDirectAnswer(Agent agent, ChatRequest request, List<String> knowledgeBaseIds,
+                                            StreamSink sink, long startTime, ChatTraceContext traceCtx, String prepareStepId) {
+        if (faqDirectAnswerService == null || !agent.isFaqDirectAnswerEnabled()
+                || knowledgeBaseIds == null || knowledgeBaseIds.isEmpty()
+                || request.getMessage() == null || request.getMessage().isBlank()) {
+            return null;
+        }
+        if (request.isPromptOverridden() && Boolean.TRUE.equals(agent.getFaqDirectSkipOnPrompt())) {
+            return null;
+        }
+        String stepId = traceCtx != null
+                ? traceCtx.startStep("FAQ_DIRECT", "FAQ 直答匹配", null, null) : null;
+        FaqDirectAnswerService.Outcome outcome;
+        try {
+            outcome = faqDirectAnswerService.match(knowledgeBaseIds, request.getMessage(), agent.resolveFaqDirectThreshold());
+        } catch (RuntimeException e) {
+            log.warn("FAQ 直答匹配出错，改走正常流程: {}", e.getMessage());
+            if (stepId != null) {
+                traceCtx.failStep(stepId, e.getMessage(), null);
+            }
+            return null;
+        }
+        java.util.Map<String, Object> detail = new java.util.LinkedHashMap<>();
+        detail.put("threshold", agent.resolveFaqDirectThreshold());
+        detail.put("faqCount", outcome.faqCount());
+        if (outcome.topSimilarity() != null) {
+            detail.put("topSimilarity", outcome.topSimilarity());
+        }
+        if (outcome.topQuestion() != null) {
+            detail.put("topQuestion", outcome.topQuestion());
+        }
+        if (!outcome.hit()) {
+            if (stepId != null) {
+                traceCtx.finishStep(stepId, "未命中：" + outcome.reason() + "，交给模型", detail);
+            }
+            return null;
+        }
+        FaqDirectAnswerService.Match m = outcome.match();
+        detail.put("faqId", m.faq().getId());
+        detail.put("method", m.method());
+        if (m.runnerUp() != null) {
+            detail.put("runnerUp", m.runnerUp());
+        }
+        if (traceCtx != null && prepareStepId != null) {
+            traceCtx.finishStep(prepareStepId, "FAQ 直答，不调用模型", java.util.Map.of());
+        }
+        if (stepId != null) {
+            traceCtx.finishStep(stepId, (FaqDirectAnswerService.METHOD_EXACT.equals(m.method())
+                    ? "命中 · 问题相同" : String.format("命中 · 相似度 %.2f", m.similarity()))
+                    + " ·「" + m.faq().getQuestion() + "」", detail);
+        }
+
+        String reply = m.faq().getAnswer().strip();
+        if (sink != null && !sink.cancelled()) {
+            sink.onDelta(reply);
+        }
+        long latencyMs = System.currentTimeMillis() - startTime;
+        agentService.recordInvocation(agent.getId(), latencyMs, 0, 0, true, false, 0);
+
+        ChatResponse response = new ChatResponse(agent.getId(), agent.getName(), reply, latencyMs, FAQ_DIRECT_MODEL, 0);
+        response.setImages(m.images());
+        response.setVideos(m.videos());
+        response.setPromptTokens(0);
+        response.setCachedPromptTokens(0);
+        response.setCompletionTokens(0);
+        response.setDegraded(false);
+        response.setSource("FAQ");
+        response.setFaqId(m.faq().getId());
+        response.setFaqMatch(m.method());
+        response.setFaqSimilarity(m.similarity());
+        if (traceCtx != null) {
+            ChatTrace chatTrace = traceCtx.snapshotOk(FAQ_DIRECT_MODEL, null, null, null, 0, 0, 0);
+            response.setTrace(chatTrace);
+            traceCtx.setSerializedTrace(serializeTrace(chatTrace));
+        }
+        AgentConversation conversation = conversationService.appendTurn(
+                agent.getId(), request.getConversationId(), request.getAccount(), request.getMessage(), reply,
+                FAQ_DIRECT_MODEL, latencyMs, 0, request.getNewConversationId());
+        response.setConversationId(conversation.getId());
         return response;
     }
 

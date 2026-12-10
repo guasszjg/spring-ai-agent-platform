@@ -104,6 +104,19 @@ public class ChatRequest {
 
     @JsonIgnore
     private transient String newConversationId;
+    /** 本轮提示词由开放接口 system_prompt 传入（只在服务端设置），用于「传入提示词时不直答」 */
+    @JsonIgnore
+    private transient boolean promptOverridden;
+
+    @JsonIgnore
+    public boolean isPromptOverridden() {
+        return promptOverridden;
+    }
+
+    @JsonIgnore
+    public void setPromptOverridden(boolean promptOverridden) {
+        this.promptOverridden = promptOverridden;
+    }
 
     @JsonIgnore
     public String getNewConversationId() {

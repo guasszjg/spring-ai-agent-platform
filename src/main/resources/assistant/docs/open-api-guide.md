@@ -44,7 +44,7 @@
 }
 ```
 
-阻塞模式返回 `conversation_id`、`message_id`、`reply`、`images`、`videos`、`model`、`tool_called`、`tokens_used`、`latency_ms`、`request_id`，以及 `web_searched`（这次回答是否成功调用了博查 / DeepSeek 联网搜索工具）和 `web_search_count`（成功的联网搜索次数，流式在 `message_end.metadata`；不含模型通道原生联网）；终端联网次数用完时还有 `web_search_limited`；流式模式事件为 `message`、`message_end`（含 `images`、`videos` 与 `metadata`）、`guardrail`、`error`。自定义 HTTP 协议通道不支持流式，会一次性推送。中途停止直接断开连接即可（`POST /open/v1/chat-messages/{taskId}/stop` 返回 `not_supported`）。
+阻塞模式返回 `conversation_id`、`message_id`、`reply`、`images`、`videos`、`model`、`tool_called`、`answer_source`（`faq` 表示智能体开启了「FAQ 优先直答」且本次命中 FAQ，直接返回了 FAQ 标准答案、未调用模型，此时还带 `faq_id`，`model` 为 `faq-direct`、`tokens_used` 为 0；否则为 `model`；流式在 `message_end.metadata`）、`tokens_used`、`latency_ms`、`request_id`，以及 `web_searched`（这次回答是否成功调用了博查 / DeepSeek 联网搜索工具）和 `web_search_count`（成功的联网搜索次数，流式在 `message_end.metadata`；不含模型通道原生联网）；终端联网次数用完时还有 `web_search_limited`；流式模式事件为 `message`、`message_end`（含 `images`、`videos` 与 `metadata`）、`guardrail`、`error`。自定义 HTTP 协议通道不支持流式，会一次性推送。中途停止直接断开连接即可（`POST /open/v1/chat-messages/{taskId}/stop` 返回 `not_supported`）。
 
 **FAQ 回答附图（`images`）与视频（`videos`）**：命中带图片或视频的 FAQ 且相似度达到阈值时，`images`（最多 9 张）和 `videos`（最多 3 个）分别返回最高分 FAQ 的完整媒体 URL 数组（站内文件自动补全根地址，外部 `http(s)://` 链接原样保留）；域名经反向代理对外时需配置 `app.public-base-url`（环境变量 `APP_PUBLIC_BASE_URL`）。
 

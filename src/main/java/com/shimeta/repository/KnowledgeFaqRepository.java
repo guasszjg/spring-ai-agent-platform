@@ -18,6 +18,10 @@ public interface KnowledgeFaqRepository extends JpaRepository<KnowledgeFaq, Stri
 
     List<KnowledgeFaq> findByKnowledgeBaseId(String knowledgeBaseId);
 
+    /** FAQ 直答：取这些知识库里启用的 FAQ，按创建时间排序（问题重复时取最早那条） */
+    @Query("SELECT f FROM KnowledgeFaq f WHERE f.knowledgeBaseId IN :kbIds AND (f.enabled IS NULL OR f.enabled = true) ORDER BY f.createdAt ASC, f.id ASC")
+    List<KnowledgeFaq> findEnabledByKnowledgeBaseIds(@Param("kbIds") java.util.Collection<String> kbIds);
+
     /** 只取 id 与问题，用于查重；按创建时间排序，重复时取最早那条。 */
     @Query("SELECT f.id, f.question FROM KnowledgeFaq f WHERE f.knowledgeBaseId = :kbId ORDER BY f.createdAt ASC, f.id ASC")
     List<Object[]> findIdAndQuestionByKnowledgeBaseId(@Param("kbId") String kbId);

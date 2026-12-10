@@ -186,6 +186,32 @@ class OpenChatPromptOverrideTest {
     }
 
     @Test
+    @DisplayName("FAQ 直答：返回 answer_source=faq 与 faq_id；模型回答为 model；传了提示词时标记 promptOverridden")
+    void answerSourceAndPromptFlag() {
+        ChatResponse faqResp = new ChatResponse("a1", "agent", "D区B1", 3L, AiChatService.FAQ_DIRECT_MODEL, 0);
+        faqResp.setSource("FAQ");
+        faqResp.setFaqId("f1");
+        when(aiChatService.chat(any())).thenReturn(faqResp);
+        Object r = service.chat(request("你是导购", null), null);
+        Map<?, ?> data = (Map<?, ?>) ((com.shimeta.model.ApiResponse<?>) ((ResponseEntity<?>) r).getBody()).getData();
+        assertThat(data.get("answer_source")).isEqualTo("faq");
+        assertThat(data.get("faq_id")).isEqualTo("f1");
+        ArgumentCaptor<ChatRequest> captor = ArgumentCaptor.forClass(ChatRequest.class);
+        verify(aiChatService).chat(captor.capture());
+        assertThat(captor.getValue().isPromptOverridden()).isTrue();
+
+        reset(aiChatService);
+        when(aiChatService.chat(any())).thenReturn(new ChatResponse("a1", "agent", "回答", 10L, "m", 5));
+        Object plain = service.chat(request(null, null), null);
+        Map<?, ?> plainData = (Map<?, ?>) ((com.shimeta.model.ApiResponse<?>) ((ResponseEntity<?>) plain).getBody()).getData();
+        assertThat(plainData.get("answer_source")).isEqualTo("model");
+        assertThat(plainData.containsKey("faq_id")).isFalse();
+        ArgumentCaptor<ChatRequest> c2 = ArgumentCaptor.forClass(ChatRequest.class);
+        verify(aiChatService).chat(c2.capture());
+        assertThat(c2.getValue().isPromptOverridden()).isFalse();
+    }
+
+    @Test
     @DisplayName("审计摘要：只记方式、长度和前 100 字，换行压成空格")
     void auditDetailTruncated() {
         String detail = OpenChatService.promptOverrideAuditDetail("append", "第一行\n" + "长".repeat(200));

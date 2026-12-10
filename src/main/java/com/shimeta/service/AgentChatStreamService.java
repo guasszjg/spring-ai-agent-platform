@@ -104,6 +104,12 @@ public class AgentChatStreamService {
                 end.put("routeNotice", response.getRouteNotice());
                 end.put("conversationId", response.getConversationId());
                 end.put("degraded", Boolean.TRUE.equals(response.getDegraded()));
+                end.put("source", response.getSource());
+                if (response.getFaqId() != null) {
+                    end.put("faqId", response.getFaqId());
+                    end.put("faqMatch", response.getFaqMatch());
+                    end.put("faqSimilarity", response.getFaqSimilarity());
+                }
                 if (response.getTrace() != null) {
                     end.put("trace", response.getTrace());
                 }

@@ -65,6 +65,11 @@ public class OpenChatService {
         return override;
     }
 
+    /** 回答来源：faq（FAQ 直答，未调用模型）或 model */
+    static String answerSource(ChatResponse resp) {
+        return "FAQ".equals(resp.getSource()) ? "faq" : "model";
+    }
+
     private static String joinAudit(String a, String b) {
         if (a == null) {
             return b;
@@ -272,6 +277,7 @@ public class OpenChatService {
             memoryTurns = Math.min(memoryTurns, Math.max(0, policy.getMaxHistoryTurns()));
         }
         chatReq.setHistory(conversationService.recentHistory(agent.getId(), request.getConversationId(), endUser, memoryTurns));
+        chatReq.setPromptOverridden(promptOverride != null);
         chatReq.setPrompt(promptOverride != null
                 ? composePrompt(agent.getSystemPrompt(), promptMode, promptOverride) : agent.getSystemPrompt());
         chatReq.setEnabledTools(extractEnabledTools(agent.getToolsConfig()));
@@ -338,6 +344,10 @@ public class OpenChatService {
                     : PublicUrlResolver.absolute(chatResp.getVideos(), publicBaseUrl));
             data.put("model", chatResp.getModel() != null ? chatResp.getModel() : agent.getModelName());
             data.put("tool_called", chatResp.getToolCalled());
+            data.put("answer_source", answerSource(chatResp));
+            if (chatResp.getFaqId() != null) {
+                data.put("faq_id", chatResp.getFaqId());
+            }
             data.put("tokens_used", chatResp.getTokensUsed());
             data.put("latency_ms", chatResp.getLatencyMs());
             data.put("created_at", System.currentTimeMillis() / 1000);
@@ -525,6 +535,10 @@ public class OpenChatService {
             metadata.put("tokens_used", chatResp.getTokensUsed() != null ? chatResp.getTokensUsed() : 0);
             metadata.put("latency_ms", chatResp.getLatencyMs() != null ? chatResp.getLatencyMs() : 0);
             metadata.put("tool_called", chatResp.getToolCalled());
+            metadata.put("answer_source", answerSource(chatResp));
+            if (chatResp.getFaqId() != null) {
+                metadata.put("faq_id", chatResp.getFaqId());
+            }
             if (blocked) {
                 metadata.put("guardrail", "blocked");
             }

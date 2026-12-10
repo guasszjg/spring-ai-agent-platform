@@ -1,0 +1,175 @@
+package com.shimeta.service;
+
+import com.shimeta.model.KnowledgeBase;
+import com.shimeta.model.KnowledgeFaq;
+import com.shimeta.repository.KnowledgeBaseRepository;
+import com.shimeta.repository.KnowledgeFaqRepository;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/** FAQ 直答匹配：精确、向量门槛、第一第二名差距、没有向量模型时只做精确 */
+class FaqDirectAnswerServiceTest {
+
+    private final KnowledgeFaqRepository faqRepository = mock(KnowledgeFaqRepository.class);
+    private final KnowledgeBaseRepository kbRepository = mock(KnowledgeBaseRepository.class);
+    private final List<KnowledgeFaq> faqs = new ArrayList<>();
+    /** 假向量：文本 → 指定向量；没指定的文本给一个和所有 FAQ 都不相似的向量 */
+    private final Map<String, float[]> vectors = new HashMap<>();
+    private final AtomicInteger embedCalls = new AtomicInteger();
+    private String modelKey = "m1";
+    private FaqDirectAnswerService service;
+
+    @BeforeEach
+    void setUp() {
+        KnowledgeBase kb = new KnowledgeBase();
+        kb.setId("kb1");
+        kb.setEnabled(true);
+        when(kbRepository.findAllById(any())).thenReturn(List.of(kb));
+        when(faqRepository.findEnabledByKnowledgeBaseIds(any())).thenAnswer(inv -> List.copyOf(faqs));
+        faqs.add(faq("f1", "三丽鸥在哪？", "D区B1，铺位号 DB135。"));
+        faqs.add(faq("f2", "三丽鸥几点关门？", "营业时间 10:30–22:00。"));
+        faqs.add(faq("f3", "泡泡玛特在哪？", "D区B1，铺位号 DB183。"));
+        vectors.put("三丽鸥在哪？", new float[]{1, 0, 0, 0});
+        vectors.put("三丽鸥几点关门？", new float[]{0, 1, 0, 0});
+        vectors.put("泡泡玛特在哪？", new float[]{0, 0, 1, 0});
+        service = new FaqDirectAnswerService(faqRepository, kbRepository, new FaqDirectAnswerService.Embedder() {
+            @Override
+            public String modelKey() {
+                return modelKey;
+            }
+
+            @Override
+            public List<float[]> embed(List<String> texts) {
+                embedCalls.incrementAndGet();
+                return texts.stream().map(t -> vectors.getOrDefault(t, new float[]{0, 0, 0, 1})).toList();
+            }
+        });
+    }
+
+    private static KnowledgeFaq faq(String id, String q, String a) {
+        KnowledgeFaq f = new KnowledgeFaq();
+        f.setId(id);
+        f.setKnowledgeBaseId("kb1");
+        f.setQuestion(q);
+        f.setAnswer(a);
+        return f;
+    }
+
+    @Test
+    @DisplayName("精确：去掉空白和标点、不分全角半角后相同即命中，不调用向量模型")
+    void exactMatch() {
+        FaqDirectAnswerService.Outcome o = service.match(List.of("kb1"), " 三丽鸥 在哪?", 0.92);
+        assertThat(o.hit()).isTrue();
+        assertThat(o.match().faq().getId()).isEqualTo("f1");
+        assertThat(o.match().method()).isEqualTo("exact");
+        assertThat(embedCalls.get()).isZero();
+    }
+
+    @Test
+    @DisplayName("向量：相似度过门槛且明显高于第二名时命中；问题向量只算一次")
+    void vectorMatch() {
+        vectors.put("三丽鸥的店在什么位置", new float[]{0.98f, 0.12f, 0.1f, 0});
+        FaqDirectAnswerService.Outcome o = service.match(List.of("kb1"), "三丽鸥的店在什么位置", 0.92);
+        assertThat(o.hit()).isTrue();
+        assertThat(o.match().faq().getId()).isEqualTo("f1");
+        assertThat(o.match().method()).isEqualTo("vector");
+        assertThat(o.match().similarity()).isGreaterThan(0.98);
+        int calls = embedCalls.get();
+        service.match(List.of("kb1"), "三丽鸥的店在什么位置", 0.92);
+        assertThat(embedCalls.get()).isEqualTo(calls + 1); // 第二次只算问题本身
+    }
+
+    @Test
+    @DisplayName("向量：低于门槛不命中，返回最高分便于调门槛")
+    void belowThreshold() {
+        vectors.put("三丽鸥附近有吃饭的吗", new float[]{0.8f, 0.2f, 0, 0.56f});
+        FaqDirectAnswerService.Outcome o = service.match(List.of("kb1"), "三丽鸥附近有吃饭的吗", 0.92);
+        assertThat(o.hit()).isFalse();
+        assertThat(o.topQuestion()).isEqualTo("三丽鸥在哪？");
+        assertThat(o.topSimilarity()).isLessThan(0.92);
+        assertThat(o.reason()).contains("低于门槛");
+    }
+
+    @Test
+    @DisplayName("向量：第一名和第二名太接近（答案不同）时不直答")
+    void ambiguousNotAnswered() {
+        vectors.put("三丽鸥", new float[]{0.7f, 0.69f, 0, 0});
+        service.setMargin(0.05);
+        FaqDirectAnswerService.Outcome o = service.match(List.of("kb1"), "三丽鸥", 0.6);
+        assertThat(o.hit()).isFalse();
+        assertThat(o.reason()).contains("太接近");
+    }
+
+    @Test
+    @DisplayName("向量：第二名答案和第一名相同（重复录入）不算竞争")
+    void duplicateAnswerNotCompeting() {
+        faqs.add(faq("f4", "三丽鸥在什么地方？", "D区B1，铺位号 DB135。"));
+        vectors.put("三丽鸥在什么地方？", new float[]{0.99f, 0.14f, 0, 0});
+        vectors.put("三丽鸥店铺位置", new float[]{1, 0.07f, 0, 0});
+        FaqDirectAnswerService.Outcome o = service.match(List.of("kb1"), "三丽鸥店铺位置", 0.92);
+        assertThat(o.hit()).isTrue();
+        assertThat(o.match().faq().getAnswer()).contains("DB135");
+    }
+
+    @Test
+    @DisplayName("没有激活的向量模型：只做精确匹配；换了向量模型后重算问题向量")
+    void noModelAndModelChange() {
+        modelKey = null;
+        FaqDirectAnswerService.Outcome none = service.match(List.of("kb1"), "三丽鸥的店在什么位置", 0.92);
+        assertThat(none.hit()).isFalse();
+        assertThat(none.reason()).contains("没有激活的向量模型");
+        assertThat(embedCalls.get()).isZero();
+
+        modelKey = "m1";
+        vectors.put("q", new float[]{1, 0, 0, 0});
+        service.match(List.of("kb1"), "q", 0.92);
+        int afterFirst = embedCalls.get();
+        modelKey = "m2";
+        service.match(List.of("kb1"), "q", 0.92);
+        assertThat(embedCalls.get()).isEqualTo(afterFirst + 2); // 重算 FAQ 问题 + 问题本身
+    }
+
+    @Test
+    @DisplayName("FAQ 很多时首次后台计算向量，这次只做精确匹配，不阻塞")
+    void largeSetWarmsUpAsync() {
+        for (int i = 0; i < FaqDirectAnswerService.SYNC_EMBED_LIMIT + 1; i++) {
+            faqs.add(faq("x" + i, "问题" + i, "答案" + i));
+        }
+        FaqDirectAnswerService.Outcome o = service.match(List.of("kb1"), "随便问问", 0.92);
+        assertThat(o.hit()).isFalse();
+        assertThat(o.reason()).contains("后台计算");
+    }
+
+    @Test
+    @DisplayName("向量模型调用失败：不命中，交给模型，不抛异常")
+    void embedFailureFallsBack() {
+        FaqDirectAnswerService failing = new FaqDirectAnswerService(faqRepository, kbRepository, new FaqDirectAnswerService.Embedder() {
+            @Override
+            public String modelKey() {
+                return "m1";
+            }
+
+            @Override
+            public List<float[]> embed(List<String> texts) {
+                throw new IllegalStateException("timeout");
+            }
+        });
+        FaqDirectAnswerService.Outcome o = failing.match(List.of("kb1"), "三丽鸥的店在什么位置", 0.92);
+        assertThat(o.hit()).isFalse();
+        assertThat(o.reason()).contains("向量匹配失败");
+        // 精确匹配不受影响
+        assertThat(failing.match(List.of("kb1"), "三丽鸥在哪", 0.92).hit()).isTrue();
+    }
+}

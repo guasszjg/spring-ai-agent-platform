@@ -7563,5 +7563,72 @@
       ]
     },
     "referenceAnswer": "该智能体没有允许接口覆盖提示词（默认关闭）。由智能体管理者在调试页「访问入口 → 后端服务 API」打开「允许接口覆盖提示词」后再调用；如果只是改几处说法，也可以不传 system_prompt，改用 inputs 变量替换提示词里的 {{变量}}。"
+  },
+  {
+    "id": "faq-direct-small-model",
+    "category": "使用问答",
+    "capabilityId": "agent.faq_direct",
+    "variant": "canonical",
+    "role": "DEVELOPER",
+    "question": "板子上的 8B 模型回答 FAQ 经常只答一半，有什么办法？",
+    "expect": {
+      "toolsAny": [
+        "search_platform_docs"
+      ],
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "FAQ 优先直答",
+        "直答"
+      ]
+    },
+    "referenceAnswer": "打开智能体调试页「知识库」区的「FAQ 优先直答」：问题与 FAQ 问题相同，或向量相似度达到门槛（默认 0.92）且明显高于第二名时，直接返回 FAQ 标准答案和附图视频，不调用模型；匹配不上照常由模型回答。用调用链路里的最高相似度调门槛。"
+  },
+  {
+    "id": "faq-direct-how-to-tell",
+    "category": "使用问答",
+    "capabilityId": "agent.faq_direct",
+    "variant": "paraphrase",
+    "role": "DEVELOPER",
+    "question": "开放接口怎么知道这次回答是 FAQ 直答还是模型回答的？",
+    "expect": {
+      "toolsAny": [
+        "search_platform_docs"
+      ],
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "answer_source",
+        "faq"
+      ]
+    },
+    "referenceAnswer": "看返回的 answer_source：faq 表示命中 FAQ 直答、未调用模型，同时带 faq_id，model 为 faq-direct、tokens_used 为 0；model 表示模型回答。流式时这两个字段在 message_end 的 metadata 里。"
+  },
+  {
+    "id": "faq-direct-miss-fallback",
+    "category": "使用问答",
+    "capabilityId": "agent.faq_direct",
+    "variant": "paraphrase",
+    "role": "DEVELOPER",
+    "question": "开了 FAQ 优先直答，FAQ 没命中的问题还会查知识库、让模型回答吗？",
+    "expect": {
+      "toolsAny": [
+        "search_platform_docs"
+      ],
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "原来的流程",
+        "原流程",
+        "检索知识库"
+      ]
+    },
+    "referenceAnswer": "会。没命中时完全按原来的流程：先检索知识库（文档和 FAQ 都会检索），再交给模型回答，和没打开开关时一样；向量调用失败或匹配出错也按没命中处理。只多一次 FAQ 查询和一次向量模型调用，耗时可在调用链路「FAQ 直答匹配」一步查看。"
   }
 ]

@@ -89,6 +89,36 @@ public class ChatResponse {
     private String channel;
     /** 智能体选的通道不能用、已改用平台默认时的说明 */
     private String routeNotice;
+    /** FAQ 直答命中时的 FAQ ID；模型回答时为空 */
+    private String faqId;
+    /** FAQ 直答的匹配方式：exact（问题相同）/ vector（向量相似度） */
+    private String faqMatch;
+    /** FAQ 直答向量匹配的相似度；精确匹配为 1.0 */
+    private Double faqSimilarity;
+
+    public String getFaqId() {
+        return faqId;
+    }
+
+    public void setFaqId(String faqId) {
+        this.faqId = faqId;
+    }
+
+    public String getFaqMatch() {
+        return faqMatch;
+    }
+
+    public void setFaqMatch(String faqMatch) {
+        this.faqMatch = faqMatch;
+    }
+
+    public Double getFaqSimilarity() {
+        return faqSimilarity;
+    }
+
+    public void setFaqSimilarity(Double faqSimilarity) {
+        this.faqSimilarity = faqSimilarity;
+    }
 
     public String getChannel() {
         return channel;
