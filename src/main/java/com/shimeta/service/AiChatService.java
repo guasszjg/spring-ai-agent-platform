@@ -539,19 +539,22 @@ public class AiChatService {
      */
     private ChatResponse tryFaqDirectAnswer(Agent agent, ChatRequest request, List<String> knowledgeBaseIds,
                                             StreamSink sink, long startTime, ChatTraceContext traceCtx, String prepareStepId) {
-        if (faqDirectAnswerService == null || !agent.isFaqDirectAnswerEnabled()
+        // 调试页带了草稿用草稿，线上用已发布的设置
+        com.shimeta.model.FaqDirectSettings.Effective settings =
+                com.shimeta.model.FaqDirectSettings.resolve(agent, request.getFaqDirectDraft());
+        if (faqDirectAnswerService == null || !settings.enabled()
                 || knowledgeBaseIds == null || knowledgeBaseIds.isEmpty()
                 || request.getMessage() == null || request.getMessage().isBlank()) {
             return null;
         }
-        if (request.isPromptOverridden() && Boolean.TRUE.equals(agent.getFaqDirectSkipOnPrompt())) {
+        if (request.isPromptOverridden() && settings.skipOnPrompt()) {
             return null;
         }
         String stepId = traceCtx != null
                 ? traceCtx.startStep("FAQ_DIRECT", "FAQ 直答匹配", null, null) : null;
         FaqDirectAnswerService.Outcome outcome;
         try {
-            outcome = faqDirectAnswerService.match(knowledgeBaseIds, request.getMessage(), agent.resolveFaqDirectThreshold());
+            outcome = faqDirectAnswerService.match(knowledgeBaseIds, request.getMessage(), settings.threshold());
         } catch (RuntimeException e) {
             log.warn("FAQ 直答匹配出错，改走正常流程: {}", e.getMessage());
             if (stepId != null) {
@@ -560,7 +563,10 @@ public class AiChatService {
             return null;
         }
         java.util.Map<String, Object> detail = new java.util.LinkedHashMap<>();
-        detail.put("threshold", agent.resolveFaqDirectThreshold());
+        detail.put("threshold", settings.threshold());
+        if (settings.fromDraft()) {
+            detail.put("settings", "调试草稿（未发布）");
+        }
         detail.put("faqCount", outcome.faqCount());
         if (outcome.topSimilarity() != null) {
             detail.put("topSimilarity", outcome.topSimilarity());
@@ -569,10 +575,10 @@ public class AiChatService {
             detail.put("topQuestion", outcome.topQuestion());
         }
         if (!outcome.hit()) {
-            boolean fixed = agent.isFaqMissFixedReply() && !outcome.technical();
+            boolean fixed = settings.missFixed() && !outcome.technical();
             if (stepId != null) {
                 traceCtx.finishStep(stepId, "未命中：" + outcome.reason()
-                        + (fixed ? "，返回固定回答" : (agent.isFaqMissFixedReply() ? "，未能完整匹配，交给模型" : "，交给模型")), detail);
+                        + (fixed ? "，返回固定回答" : (settings.missFixed() ? "，未能完整匹配，交给模型" : "，交给模型")), detail);
             }
             if (!fixed) {
                 return null;
@@ -580,7 +586,7 @@ public class AiChatService {
             if (traceCtx != null && prepareStepId != null) {
                 traceCtx.finishStep(prepareStepId, "FAQ 未命中，返回固定回答，不调用模型", java.util.Map.of());
             }
-            ChatResponse response = directResponse(agent, request, agent.resolveFaqMissReply(), List.of(), List.of(),
+            ChatResponse response = directResponse(agent, request, settings.missReply(), List.of(), List.of(),
                     FAQ_MISS_MODEL, sink, startTime, traceCtx);
             response.setSource("FAQ_MISS");
             return response;

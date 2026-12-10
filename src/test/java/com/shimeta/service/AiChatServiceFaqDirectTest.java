@@ -166,6 +166,51 @@ class AiChatServiceFaqDirectTest {
     }
 
     @Test
+    @DisplayName("调试草稿优先：已发布关闭、草稿打开时直答且用草稿门槛；已发布打开、草稿关闭时不匹配")
+    void draftOverridesPublished() {
+        hit();
+        agent.setFaqDirectAnswer(false);
+        com.shimeta.model.FaqDirectSettings draft = new com.shimeta.model.FaqDirectSettings();
+        draft.setFaqDirectAnswer(true);
+        draft.setFaqDirectThreshold(0.85);
+        ChatRequest withDraft = request();
+        withDraft.setFaqDirectDraft(draft);
+        assertThat(service.chat(withDraft).getSource()).isEqualTo("FAQ");
+        verify(faqDirect).match(any(), anyString(), eq(0.85));
+
+        // 没带草稿（线上）：按已发布的「关闭」，不做匹配
+        reset(faqDirect);
+        callIgnoringModelFailure(request());
+        verify(faqDirect, never()).match(any(), anyString(), anyDouble());
+
+        // 已发布打开、草稿关闭：调试里不直答
+        agent.setFaqDirectAnswer(true);
+        com.shimeta.model.FaqDirectSettings off = new com.shimeta.model.FaqDirectSettings();
+        off.setFaqDirectAnswer(false);
+        ChatRequest draftOff = request();
+        draftOff.setFaqDirectDraft(off);
+        callIgnoringModelFailure(draftOff);
+        verify(faqDirect, never()).match(any(), anyString(), anyDouble());
+    }
+
+    @Test
+    @DisplayName("草稿里的「没命中固定回答」只在调试生效")
+    void draftMissReply() {
+        when(faqDirect.match(any(), anyString(), anyDouble()))
+                .thenReturn(new FaqDirectAnswerService.Outcome(null, "低于门槛", 0.7, "三丽鸥在哪？", 3));
+        com.shimeta.model.FaqDirectSettings draft = new com.shimeta.model.FaqDirectSettings();
+        draft.setFaqDirectMissMode("FIXED");
+        draft.setFaqDirectMissReply("草稿话术");
+        ChatRequest withDraft = request();
+        withDraft.setFaqDirectDraft(draft);
+        assertThat(service.chat(withDraft).getReply()).isEqualTo("草稿话术");
+
+        // 线上没有草稿，已发布是「交给模型」
+        callIgnoringModelFailure(request());
+        verify(gatewayService, atLeastOnce()).resolveRoute(any());
+    }
+
+    @Test
     @DisplayName("设置了固定回答，但没能完整匹配（如向量调用失败）：仍交给模型，不用固定回答挡掉")
     void technicalMissFallsBackEvenWithFixedReply() {
         agent.setFaqDirectMissMode("FIXED");

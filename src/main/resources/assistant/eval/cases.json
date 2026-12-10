@@ -7674,5 +7674,26 @@
       ]
     },
     "referenceAnswer": "可以。在调试页「知识库」区打开「FAQ 优先直答」，「没命中时」选「固定回答」并填写内容（最多 500 字，留空用默认话术）。FAQ 没匹配上的问题不调用模型，直接返回这句话，寒暄和追问也一样。没有向量模型、向量调用失败等没能完整匹配时仍交给模型。开放接口里这类回答的 answer_source 为 faq_miss。"
+  },
+  {
+    "id": "faq-direct-publish",
+    "category": "使用问答",
+    "capabilityId": "agent.faq_direct",
+    "variant": "paraphrase",
+    "role": "DEVELOPER",
+    "question": "调试页里打开了 FAQ 优先直答，客户端调接口还是模型在回答，为什么？",
+    "expect": {
+      "toolsAny": [
+        "search_platform_docs"
+      ],
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "发布"
+      ]
+    },
+    "referenceAnswer": "FAQ 优先直答的设置是草稿，修改后只在调试页生效（显示「未发布 · 仅调试生效」），需要点「发布上线」后开放接口和分享链接才按新设置执行。"
   }
 ]

@@ -158,6 +158,20 @@ public class ChatRequest {
         this.routeDraft = routeDraft;
     }
 
+    /**
+     * 调试页本窗口的「FAQ 优先直答」草稿：只随调试请求发送，发布后才写入智能体。
+     * 只有控制台调试接口接收，开放接口自己构造请求，不会带它
+     */
+    private FaqDirectSettings faqDirectDraft;
+
+    public FaqDirectSettings getFaqDirectDraft() {
+        return faqDirectDraft;
+    }
+
+    public void setFaqDirectDraft(FaqDirectSettings faqDirectDraft) {
+        this.faqDirectDraft = faqDirectDraft;
+    }
+
     public java.util.Map<String, Object> getToolConfigs() {
         return toolConfigs;
     }
