@@ -1499,6 +1499,16 @@ public class KnowledgeBaseService {
 
     @Transactional(readOnly = true)
     public PageResult<KnowledgeFaq> searchFaqs(String knowledgeBaseId, String keyword, String category, int page, int size, CurrentActor actor) {
+        return searchFaqs(knowledgeBaseId, keyword, category, FaqSearch.Scope.ALL, page, size, actor);
+    }
+
+    /**
+     * FAQ 列表：有关键词时按 {@link FaqSearch} 搜索（多词同时命中、统一全角半角大小写、按相关度排序），
+     * scope 选择只查问题、只查答案或综合；没有关键词时按创建时间倒序分页。
+     */
+    @Transactional(readOnly = true)
+    public PageResult<KnowledgeFaq> searchFaqs(String knowledgeBaseId, String keyword, String category, FaqSearch.Scope scope,
+                                               int page, int size, CurrentActor actor) {
         KnowledgeBase kb = knowledgeBaseRepository.findById(knowledgeBaseId)
                 .orElseThrow(() -> new IllegalArgumentException("知识库不存在: " + knowledgeBaseId));
         if (actor != null && !resourceAuthorizationService.canViewKnowledgeBase(actor, kb)) {
@@ -1507,6 +1517,16 @@ public class KnowledgeBaseService {
 
         int safePage = Math.max(1, page);
         int safeSize = Math.max(1, size);
+        if (!FaqSearch.terms(keyword).isEmpty()) {
+            String cat = category == null || category.isBlank() || "全部".equals(category.trim()) ? null : category.trim();
+            List<KnowledgeFaq> all = faqRepository.findByKnowledgeBaseId(knowledgeBaseId).stream()
+                    .filter(f -> cat == null || cat.equals(f.getCategory()))
+                    .toList();
+            List<KnowledgeFaq> hits = FaqSearch.filter(all, keyword, scope == null ? FaqSearch.Scope.ALL : scope);
+            int from = Math.min(hits.size(), (safePage - 1) * safeSize);
+            int to = Math.min(hits.size(), from + safeSize);
+            return new PageResult<>(new ArrayList<>(hits.subList(from, to)), hits.size(), safePage, safeSize);
+        }
         Page<KnowledgeFaq> p = faqRepository.searchFaqs(
                 knowledgeBaseId,
                 keyword != null ? keyword.trim() : null,

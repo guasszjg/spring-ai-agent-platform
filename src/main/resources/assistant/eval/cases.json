@@ -7630,5 +7630,27 @@
       ]
     },
     "referenceAnswer": "会。没命中时完全按原来的流程：先检索知识库（文档和 FAQ 都会检索），再交给模型回答，和没打开开关时一样；向量调用失败或匹配出错也按没命中处理。只多一次 FAQ 查询和一次向量模型调用，耗时可在调用链路「FAQ 直答匹配」一步查看。"
+  },
+  {
+    "id": "faq-search-scope",
+    "category": "使用问答",
+    "capabilityId": "kb.faq.list",
+    "variant": "paraphrase",
+    "role": "DEVELOPER",
+    "question": "FAQ 页的搜索能只搜答案吗？多个关键词怎么搜？",
+    "expect": {
+      "toolsAny": [
+        "search_platform_docs"
+      ],
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "答案",
+        "空格"
+      ]
+    },
+    "referenceAnswer": "可以。搜索框左边选「答案」就只在答案里搜，选「问题」只搜问题，「综合」两者都搜且问题命中的排前面。多个关键词用空格隔开，需要同时包含；不区分大小写和全角半角，命中词会高亮。导出按当前搜索范围和关键词导出；开放接口用 keyword 和 scope 参数。"
   }
 ]

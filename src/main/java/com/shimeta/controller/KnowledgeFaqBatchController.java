@@ -85,8 +85,10 @@ public class KnowledgeFaqBatchController {
     public ResponseEntity<byte[]> export(@PathVariable String id,
                                          @RequestParam(required = false) String keyword,
                                          @RequestParam(required = false) String category,
-                                         @RequestParam(required = false) String indexStatus) {
-        byte[] bytes = faqImportService.export(id, keyword, category, indexStatus, CurrentActor.get());
+                                         @RequestParam(required = false) String indexStatus,
+                                         @RequestParam(required = false) String scope) {
+        byte[] bytes = faqImportService.export(id, keyword, category, indexStatus,
+                com.shimeta.service.FaqSearch.Scope.parse(scope), CurrentActor.get());
         return file("FAQ导出-" + LocalDate.now() + ".xlsx", bytes);
     }
 

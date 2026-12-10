@@ -221,6 +221,9 @@ public class OpenKnowledgeBaseController {
 
     @GetMapping("/{id}/faqs")
     public ResponseEntity<?> listFaqs(@PathVariable String id,
+                                      @RequestParam(required = false) String keyword,
+                                      @RequestParam(required = false) String category,
+                                      @RequestParam(required = false) String scope,
                                       @RequestParam(defaultValue = "1") int page,
                                       @RequestParam(defaultValue = "20") int size) {
         OpenApiContext ctx = OpenApiContext.get();
@@ -231,7 +234,8 @@ public class OpenKnowledgeBaseController {
         if (kb == null || !authorizationService.canViewKnowledgeBase(ctx.asActor(), kb)) {
             return error(HttpStatus.FORBIDDEN, "kb_out_of_scope", "无权查看该知识库问答对");
         }
-        return ResponseEntity.ok(ApiResponse.ok(knowledgeBaseService.searchFaqs(id, null, null, page, size)));
+        return ResponseEntity.ok(ApiResponse.ok(knowledgeBaseService.searchFaqs(id, keyword, category,
+                com.shimeta.service.FaqSearch.Scope.parse(scope), page, Math.min(Math.max(size, 1), 100), ctx.asActor())));
     }
 
     @PostMapping("/{id}/faqs")

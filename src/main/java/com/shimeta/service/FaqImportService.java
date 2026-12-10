@@ -488,11 +488,30 @@ public class FaqImportService {
     // ==================== 导出 ====================
 
     public byte[] export(String kbId, String keyword, String category, String indexStatus, CurrentActor actor) {
+        return export(kbId, keyword, category, indexStatus, FaqSearch.Scope.ALL, actor);
+    }
+
+    /** 导出与列表搜索一致：有关键词时按 {@link FaqSearch} 的规则（范围、多词、全角半角）筛选，导出顺序仍按创建时间 */
+    public byte[] export(String kbId, String keyword, String category, String indexStatus, FaqSearch.Scope scope,
+                         CurrentActor actor) {
         KnowledgeBase kb = requireSpringAi(knowledgeBaseService.requireManageable(kbId, actor));
         String status = indexStatus == null || indexStatus.isBlank() ? null : indexStatus.trim().toUpperCase(Locale.ROOT);
-        List<KnowledgeFaq> faqs = faqRepository.searchForExport(kb.getId(),
-                keyword == null ? null : keyword.trim(), category == null ? null : category.trim(), status,
-                PageRequest.of(0, MAX_EXPORT, Sort.by(Sort.Direction.ASC, "createdAt"))).getContent();
+        List<KnowledgeFaq> faqs;
+        if (FaqSearch.terms(keyword).isEmpty()) {
+            faqs = faqRepository.searchForExport(kb.getId(), null, category == null ? null : category.trim(), status,
+                    PageRequest.of(0, MAX_EXPORT, Sort.by(Sort.Direction.ASC, "createdAt"))).getContent();
+        } else {
+            String cat = category == null || category.isBlank() || "全部".equals(category.trim()) ? null : category.trim();
+            List<KnowledgeFaq> scoped = faqRepository.findByKnowledgeBaseId(kb.getId()).stream()
+                    .filter(f -> cat == null || cat.equals(f.getCategory()))
+                    .filter(f -> status == null || status.equals(f.getIndexStatus()))
+                    .toList();
+            faqs = FaqSearch.filter(scoped, keyword, scope == null ? FaqSearch.Scope.ALL : scope).stream()
+                    .sorted(java.util.Comparator.comparing(KnowledgeFaq::getCreatedAt,
+                            java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())))
+                    .limit(MAX_EXPORT)
+                    .toList();
+        }
         boolean withError = KnowledgeFaq.INDEX_FAILED.equals(status);
         List<String> header = new ArrayList<>(COLUMNS);
         if (withError) {

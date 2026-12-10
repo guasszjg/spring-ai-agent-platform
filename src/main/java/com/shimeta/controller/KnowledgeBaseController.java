@@ -211,10 +211,12 @@ public class KnowledgeBaseController {
             @PathVariable String id,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String category,
+            @RequestParam(required = false) String scope,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int size) {
         try {
-            PageResult<KnowledgeFaq> result = knowledgeBaseService.searchFaqs(id, keyword, category, page, size);
+            PageResult<KnowledgeFaq> result = knowledgeBaseService.searchFaqs(id, keyword, category,
+                    com.shimeta.service.FaqSearch.Scope.parse(scope), page, size, CurrentActor.get());
             return ResponseEntity.ok(ApiResponse.ok(result));
         } catch (IllegalStateException e) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(e.getMessage()));
