@@ -217,6 +217,8 @@ public class AgentService {
         agent.setApiPromptOverride(false);
         agent.setFaqDirectAnswer(Boolean.TRUE.equals(agent.getFaqDirectAnswer()));
         agent.setFaqDirectSkipOnPrompt(Boolean.TRUE.equals(agent.getFaqDirectSkipOnPrompt()));
+        agent.setFaqDirectMissMode(Agent.normalizeFaqMissMode(agent.getFaqDirectMissMode()));
+        agent.setFaqDirectMissReply(agent.getFaqDirectMissReply() == null ? null : normalizeFaqMissReply(agent.getFaqDirectMissReply()));
         if (agent.getFaqDirectThreshold() != null) {
             agent.setFaqDirectThreshold(Agent.clampFaqDirectThreshold(agent.getFaqDirectThreshold()));
         }
@@ -303,6 +305,12 @@ public class AgentService {
         if (agentUpdate.getFaqDirectSkipOnPrompt() != null) {
             existing.setFaqDirectSkipOnPrompt(Boolean.TRUE.equals(agentUpdate.getFaqDirectSkipOnPrompt()));
         }
+        if (agentUpdate.getFaqDirectMissMode() != null) {
+            existing.setFaqDirectMissMode(Agent.normalizeFaqMissMode(agentUpdate.getFaqDirectMissMode()));
+        }
+        if (agentUpdate.getFaqDirectMissReply() != null) {
+            existing.setFaqDirectMissReply(normalizeFaqMissReply(agentUpdate.getFaqDirectMissReply()));
+        }
         if (agentUpdate.getTags() != null) {
             existing.getTags().clear();
             existing.getTags().addAll(agentUpdate.getTags());
@@ -380,6 +388,15 @@ public class AgentService {
         return agentRepository.save(existing);
     }
 
+    /** 固定回答：去首尾空白，超过 500 字报错；传空字符串表示清空（使用默认话术） */
+    static String normalizeFaqMissReply(String reply) {
+        String s = reply.strip();
+        if (s.length() > Agent.MAX_FAQ_MISS_REPLY_CHARS) {
+            throw new IllegalArgumentException("FAQ 没命中时的固定回答最多 " + Agent.MAX_FAQ_MISS_REPLY_CHARS + " 字");
+        }
+        return s.isEmpty() ? null : s;
+    }
+
     /** 打开 / 关闭「允许接口覆盖提示词」。只有能管理该智能体的人可以修改，普通的保存配置不会改动它。 */
     public Agent updateApiPromptOverride(String id, boolean enabled, CurrentActor actor) {
         Agent existing = agentRepository.findById(id)
@@ -419,6 +436,8 @@ public class AgentService {
         clone.setFaqDirectAnswer(Boolean.TRUE.equals(source.getFaqDirectAnswer()));
         clone.setFaqDirectThreshold(source.getFaqDirectThreshold());
         clone.setFaqDirectSkipOnPrompt(Boolean.TRUE.equals(source.getFaqDirectSkipOnPrompt()));
+        clone.setFaqDirectMissMode(Agent.normalizeFaqMissMode(source.getFaqDirectMissMode()));
+        clone.setFaqDirectMissReply(source.getFaqDirectMissReply());
         clone.setThinkingMode(Agent.normalizeThinkingMode(source.getThinkingMode()));
         clone.setKnowledgeMode(Agent.normalizeKnowledgeMode(source.getKnowledgeMode()));
         clone.setPrimaryProviderId(source.getPrimaryProviderId());

@@ -559,6 +559,11 @@ public class AssistantQueryTools {
         if (a.isFaqDirectAnswerEnabled()) {
             m.put("faqDirectThreshold", a.resolveFaqDirectThreshold());
             m.put("faqDirectSkipOnPrompt", Boolean.TRUE.equals(a.getFaqDirectSkipOnPrompt()));
+            // 没命中时：FALLBACK 交给模型 / FIXED 返回固定回答
+            m.put("faqDirectMissMode", Agent.normalizeFaqMissMode(a.getFaqDirectMissMode()));
+            if (a.isFaqMissFixedReply()) {
+                m.put("faqDirectMissReply", a.resolveFaqMissReply());
+            }
         }
         m.put("thinkingMode", Agent.normalizeThinkingMode(a.getThinkingMode()));
         if (a.getPromptVariables() != null && !a.getPromptVariables().isEmpty()) {

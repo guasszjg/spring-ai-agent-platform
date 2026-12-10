@@ -205,6 +205,9 @@ class OpenChatPromptOverrideTest {
         Object plain = service.chat(request(null, null), null);
         Map<?, ?> plainData = (Map<?, ?>) ((com.shimeta.model.ApiResponse<?>) ((ResponseEntity<?>) plain).getBody()).getData();
         assertThat(plainData.get("answer_source")).isEqualTo("model");
+        ChatResponse missResp = new ChatResponse("a1", "agent", "请咨询服务台", 2L, AiChatService.FAQ_MISS_MODEL, 0);
+        missResp.setSource("FAQ_MISS");
+        assertThat(OpenChatService.answerSource(missResp)).isEqualTo("faq_miss");
         assertThat(plainData.containsKey("faq_id")).isFalse();
         ArgumentCaptor<ChatRequest> c2 = ArgumentCaptor.forClass(ChatRequest.class);
         verify(aiChatService).chat(c2.capture());

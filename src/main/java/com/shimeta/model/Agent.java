@@ -67,6 +67,12 @@ public class Agent {
     /** 请求传了 system_prompt 时不直答，默认 false（仍直答） */
     @Column(name = "faq_direct_skip_on_prompt")
     private Boolean faqDirectSkipOnPrompt;
+    /** FAQ 直答没命中时：FALLBACK 交给模型（默认）/ FIXED 返回固定回答；null 表示更新请求未修改 */
+    @Column(name = "faq_direct_miss_mode", length = 16)
+    private String faqDirectMissMode;
+    /** 没命中时的固定回答，最多 500 字；为空时用默认话术 */
+    @Column(name = "faq_direct_miss_reply", columnDefinition = "TEXT")
+    private String faqDirectMissReply;
     /** 思考模式：AUTO 跟随模型默认 / ON 开启 / OFF 关闭 */
     @Column(name = "thinking_mode", length = 8)
     private String thinkingMode = DEFAULT_THINKING_MODE;
@@ -349,6 +355,32 @@ public class Agent {
         }
         return Math.max(MIN_FAQ_DIRECT_THRESHOLD, Math.min(MAX_FAQ_DIRECT_THRESHOLD, value));
     }
+    public static final String FAQ_MISS_FALLBACK = "FALLBACK";
+    public static final String FAQ_MISS_FIXED = "FIXED";
+    public static final int MAX_FAQ_MISS_REPLY_CHARS = 500;
+    public static final String DEFAULT_FAQ_MISS_REPLY = "抱歉，这个问题我暂时无法回答，您可以咨询现场服务台工作人员。";
+    public static String normalizeFaqMissMode(String mode) {
+        return mode != null && FAQ_MISS_FIXED.equalsIgnoreCase(mode.strip()) ? FAQ_MISS_FIXED : FAQ_MISS_FALLBACK;
+    }
+    public String getFaqDirectMissMode() {
+        return faqDirectMissMode;
+    }
+    public void setFaqDirectMissMode(String faqDirectMissMode) {
+        this.faqDirectMissMode = faqDirectMissMode;
+    }
+    public boolean isFaqMissFixedReply() {
+        return FAQ_MISS_FIXED.equals(normalizeFaqMissMode(faqDirectMissMode));
+    }
+    public String getFaqDirectMissReply() {
+        return faqDirectMissReply;
+    }
+    public void setFaqDirectMissReply(String faqDirectMissReply) {
+        this.faqDirectMissReply = faqDirectMissReply;
+    }
+    /** 生效的固定回答：没填用默认话术 */
+    public String resolveFaqMissReply() {
+        return faqDirectMissReply == null || faqDirectMissReply.isBlank() ? DEFAULT_FAQ_MISS_REPLY : faqDirectMissReply.strip();
+    }
     public Boolean getFaqDirectSkipOnPrompt() {
         return faqDirectSkipOnPrompt;
     }
@@ -510,6 +542,9 @@ public class Agent {
         }
         if (faqDirectSkipOnPrompt == null) {
             faqDirectSkipOnPrompt = false;
+        }
+        if (faqDirectMissMode == null) {
+            faqDirectMissMode = FAQ_MISS_FALLBACK;
         }
         if (callCount == null) {
             callCount = 0L;

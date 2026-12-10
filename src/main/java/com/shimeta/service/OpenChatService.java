@@ -65,9 +65,12 @@ public class OpenChatService {
         return override;
     }
 
-    /** 回答来源：faq（FAQ 直答，未调用模型）或 model */
+    /** 回答来源：faq（FAQ 直答）、faq_miss（FAQ 没命中，返回了固定回答），这两种都没调用模型；其余为 model */
     static String answerSource(ChatResponse resp) {
-        return "FAQ".equals(resp.getSource()) ? "faq" : "model";
+        if ("FAQ".equals(resp.getSource())) {
+            return "faq";
+        }
+        return "FAQ_MISS".equals(resp.getSource()) ? "faq_miss" : "model";
     }
 
     private static String joinAudit(String a, String b) {

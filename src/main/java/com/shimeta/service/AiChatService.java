@@ -529,9 +529,13 @@ public class AiChatService {
         this.faqDirectAnswerService = faqDirectAnswerService;
     }
 
+    /** FAQ 直答没命中、设置了固定回答时的模型名 */
+    public static final String FAQ_MISS_MODEL = "faq-miss";
+
     /**
-     * 智能体打开「FAQ 优先直答」时先匹配 FAQ：命中就直接用标准答案组装回答并写入会话，返回非空；
-     * 未命中、没打开、本轮不查知识库、或传了提示词且设置了「传入提示词时不直答」时返回 null，走正常流程。
+     * 智能体打开「FAQ 优先直答」时先匹配 FAQ：命中就直接用标准答案组装回答并写入会话，返回非空。
+     * 没命中时按智能体设置：交给模型（返回 null）或返回固定回答。没能完整匹配（没有向量模型、向量调用失败、
+     * 首次计算中等）时一律交给模型。没打开、本轮不查知识库、或传了提示词且设置了「传入提示词时不直答」时返回 null。
      */
     private ChatResponse tryFaqDirectAnswer(Agent agent, ChatRequest request, List<String> knowledgeBaseIds,
                                             StreamSink sink, long startTime, ChatTraceContext traceCtx, String prepareStepId) {
@@ -565,10 +569,21 @@ public class AiChatService {
             detail.put("topQuestion", outcome.topQuestion());
         }
         if (!outcome.hit()) {
+            boolean fixed = agent.isFaqMissFixedReply() && !outcome.technical();
             if (stepId != null) {
-                traceCtx.finishStep(stepId, "未命中：" + outcome.reason() + "，交给模型", detail);
+                traceCtx.finishStep(stepId, "未命中：" + outcome.reason()
+                        + (fixed ? "，返回固定回答" : (agent.isFaqMissFixedReply() ? "，未能完整匹配，交给模型" : "，交给模型")), detail);
             }
-            return null;
+            if (!fixed) {
+                return null;
+            }
+            if (traceCtx != null && prepareStepId != null) {
+                traceCtx.finishStep(prepareStepId, "FAQ 未命中，返回固定回答，不调用模型", java.util.Map.of());
+            }
+            ChatResponse response = directResponse(agent, request, agent.resolveFaqMissReply(), List.of(), List.of(),
+                    FAQ_MISS_MODEL, sink, startTime, traceCtx);
+            response.setSource("FAQ_MISS");
+            return response;
         }
         FaqDirectAnswerService.Match m = outcome.match();
         detail.put("faqId", m.faq().getId());
@@ -585,32 +600,39 @@ public class AiChatService {
                     + " ·「" + m.faq().getQuestion() + "」", detail);
         }
 
-        String reply = m.faq().getAnswer().strip();
+        ChatResponse response = directResponse(agent, request, m.faq().getAnswer().strip(), m.images(), m.videos(),
+                FAQ_DIRECT_MODEL, sink, startTime, traceCtx);
+        response.setSource("FAQ");
+        response.setFaqId(m.faq().getId());
+        response.setFaqMatch(m.method());
+        response.setFaqSimilarity(m.similarity());
+        return response;
+    }
+
+    /** 不调用模型的回答（FAQ 直答 / 没命中固定回答）：推送、统计、链路快照与写入会话 */
+    private ChatResponse directResponse(Agent agent, ChatRequest request, String reply, List<String> images,
+                                        List<String> videos, String model, StreamSink sink, long startTime,
+                                        ChatTraceContext traceCtx) {
         if (sink != null && !sink.cancelled()) {
             sink.onDelta(reply);
         }
         long latencyMs = System.currentTimeMillis() - startTime;
         agentService.recordInvocation(agent.getId(), latencyMs, 0, 0, true, false, 0);
-
-        ChatResponse response = new ChatResponse(agent.getId(), agent.getName(), reply, latencyMs, FAQ_DIRECT_MODEL, 0);
-        response.setImages(m.images());
-        response.setVideos(m.videos());
+        ChatResponse response = new ChatResponse(agent.getId(), agent.getName(), reply, latencyMs, model, 0);
+        response.setImages(images);
+        response.setVideos(videos);
         response.setPromptTokens(0);
         response.setCachedPromptTokens(0);
         response.setCompletionTokens(0);
         response.setDegraded(false);
-        response.setSource("FAQ");
-        response.setFaqId(m.faq().getId());
-        response.setFaqMatch(m.method());
-        response.setFaqSimilarity(m.similarity());
         if (traceCtx != null) {
-            ChatTrace chatTrace = traceCtx.snapshotOk(FAQ_DIRECT_MODEL, null, null, null, 0, 0, 0);
+            ChatTrace chatTrace = traceCtx.snapshotOk(model, null, null, null, 0, 0, 0);
             response.setTrace(chatTrace);
             traceCtx.setSerializedTrace(serializeTrace(chatTrace));
         }
         AgentConversation conversation = conversationService.appendTurn(
                 agent.getId(), request.getConversationId(), request.getAccount(), request.getMessage(), reply,
-                FAQ_DIRECT_MODEL, latencyMs, 0, request.getNewConversationId());
+                model, latencyMs, 0, request.getNewConversationId());
         response.setConversationId(conversation.getId());
         return response;
     }

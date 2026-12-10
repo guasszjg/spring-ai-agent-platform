@@ -113,6 +113,38 @@ class AgentServiceTest {
     }
 
     @Test
+    void faqMissReply_normalizedAndLimited() {
+        Agent existing = new Agent();
+        existing.setId("a2");
+        existing.setName("导购");
+        when(agentRepository.findById("a2")).thenReturn(Optional.of(existing));
+        when(agentRepository.save(any(Agent.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(resourceAuthService.canManageAgent(any(), eq(existing))).thenReturn(true);
+        com.shimeta.security.CurrentActor admin =
+                new com.shimeta.security.CurrentActor("admin-1", "admin", com.shimeta.model.UserRole.SUPER_ADMIN);
+
+        Agent change = new Agent();
+        change.setFaqDirectMissMode("fixed");
+        change.setFaqDirectMissReply("  请到服务台咨询。 ");
+        Agent saved = agentService.update("a2", change, admin);
+        assertThat(saved.getFaqDirectMissMode()).isEqualTo("FIXED");
+        assertThat(saved.getFaqDirectMissReply()).isEqualTo("请到服务台咨询。");
+
+        Agent clear = new Agent();
+        clear.setFaqDirectMissMode("whatever");
+        clear.setFaqDirectMissReply("   ");
+        saved = agentService.update("a2", clear, admin);
+        assertThat(saved.getFaqDirectMissMode()).isEqualTo("FALLBACK");
+        assertThat(saved.getFaqDirectMissReply()).isNull();
+        assertThat(saved.resolveFaqMissReply()).isEqualTo(Agent.DEFAULT_FAQ_MISS_REPLY);
+
+        Agent tooLong = new Agent();
+        tooLong.setFaqDirectMissReply("字".repeat(Agent.MAX_FAQ_MISS_REPLY_CHARS + 1));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> agentService.update("a2", tooLong, admin))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void update_keepsExistingCode() {
         Agent existing = new Agent();
         existing.setId("a1");

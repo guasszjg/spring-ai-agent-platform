@@ -100,6 +100,7 @@ class FaqDirectAnswerServiceTest {
         assertThat(o.topQuestion()).isEqualTo("三丽鸥在哪？");
         assertThat(o.topSimilarity()).isLessThan(0.92);
         assertThat(o.reason()).contains("低于门槛");
+        assertThat(o.technical()).isFalse();
     }
 
     @Test
@@ -130,6 +131,7 @@ class FaqDirectAnswerServiceTest {
         FaqDirectAnswerService.Outcome none = service.match(List.of("kb1"), "三丽鸥的店在什么位置", 0.92);
         assertThat(none.hit()).isFalse();
         assertThat(none.reason()).contains("没有激活的向量模型");
+        assertThat(none.technical()).isTrue();
         assertThat(embedCalls.get()).isZero();
 
         modelKey = "m1";
@@ -169,6 +171,7 @@ class FaqDirectAnswerServiceTest {
         FaqDirectAnswerService.Outcome o = failing.match(List.of("kb1"), "三丽鸥的店在什么位置", 0.92);
         assertThat(o.hit()).isFalse();
         assertThat(o.reason()).contains("向量匹配失败");
+        assertThat(o.technical()).isTrue();
         // 精确匹配不受影响
         assertThat(failing.match(List.of("kb1"), "三丽鸥在哪", 0.92).hit()).isTrue();
     }

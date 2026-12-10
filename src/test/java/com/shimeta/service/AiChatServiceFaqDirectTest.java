@@ -135,6 +135,49 @@ class AiChatServiceFaqDirectTest {
     }
 
     @Test
+    @DisplayName("没命中且设置了固定回答：返回固定回答，不调用模型；没填内容用默认话术")
+    void missWithFixedReply() {
+        agent.setFaqDirectMissMode("FIXED");
+        agent.setFaqDirectMissReply("请到 A 区一楼服务台咨询。");
+        when(faqDirect.match(any(), anyString(), anyDouble()))
+                .thenReturn(new FaqDirectAnswerService.Outcome(null, "低于门槛", 0.7, "三丽鸥在哪？", 3));
+        List<String> streamed = new ArrayList<>();
+        ChatResponse resp = service.chat(request(), new AiChatService.StreamSink() {
+            @Override
+            public void onDelta(String text) {
+                streamed.add(text);
+            }
+
+            @Override
+            public boolean cancelled() {
+                return false;
+            }
+        });
+        assertThat(resp.getReply()).isEqualTo("请到 A 区一楼服务台咨询。");
+        assertThat(resp.getSource()).isEqualTo("FAQ_MISS");
+        assertThat(resp.getModel()).isEqualTo(AiChatService.FAQ_MISS_MODEL);
+        assertThat(resp.getFaqId()).isNull();
+        assertThat(resp.getImages()).isEmpty();
+        assertThat(streamed).containsExactly("请到 A 区一楼服务台咨询。");
+        verifyNoInteractions(gatewayService, openAiClient);
+
+        agent.setFaqDirectMissReply(null);
+        assertThat(service.chat(request()).getReply()).isEqualTo(Agent.DEFAULT_FAQ_MISS_REPLY);
+    }
+
+    @Test
+    @DisplayName("设置了固定回答，但没能完整匹配（如向量调用失败）：仍交给模型，不用固定回答挡掉")
+    void technicalMissFallsBackEvenWithFixedReply() {
+        agent.setFaqDirectMissMode("FIXED");
+        when(faqDirect.match(any(), anyString(), anyDouble()))
+                .thenReturn(new FaqDirectAnswerService.Outcome(null, "向量匹配失败：timeout", null, null, 3, true));
+        callIgnoringModelFailure(request());
+        verify(gatewayService, atLeastOnce()).resolveRoute(any());
+        verify(conversationService, never()).appendTurn(any(), any(), any(), any(), eq(Agent.DEFAULT_FAQ_MISS_REPLY),
+                any(), anyLong(), anyInt(), any());
+    }
+
+    @Test
     @DisplayName("未命中或匹配出错：走正常的模型流程")
     void missFallsThrough() {
         when(faqDirect.match(any(), anyString(), anyDouble()))

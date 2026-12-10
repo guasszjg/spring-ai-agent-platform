@@ -61,8 +61,17 @@ public class FaqDirectAnswerService {
                         List<String> images, List<String> videos) {
     }
 
-    /** 匹配结果：match 为空表示未命中，reason 说明原因，topSimilarity / topQuestion 便于调门槛 */
-    public record Outcome(Match match, String reason, Double topSimilarity, String topQuestion, int faqCount) {
+    /**
+     * 匹配结果：match 为空表示未命中，reason 说明原因，topSimilarity / topQuestion 便于调门槛。
+     * technical 为 true 表示没能完整匹配（没有向量模型、向量调用失败、首次计算中、FAQ 太多、知识库不可用），
+     * 这时即使设置了「没命中固定回答」也交给模型，避免本来能命中的问题被固定回答挡掉。
+     */
+    public record Outcome(Match match, String reason, Double topSimilarity, String topQuestion, int faqCount,
+                          boolean technical) {
+        public Outcome(Match match, String reason, Double topSimilarity, String topQuestion, int faqCount) {
+            this(match, reason, topSimilarity, topQuestion, faqCount, false);
+        }
+
         public boolean hit() {
             return match != null;
         }
@@ -115,7 +124,7 @@ public class FaqDirectAnswerService {
         }
         List<String> kbIds = activeKnowledgeBases(knowledgeBaseIds);
         if (kbIds.isEmpty()) {
-            return new Outcome(null, "知识库不可用", null, null, 0);
+            return new Outcome(null, "知识库不可用", null, null, 0, true);
         }
         List<KnowledgeFaq> faqs = faqRepository.findEnabledByKnowledgeBaseIds(kbIds).stream()
                 .filter(f -> f.getQuestion() != null && !f.getQuestion().isBlank()
@@ -135,7 +144,7 @@ public class FaqDirectAnswerService {
         }
 
         if (faqs.size() > MAX_VECTOR_FAQS) {
-            return new Outcome(null, "FAQ 超过 " + MAX_VECTOR_FAQS + " 条，只做精确匹配", null, null, faqs.size());
+            return new Outcome(null, "FAQ 超过 " + MAX_VECTOR_FAQS + " 条，只做精确匹配", null, null, faqs.size(), true);
         }
         String modelKey;
         try {
@@ -144,7 +153,7 @@ public class FaqDirectAnswerService {
             modelKey = null;
         }
         if (modelKey == null) {
-            return new Outcome(null, "没有激活的向量模型，只做精确匹配", null, null, faqs.size());
+            return new Outcome(null, "没有激活的向量模型，只做精确匹配", null, null, faqs.size(), true);
         }
 
         List<KnowledgeFaq> missing = new ArrayList<>();
@@ -158,14 +167,14 @@ public class FaqDirectAnswerService {
             if (missing.size() > SYNC_EMBED_LIMIT) {
                 warmUpAsync(missing, modelKey);
                 return new Outcome(null, "首次使用，正在后台计算 " + missing.size() + " 条 FAQ 问题向量，这次只做精确匹配",
-                        null, null, faqs.size());
+                        null, null, faqs.size(), true);
             }
             embedInto(missing, modelKey);
             float[] q = normalize(embedder.embed(List.of(message.strip())).get(0));
             return rank(faqs, q, modelKey, threshold);
         } catch (RuntimeException e) {
             log.warn("FAQ 直答向量匹配失败，改走正常流程: {}", e.getMessage());
-            return new Outcome(null, "向量匹配失败：" + e.getMessage(), null, null, faqs.size());
+            return new Outcome(null, "向量匹配失败：" + e.getMessage(), null, null, faqs.size(), true);
         }
     }
 
@@ -181,7 +190,7 @@ public class FaqDirectAnswerService {
             scored.add(new Scored(f, dot(q, c.vector())));
         }
         if (scored.isEmpty()) {
-            return new Outcome(null, "没有可比较的 FAQ 向量", null, null, faqs.size());
+            return new Outcome(null, "没有可比较的 FAQ 向量", null, null, faqs.size(), true);
         }
         scored.sort((a, b) -> Double.compare(b.score(), a.score()));
         KnowledgeFaq best = scored.get(0).faq();
