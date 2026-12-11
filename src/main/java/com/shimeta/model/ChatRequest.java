@@ -172,6 +172,65 @@ public class ChatRequest {
         this.faqDirectDraft = faqDirectDraft;
     }
 
+    /**
+     * 以下为调试页本窗口的其余草稿配置：只随控制台调试请求发送，用于预览效果，发布上线后才写入智能体。
+     * 开放接口与分享链接自行构造请求，不会携带这些字段。
+     */
+    private List<String> knowledgeBaseIdsDraft;
+    private String knowledgeModeDraft;
+    private List<String> skillIdsDraft;
+    private List<PromptVariable> promptVariablesDraft;
+    private Integer memoryTurnsDraft;
+    private Boolean memoryCompressionDraft;
+
+    public List<String> getKnowledgeBaseIdsDraft() {
+        return knowledgeBaseIdsDraft;
+    }
+
+    public void setKnowledgeBaseIdsDraft(List<String> knowledgeBaseIdsDraft) {
+        this.knowledgeBaseIdsDraft = knowledgeBaseIdsDraft;
+    }
+
+    public String getKnowledgeModeDraft() {
+        return knowledgeModeDraft;
+    }
+
+    public void setKnowledgeModeDraft(String knowledgeModeDraft) {
+        this.knowledgeModeDraft = knowledgeModeDraft;
+    }
+
+    public List<String> getSkillIdsDraft() {
+        return skillIdsDraft;
+    }
+
+    public void setSkillIdsDraft(List<String> skillIdsDraft) {
+        this.skillIdsDraft = skillIdsDraft;
+    }
+
+    public List<PromptVariable> getPromptVariablesDraft() {
+        return promptVariablesDraft;
+    }
+
+    public void setPromptVariablesDraft(List<PromptVariable> promptVariablesDraft) {
+        this.promptVariablesDraft = promptVariablesDraft;
+    }
+
+    public Integer getMemoryTurnsDraft() {
+        return memoryTurnsDraft;
+    }
+
+    public void setMemoryTurnsDraft(Integer memoryTurnsDraft) {
+        this.memoryTurnsDraft = memoryTurnsDraft;
+    }
+
+    public Boolean getMemoryCompressionDraft() {
+        return memoryCompressionDraft;
+    }
+
+    public void setMemoryCompressionDraft(Boolean memoryCompressionDraft) {
+        this.memoryCompressionDraft = memoryCompressionDraft;
+    }
+
     public java.util.Map<String, Object> getToolConfigs() {
         return toolConfigs;
     }

@@ -202,6 +202,10 @@ public class AiChatService {
     private ChatResponse executeChat(ChatRequest request, StreamSink sink, long startTime,
                                      ChatTraceContext traceCtx, String prepareStepId) {
         Agent agent;
+        List<String> knowledgeBaseIds;
+        List<String> effectiveSkillIds;
+        boolean effectiveAgenticKnowledge;
+        List<com.shimeta.model.PromptVariable> effectivePromptVariables;
         try {
             agent = agentService.getById(request.getAgentId())
                     .orElseThrow(() -> new IllegalArgumentException("智能体不存在: " + request.getAgentId()));
@@ -217,20 +221,59 @@ public class AiChatService {
             // 强校验智能体绑定的知识库依赖权限：
             // 智能体拥有者对所绑定的每一个知识库必须拥有有效的 USE 权限；
             // 若依赖失效或授权已撤销，在此立即阻断，严禁调用 LLM 或 Dify，且不产生任何数据库会话写入与外部调用！
-            if (request.getKnowledgeBaseOverride() == null) {
+            if (request.getKnowledgeBaseOverride() != null) {
+                knowledgeBaseIds = request.getKnowledgeBaseOverride();
+            } else if (request.getKnowledgeBaseIdsDraft() != null) {
+                List<String> draftKbIds = normalizeIdList(request.getKnowledgeBaseIdsDraft());
+                List<String> persistedKbIds = normalizeIdList(agent.getKnowledgeBaseIds());
+                if (draftKbIds.equals(persistedKbIds)) {
+                    resourceAuthorizationService.checkAgentKnowledgeBaseDependencies(agent);
+                } else if (!draftKbIds.isEmpty() && actor != null) {
+                    resourceAuthorizationService.checkRequestedKnowledgeBases(actor, draftKbIds);
+                }
+                knowledgeBaseIds = draftKbIds;
+            } else {
                 resourceAuthorizationService.checkAgentKnowledgeBaseDependencies(agent);
+                knowledgeBaseIds = agent.getKnowledgeBaseIds();
             }
+
+            // 调试页技能草稿：仅在草稿与已发布列表不同时校验新增技能的可用权限
+            if (request.getSkillIdsDraft() != null) {
+                List<String> draftSkillIds = normalizeIdList(request.getSkillIdsDraft());
+                List<String> persistedSkillIds = normalizeIdList(agent.getSkillIds());
+                if (skillService != null && !draftSkillIds.equals(persistedSkillIds)) {
+                    effectiveSkillIds = skillService.validateBindings(actor, draftSkillIds, persistedSkillIds);
+                } else {
+                    effectiveSkillIds = draftSkillIds;
+                }
+            } else {
+                effectiveSkillIds = agent.getSkillIds();
+            }
+
+            effectiveAgenticKnowledge = request.getKnowledgeModeDraft() != null && !request.getKnowledgeModeDraft().isBlank()
+                    ? Agent.KNOWLEDGE_AGENTIC.equals(Agent.normalizeKnowledgeMode(request.getKnowledgeModeDraft()))
+                    : agent.isAgenticKnowledge();
+
+            effectivePromptVariables = request.getPromptVariablesDraft() != null
+                    ? com.shimeta.model.PromptVariable.normalizeList(request.getPromptVariablesDraft())
+                    : agent.getPromptVariables();
         } catch (RuntimeException e) {
             if (traceCtx != null && prepareStepId != null) {
                 traceCtx.failStep(prepareStepId, e.getMessage(), null);
             }
             throw e;
         }
-        List<String> knowledgeBaseIds = request.getKnowledgeBaseOverride() != null
-                ? request.getKnowledgeBaseOverride() : agent.getKnowledgeBaseIds();
+
+        int effectiveMemoryTurns = request.getMemoryTurnsDraft() != null
+                ? Math.max(0, Math.min(Agent.MAX_MEMORY_TURNS, request.getMemoryTurnsDraft()))
+                : agent.resolveMemoryTurns();
+        boolean effectiveMemoryCompression = effectiveMemoryTurns > 0
+                && (request.getMemoryCompressionDraft() != null
+                    ? Boolean.TRUE.equals(request.getMemoryCompressionDraft())
+                    : Boolean.TRUE.equals(agent.getMemoryCompression()));
 
         // 上下文记忆：只带最近 N 轮问答（0 = 不带历史），无论调用方传了多少条
-        request.setHistory(recentTurns(request.getHistory(), agent.resolveMemoryTurns(), request.getMessage()));
+        request.setHistory(recentTurns(request.getHistory(), effectiveMemoryTurns, request.getMessage()));
 
         // FAQ 优先直答：问题与 FAQ 匹配得足够准时直接返回标准答案，不调用模型
         ChatResponse direct = tryFaqDirectAnswer(agent, request, knowledgeBaseIds, sink, startTime, traceCtx, prepareStepId);
@@ -262,8 +305,8 @@ public class AiChatService {
         List<java.util.Map<String, Object>> tools = toolRegistry.getToolDefinitions(request.getEnabledTools());
         // 关联了技能：系统提示里列出技能目录，再加一个 load_skill 工具让模型按需读取完整步骤
         com.shimeta.skill.SkillSession skillSession = null;
-        if (skillService != null && agent.getSkillIds() != null && !agent.getSkillIds().isEmpty()) {
-            List<com.shimeta.skill.SkillSpec> specs = skillService.runtimeSpecs(agent.getSkillIds());
+        if (skillService != null && effectiveSkillIds != null && !effectiveSkillIds.isEmpty()) {
+            List<com.shimeta.skill.SkillSpec> specs = skillService.runtimeSpecs(effectiveSkillIds);
             if (!specs.isEmpty()) {
                 java.util.Set<String> available = new java.util.HashSet<>();
                 for (java.util.Map<String, Object> tool : tools) {
@@ -280,7 +323,7 @@ public class AiChatService {
         // 模型自主检索：不在提问前检索，改为注册 search_knowledge 工具，由模型决定什么时候查、查什么。
         // 通道不支持工具调用时 invokeViaGateway 会退回先检索后回答
         KnowledgeSearchSession knowledgeSession = null;
-        if (agent.isAgenticKnowledge() && knowledgeBaseService != null
+        if (effectiveAgenticKnowledge && knowledgeBaseService != null
                 && knowledgeBaseIds != null && !knowledgeBaseIds.isEmpty()) {
             java.util.Map<String, String> names = knowledgeBaseService.searchableNames(knowledgeBaseIds);
             if (!names.isEmpty()) {
@@ -329,28 +372,28 @@ public class AiChatService {
 
         // 解析并校验自定义提示词变量（必填且无默认值时直接返回明确提示，不浪费模型调用）
         java.util.Map<String, String> resolvedInputs = com.shimeta.model.PromptVariable.resolveInputs(
-                agent.getPromptVariables(), request.getInputs(), true);
+                effectivePromptVariables, request.getInputs(), true);
 
         // 仅当智能体开启了「记忆压缩」且续接已有会话时读取早期摘要（默认关闭，零额外查询）
-        String memorySummary = (agent.isMemoryCompressionEnabled()
+        String memorySummary = (effectiveMemoryCompression
                 && request.getConversationId() != null && !request.getConversationId().isBlank())
                 ? conversationService.getMemorySummary(agent.getId(), request.getConversationId(), request.getAccount()).orElse(null)
                 : null;
 
         if (traceCtx != null && prepareStepId != null) {
             int kbCount = knowledgeBaseIds != null ? knowledgeBaseIds.size() : 0;
-            int skillCount = agent.getSkillIds() != null ? agent.getSkillIds().size() : 0;
+            int skillCount = effectiveSkillIds != null ? effectiveSkillIds.size() : 0;
             int toolCount = tools != null ? tools.size() : 0;
             int historyCount = request.getHistory() != null ? request.getHistory().size() : 0;
             java.util.Map<String, Object> prepDetail = new java.util.LinkedHashMap<>();
-            prepDetail.put("memoryTurnsConfig", agent.resolveMemoryTurns());
-            prepDetail.put("memoryCompression", agent.isMemoryCompressionEnabled());
+            prepDetail.put("memoryTurnsConfig", effectiveMemoryTurns);
+            prepDetail.put("memoryCompression", effectiveMemoryCompression);
             if (memorySummary != null) {
                 prepDetail.put("memorySummaryChars", memorySummary.length());
             }
             prepDetail.put("historyMessages", historyCount);
             prepDetail.put("knowledgeBaseCount", kbCount);
-            prepDetail.put("knowledgeMode", agent.isAgenticKnowledge() ? "模型自主检索" : "先检索后回答");
+            prepDetail.put("knowledgeMode", effectiveAgenticKnowledge ? "模型自主检索" : "先检索后回答");
             prepDetail.put("toolCount", toolCount);
             prepDetail.put("skillCount", skillCount);
             prepDetail.put("draftRoute", draftRoute);
@@ -368,7 +411,7 @@ public class AiChatService {
 
         try {
             OpenAiCompatibleClient.ChatResult routed = invokeViaGateway(agent, routeChoice, userMessage, request.getHistory(),
-                    request.getGeneration(), request.getPrompt(), request.getInputs(), memorySummary, tools,
+                    request.getGeneration(), request.getPrompt(), effectivePromptVariables, request.getInputs(), memorySummary, tools,
                     request.getEnabledTools(), knowledgeBaseIds, routedModel, trackedSink, trace);
             if (routed != null && routed.content() != null && !routed.content().isBlank()) {
                 reply = routed.content();
@@ -513,7 +556,7 @@ public class AiChatService {
                 request.getNewConversationId()
         );
         response.setConversationId(conversation.getId());
-        if (realModelReply && compactionService != null && agent.isMemoryCompressionEnabled()) {
+        if (realModelReply && compactionService != null && effectiveMemoryCompression) {
             compactionService.compactAgentAsync(agent, conversation.getId());
         }
         return response;
@@ -735,7 +778,9 @@ public class AiChatService {
     private OpenAiCompatibleClient.ChatResult invokeViaGateway(Agent agent, com.shimeta.model.AgentRouteChoice routeChoice,
                                                                String userMessage,
                                                                List<ChatMessage> history, ChatGeneration generation,
-                                                               String livePrompt, java.util.Map<String, Object> inputs,
+                                                               String livePrompt,
+                                                               List<com.shimeta.model.PromptVariable> promptVariables,
+                                                               java.util.Map<String, Object> inputs,
                                                                String memorySummary,
                                                                List<java.util.Map<String, Object>> tools,
                                                                List<String> enabledTools,
@@ -791,7 +836,7 @@ public class AiChatService {
             PromptLayout layout;
             if (plan == null) {
                 layout = buildPromptLayout(livePrompt, agent, userMessage, layoutTools, null, systemAppendix,
-                        retrieveFirst, inputs, knowledgeBaseIds);
+                        retrieveFirst, inputs, knowledgeBaseIds, promptVariables);
             } else {
                 int toolTokens = Math.max(estimateTokens(toolsJson(primaryToolDefs)), estimateTokens(toolsJson(fallbackToolDefs)));
                 // 知识库检索先给技能正文让出一部分（最多输入预算的四分之一，不超过最长那个技能）
@@ -801,7 +846,7 @@ public class AiChatService {
                         bare -> plan.inputBudget() - toolTokens - skillReserve
                                 - ContextWindowPlanner.messageTokens(bare.system())
                                 - ContextWindowPlanner.messageTokens(bare.user())
-                                - KNOWLEDGE_FRAME_TOKENS, systemAppendix, retrieveFirst, inputs, knowledgeBaseIds);
+                                - KNOWLEDGE_FRAME_TOKENS, systemAppendix, retrieveFirst, inputs, knowledgeBaseIds, promptVariables);
                 int used = toolTokens + ContextWindowPlanner.messageTokens(layout.system())
                         + ContextWindowPlanner.messageTokens(layout.user());
                 if (skills != null) {
@@ -929,6 +974,14 @@ public class AiChatService {
     PromptLayout buildPromptLayout(String rawPrompt, Agent agent, String userMessage, List<String> enabledTools,
                                    java.util.function.ToIntFunction<PromptLayout> knowledgeBudget, String systemAppendix,
                                    boolean retrieveFirst, java.util.Map<String, Object> inputs, List<String> knowledgeBaseIds) {
+        return buildPromptLayout(rawPrompt, agent, userMessage, enabledTools, knowledgeBudget, systemAppendix,
+                retrieveFirst, inputs, knowledgeBaseIds, agent.getPromptVariables());
+    }
+
+    PromptLayout buildPromptLayout(String rawPrompt, Agent agent, String userMessage, List<String> enabledTools,
+                                   java.util.function.ToIntFunction<PromptLayout> knowledgeBudget, String systemAppendix,
+                                   boolean retrieveFirst, java.util.Map<String, Object> inputs, List<String> knowledgeBaseIds,
+                                   List<com.shimeta.model.PromptVariable> promptVariables) {
         String skillCatalog = systemAppendix;
         String base = firstNonBlank(rawPrompt, agent.getSystemPrompt(), "你是一个通用智能助手。");
 
@@ -941,7 +994,7 @@ public class AiChatService {
 
         // 2. 单遍替换内置系统变量 + 自定义变量占位符 (支持 Dify 及通用模版变量规范，避免二次替换)
         java.util.Map<String, String> templateVars = new java.util.LinkedHashMap<>(
-                com.shimeta.model.PromptVariable.resolveInputs(agent.getPromptVariables(), inputs, false));
+                com.shimeta.model.PromptVariable.resolveInputs(promptVariables, inputs, false));
         templateVars.put("system_time", timeStr + " (" + weekday + ")");
         templateVars.put("sys.time", timeStr);
         templateVars.put("time", timeStr);
@@ -1177,6 +1230,19 @@ public class AiChatService {
         public ModelCallException(String message, Throwable cause) {
             super(message, cause);
         }
+    }
+
+    private static List<String> normalizeIdList(List<String> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return List.of();
+        }
+        java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
+        for (String id : ids) {
+            if (id != null && !id.isBlank()) {
+                out.add(id.trim());
+            }
+        }
+        return List.copyOf(out);
     }
 
     private String extractBochaApiKey(java.util.Map<String, Object> toolConfigs) {
