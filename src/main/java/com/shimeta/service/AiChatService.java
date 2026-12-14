@@ -191,7 +191,11 @@ public class AiChatService {
 
         String prepareStepId = traceCtx != null ? traceCtx.startStep("PREPARE", "权限与上下文准备", null, null) : null;
         try {
-            return executeChat(request, sink, startTime, traceCtx, prepareStepId);
+            try (var navigation = new com.shimeta.mcp.NavigationTurn()) {
+                ChatResponse result = executeChat(request, sink, startTime, traceCtx, prepareStepId);
+                result.setNavigation(navigation.card());
+                return result;
+            }
         } finally {
             if (ownTrace) {
                 ChatTraceContext.clear();

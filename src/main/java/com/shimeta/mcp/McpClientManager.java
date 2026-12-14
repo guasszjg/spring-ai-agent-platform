@@ -44,6 +44,8 @@ public class McpClientManager {
     private final OutboundUrlValidator urlValidator;
     private final SecretCrypto secretCrypto;
     private final int maxResultChars;
+    @Value("${app.navigation.map-base:}")
+    private String navigationMapBase;
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final Map<String, Cached> clients = new ConcurrentHashMap<>();
     private final Map<String, Object> locks = new ConcurrentHashMap<>();
@@ -147,6 +149,8 @@ public class McpClientManager {
     private String doCall(McpSyncClient client, String toolName, Map<String, Object> arguments) {
         McpSchema.CallToolResult result = client.callTool(
                 new McpSchema.CallToolRequest(toolName, arguments != null ? arguments : Map.of()));
+        NavigationTurn.capture(navigationMapBase, toolName,
+                result == null || Boolean.TRUE.equals(result.isError()) ? null : result.structuredContent());
         return toText(result);
     }
 

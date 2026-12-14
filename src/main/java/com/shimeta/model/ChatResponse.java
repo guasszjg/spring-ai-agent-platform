@@ -11,6 +11,10 @@ public class ChatResponse {
     private Integer tokensUsed;
     private String conversationId;
     private String toolCalled;
+    private com.shimeta.mcp.NavigationTurn.MapCard navigation;
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    public com.shimeta.mcp.NavigationTurn.MapCard getNavigation() { return navigation; }
+    public void setNavigation(com.shimeta.mcp.NavigationTurn.MapCard navigation) { this.navigation = navigation; }
     private Boolean degraded;
     private String source;
     private LocalDateTime timestamp;

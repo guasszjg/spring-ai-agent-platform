@@ -95,6 +95,7 @@ public class AgentChatStreamService {
                 end.put("tokensUsed", response.getTokensUsed());
                 end.put("cachedPromptTokens", response.getCachedPromptTokens());
                 end.put("toolCalled", response.getToolCalled());
+                if (response.getNavigation() != null) end.put("navigation", response.getNavigation());
                 end.put("skillsLoaded", response.getSkillsLoaded());
                 end.put("knowledgeSearches", response.getKnowledgeSearches());
                 end.put("images", response.getImages());
