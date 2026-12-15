@@ -181,6 +181,35 @@ class ShareLinkServiceTest {
     }
 
     @Test
+    @DisplayName("导航起点：存到链接的内部凭证上；编辑时只在变化时写；重置后沿用；视图里返回")
+    void navigationDeviceOnManagedKey() {
+        com.shimeta.security.CurrentActor admin =
+                new com.shimeta.security.CurrentActor("u1", "admin", com.shimeta.model.UserRole.SUPER_ADMIN);
+        ShareLinkService.LinkRequest withDevice = new ShareLinkService.LinkRequest("x", null, null, null, null, null, null,
+                null, null, null, null, null, null, "KIOSK-A1");
+        Map<String, Object> created = service.create("a1", withDevice, admin);
+        verify(keyService).setManagedNavigationDevice("k1", "KIOSK-A1", admin);
+        String linkId = (String) created.get("id");
+
+        when(keyService.managedNavigationDevice("k1")).thenReturn("KIOSK-A1");
+        assertThat(service.toView(saved.get(linkId), agent, false, null)).containsEntry("navigationDeviceId", "KIOSK-A1");
+        // 没变化时不写
+        service.update("a1", linkId, new ShareLinkService.LinkRequest(null, null, null, null, null, null, null,
+                null, null, null, null, null, null, " KIOSK-A1 "), admin);
+        verify(keyService, org.mockito.Mockito.times(1)).setManagedNavigationDevice(any(), any(), any());
+        // 清空
+        service.update("a1", linkId, new ShareLinkService.LinkRequest(null, null, null, null, null, null, null,
+                null, null, null, null, null, null, ""), admin);
+        verify(keyService).setManagedNavigationDevice("k1", "", admin);
+
+        OpenApiKey newKey = new OpenApiKey();
+        newKey.setId("k2");
+        when(keyService.createManagedChatKey(any(), any(), any(), any(), any(), any())).thenReturn(newKey);
+        service.reset("a1", linkId, admin);
+        verify(keyService).copyManagedNavigationDevice("k2", "KIOSK-A1");
+    }
+
+    @Test
     @DisplayName("链接对访客的状态：停用、过期、用完、公开被关闭、智能体停用")
     void effectiveStates() {
         LocalDateTime now = LocalDateTime.now();

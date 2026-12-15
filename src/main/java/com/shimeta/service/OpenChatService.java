@@ -272,6 +272,30 @@ public class OpenChatService {
         String endUser = request.getEndUser() != null && !request.getEndUser().isBlank()
                 ? request.getEndUser().trim()
                 : (request.getUser() != null && !request.getUser().isBlank() ? request.getUser().trim() : "API-Caller");
+        String device = ctx.getKey().getNavigationDeviceId();
+        if (request.getDeviceId() != null && !request.getDeviceId().isBlank()
+                && !request.getDeviceId().strip().equals(device)) {
+            return error(HttpStatus.FORBIDDEN, "navigation_device_mismatch", "导航起点与当前凭证绑定不一致");
+        }
+        if (device == null) {
+            chatReq.setNavigationBinding(new com.shimeta.mcp.NavigationTurn.Binding(null, null));
+            if (endUser.startsWith("nav:")) endUser = "user:" + endUser;
+        } else {
+            // A client-provided user string is not a credential. Scope history and MCP state separately.
+            // 分享链接的 user 由平台按访客生成（share:{链接}:{访客}），可以信任，原样保留，访客历史才能找回
+            if (!OpenApiKeyService.MANAGED_BY_SHARE_LINK.equals(ctx.getKey().getManagedBy())) {
+                endUser = "nav:" + OpenApiKeyService.sha256(ctx.getKey().getId() + ":" + device + ":" + endUser);
+            }
+            String conversation = request.getConversationId();
+            if (conversation == null || conversation.isBlank()) {
+                conversation = AgentConversationService.newConversationId();
+                chatReq.setNewConversationId(conversation);
+            } else if (!conversationService.belongsToCaller(agent.getId(), conversation, endUser)) {
+                return error(HttpStatus.CONFLICT, "navigation_session_mismatch", "当前导航会话不可用，请清空 conversation_id 后重新提问");
+            }
+            String session = OpenApiKeyService.sha256(endUser + ":" + agent.getId() + ":" + conversation.trim());
+            chatReq.setNavigationBinding(new com.shimeta.mcp.NavigationTurn.Binding(device, session));
+        }
         chatReq.setAccount(endUser);
         // 上下文记忆：同一调用方带回 conversation_id 时，从已保存的对话里取最近 N 轮。
         // 轮数取智能体设置，且不超过该开发者护栏策略的「最大历史轮数」
@@ -347,6 +371,7 @@ public class OpenChatService {
                     : PublicUrlResolver.absolute(chatResp.getVideos(), publicBaseUrl));
             data.put("model", chatResp.getModel() != null ? chatResp.getModel() : agent.getModelName());
             data.put("tool_called", chatResp.getToolCalled());
+            addNavigation(data, chatResp, outputCheck.isBlocked());
             data.put("answer_source", answerSource(chatResp));
             if (chatResp.getFaqId() != null) {
                 data.put("faq_id", chatResp.getFaqId());
@@ -424,7 +449,8 @@ public class OpenChatService {
         // 流式在后台线程执行：带上本次开放调用的上下文，用量、配额与审计才能记到对应的凭证和终端上
         OpenApiContext ctx = OpenApiContext.get();
         // 新会话预先分配 ID，第一段内容里就能带上会话 ID
-        String newConversationId = AgentConversationService.newConversationId();
+        String newConversationId = chatReq.getNewConversationId() == null
+                ? AgentConversationService.newConversationId() : chatReq.getNewConversationId();
         chatReq.setNewConversationId(newConversationId);
         String convId = conversationService.belongsToAgent(agent.getId(), chatReq.getConversationId())
                 ? chatReq.getConversationId().trim() : newConversationId;
@@ -529,6 +555,7 @@ public class OpenChatService {
             }
             Map<String, Object> endPayload = new LinkedHashMap<>();
             endPayload.put("event", "message_end");
+            addNavigation(endPayload, chatResp, blocked);
             endPayload.put("conversation_id", chatResp.getConversationId() != null ? chatResp.getConversationId() : convId);
             endPayload.put("message_id", msgId);
             endPayload.put("images", blocked ? List.of() : PublicUrlResolver.absolute(chatResp.getImages(), publicBaseUrl));
@@ -626,6 +653,14 @@ public class OpenChatService {
             return null;
         }
         return agent;
+    }
+
+    static void addNavigation(Map<String, Object> payload, ChatResponse response, boolean blocked) {
+        var nav = response.getNavigation();
+        if (!blocked && nav != null) {
+            payload.put("navigation", Map.of("device_id", nav.deviceId(), "poi_id", nav.poiId(),
+                    "destination", nav.destination(), "summary", nav.summary(), "map_url", nav.mapUrl()));
+        }
     }
 
     private List<String> extractEnabledTools(String toolsConfig) {

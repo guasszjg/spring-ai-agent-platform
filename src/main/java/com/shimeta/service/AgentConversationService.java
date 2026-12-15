@@ -50,6 +50,12 @@ public class AgentConversationService {
                 .orElse(false);
     }
 
+    @Transactional(readOnly = true)
+    public boolean belongsToCaller(String agentId, String conversationId, String account) {
+        return conversationRepository.findById(conversationId.trim())
+                .filter(c -> agentId.equals(c.getAgentId()) && account.equals(c.getAccount())).isPresent();
+    }
+
     /** 预先分配一个新会话 ID（格式与自动生成的一致），在真正写入对话时才创建会话 */
     public static String newConversationId() {
         return "conv-" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 16);
@@ -137,6 +143,46 @@ public class AgentConversationService {
         }
         return conversationRepository.save(conversation);
     }
+
+    /**
+     * 给会话里最近一条回答记下图片、视频和导航地图，重新打开会话时可以还原。没有任何附件时不写。
+     * 只写服务端生成的内容（FAQ 附件地址、经过校验的导航卡片），不接受客户端传入。
+     */
+    @Transactional
+    public void saveReplyAttachments(String conversationId, java.util.List<String> images, java.util.List<String> videos,
+                                     com.shimeta.mcp.NavigationTurn.MapCard navigation) {
+        boolean hasImages = images != null && !images.isEmpty();
+        boolean hasVideos = videos != null && !videos.isEmpty();
+        if (conversationId == null || (!hasImages && !hasVideos && navigation == null)) {
+            return;
+        }
+        var latest = messageRepository.findByConversationIdOrderByCreatedAtDesc(conversationId,
+                org.springframework.data.domain.PageRequest.of(0, 1));
+        if (latest.isEmpty() || !"assistant".equals(latest.get(0).getRole())) {
+            return;
+        }
+        java.util.Map<String, Object> data = new java.util.LinkedHashMap<>();
+        if (hasImages) {
+            data.put("images", images);
+        }
+        if (hasVideos) {
+            data.put("videos", videos);
+        }
+        if (navigation != null) {
+            data.put("navigation", navigation);
+        }
+        try {
+            AgentConversationMessage m = latest.get(0);
+            m.setAttachmentsJson(ATTACHMENT_MAPPER.writeValueAsString(data));
+            messageRepository.save(m);
+        } catch (Exception e) {
+            log.warn("保存回答附件失败: {}", e.getMessage());
+        }
+    }
+
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(AgentConversationService.class);
+    private static final com.fasterxml.jackson.databind.ObjectMapper ATTACHMENT_MAPPER =
+            new com.fasterxml.jackson.databind.ObjectMapper();
 
     @Transactional(readOnly = true)
     public PageResult<AgentConversation> listLogs(String agentId, String range, String keyword,
@@ -320,7 +366,9 @@ public class AgentConversationService {
                                                   String newConversationId) {
         if (conversationId != null && !conversationId.isBlank()) {
             Optional<AgentConversation> existing = conversationRepository.findById(conversationId.trim());
-            if (existing.isPresent() && agentId.equals(existing.get().getAgentId())) {
+            if (existing.isPresent() && agentId.equals(existing.get().getAgentId())
+                    && (existing.get().getAccount() == null || !existing.get().getAccount().startsWith("nav:")
+                        || existing.get().getAccount().equals(account))) {
                 return existing.get();
             }
         }

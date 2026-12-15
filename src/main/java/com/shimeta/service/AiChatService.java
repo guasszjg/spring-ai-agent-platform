@@ -191,9 +191,15 @@ public class AiChatService {
 
         String prepareStepId = traceCtx != null ? traceCtx.startStep("PREPARE", "权限与上下文准备", null, null) : null;
         try {
-            try (var navigation = new com.shimeta.mcp.NavigationTurn()) {
+            try (var navigation = new com.shimeta.mcp.NavigationTurn(request.getNavigationBinding())) {
                 ChatResponse result = executeChat(request, sink, startTime, traceCtx, prepareStepId);
                 result.setNavigation(navigation.card());
+                try {
+                    conversationService.saveReplyAttachments(result.getConversationId(), result.getImages(),
+                            result.getVideos(), result.getNavigation());
+                } catch (RuntimeException e) {
+                    log.warn("保存回答附件失败: {}", e.getMessage());
+                }
                 return result;
             }
         } finally {

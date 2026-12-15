@@ -339,7 +339,8 @@ public class AgentToolRegistry {
                 Map<String, Object> fn = new LinkedHashMap<>();
                 fn.put("name", spec.functionName());
                 fn.put("description", description.length() > 1024 ? description.substring(0, 1024) : description);
-                fn.put("parameters", spec.inputSchema());
+                if (!com.shimeta.mcp.NavigationTurn.permitted(spec.toolName())) continue;
+                fn.put("parameters", com.shimeta.mcp.NavigationTurn.parameters(spec));
                 Map<String, Object> tool = new LinkedHashMap<>();
                 tool.put("type", "function");
                 tool.put("function", fn);

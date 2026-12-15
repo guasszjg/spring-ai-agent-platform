@@ -279,6 +279,7 @@ public class OpenApiKeyService {
         newKey.setOwnerId(oldKey.getOwnerId());
         newKey.setCreatedBy(actor.getUserId());
         newKey.setIssuerAuthVersion(actor.getAuthVersion());
+        newKey.setNavigationDeviceId(oldKey.getNavigationDeviceId());
         newKey.setName(oldKey.getName() + " (轮换)");
         newKey.setKeyPrefix(newPlaintext.substring(0, Math.min(16, newPlaintext.length())));
         newKey.setKeyHash(sha256(newPlaintext));
@@ -305,6 +306,56 @@ public class OpenApiKeyService {
         result.put("graceHours", hours);
         result.put("graceExpiresAt", graceExpiresAt);
         return result;
+    }
+
+    /** 平台托管凭证（分享链接）当前绑定的导航起点；没有绑定时为 null */
+    @Transactional(readOnly = true)
+    public String managedNavigationDevice(String keyId) {
+        return keyId == null ? null : keyRepository.findById(keyId).map(OpenApiKey::getNavigationDeviceId).orElse(null);
+    }
+
+    /**
+     * 给平台托管凭证（分享链接）绑定或解除导航起点：空字符串解除。规则与 {@link #bindNavigation} 相同，
+     * 只有超级管理员可以设置；权限和链接归属由调用方（分享链接服务）先校验。
+     */
+    @Transactional
+    public void setManagedNavigationDevice(String keyId, String device, CurrentActor actor) {
+        if (actor == null || !actor.isSuperAdmin()) throw new IllegalStateException("仅超级管理员可绑定导航起点");
+        OpenApiKey key = keyRepository.findById(keyId).orElseThrow(() -> new IllegalArgumentException("分享链接的内部凭证不存在"));
+        if (key.getManagedBy() == null) throw new IllegalArgumentException("只能设置平台托管的凭证");
+        String value = device == null ? "" : device.strip();
+        if (!value.isEmpty() && !value.matches("[A-Za-z0-9_-]{1,64}"))
+            throw new IllegalArgumentException("起点限 1 至 64 位字母、数字、下划线或短横线");
+        key.setNavigationDeviceId(value.isEmpty() ? null : value);
+        keyRepository.save(key);
+        auditRecorder.record("key.navigation", "API_KEY", keyId, "SUCCESS", null, "MEDIUM",
+                value.isEmpty() ? "分享链接解除导航绑定" : "分享链接导航起点 " + value);
+    }
+
+    /** 重置分享链接时把原来的导航起点复制到新的托管凭证上 */
+    @Transactional
+    public void copyManagedNavigationDevice(String keyId, String device) {
+        keyRepository.findById(keyId).filter(k -> k.getManagedBy() != null).ifPresent(k -> {
+            k.setNavigationDeviceId(device);
+            keyRepository.save(k);
+        });
+    }
+
+    @Transactional
+    public OpenApiKey bindNavigation(String id, String device, CurrentActor actor) {
+        if (actor == null || !actor.isSuperAdmin()) throw new IllegalStateException("仅超级管理员可绑定导航起点");
+        OpenApiKey key = requireOwned(id, actor);
+        if (!"ACTIVE".equals(key.getStatus()) || !key.getScopes().contains("chat"))
+            throw new IllegalArgumentException("请选择有效的对话凭证");
+        if (device == null) throw new IllegalArgumentException("缺少 deviceId，解绑时请传空字符串");
+        String value = device.strip();
+        if (!value.isEmpty() && !value.matches("[A-Za-z0-9_-]{1,64}"))
+            throw new IllegalArgumentException("起点限 1 至 64 位字母、数字、下划线或短横线");
+        key.setNavigationDeviceId(value.isEmpty() ? null : value);
+        OpenApiKey saved = keyRepository.save(key);
+        auditRecorder.record("key.navigation", "API_KEY", id, "SUCCESS", null, "MEDIUM",
+                value.isEmpty() ? "解除导航绑定" : "导航起点 " + value);
+        return saved;
     }
 
     @Transactional
@@ -389,6 +440,7 @@ public class OpenApiKeyService {
         map.put("ownerUsername", ownerNameResolver.username(key.getOwnerId()));
         map.put("createdBy", key.getCreatedBy());
         map.put("name", key.getName());
+        map.put("navigationDeviceId", key.getNavigationDeviceId());
         map.put("keyPrefix", key.getKeyPrefix());
         map.put("scopes", key.getScopes());
         map.put("agentScope", key.getAgentScope());

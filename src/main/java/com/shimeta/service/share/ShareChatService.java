@@ -119,9 +119,45 @@ public class ShareChatService {
             item.put("role", m.getRole());
             item.put("content", m.getContent());
             item.put("createdAt", m.getCreatedAt());
+            putAttachments(item, m.getAttachmentsJson());
             result.add(item);
         }
         return result;
+    }
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper ATTACHMENT_MAPPER =
+            new com.fasterxml.jackson.databind.ObjectMapper();
+
+    /** 还原回答附带的图片、视频和导航地图，字段与流式 message_end 一致（navigation 用下划线写法） */
+    static void putAttachments(Map<String, Object> item, String json) {
+        if (json == null || json.isBlank()) {
+            return;
+        }
+        try {
+            var root = ATTACHMENT_MAPPER.readTree(json);
+            List<String> images = new ArrayList<>();
+            root.path("images").forEach(n -> images.add(n.asText()));
+            List<String> videos = new ArrayList<>();
+            root.path("videos").forEach(n -> videos.add(n.asText()));
+            if (!images.isEmpty()) {
+                item.put("images", images);
+            }
+            if (!videos.isEmpty()) {
+                item.put("videos", videos);
+            }
+            var nav = root.path("navigation");
+            if (nav.isObject() && nav.hasNonNull("mapUrl")) {
+                Map<String, Object> n = new LinkedHashMap<>();
+                n.put("device_id", nav.path("deviceId").asText());
+                n.put("poi_id", nav.path("poiId").asText());
+                n.put("destination", nav.path("destination").asText());
+                n.put("summary", nav.path("summary").asText());
+                n.put("map_url", nav.path("mapUrl").asText());
+                item.put("navigation", n);
+            }
+        } catch (Exception ignored) {
+            // 附件解析失败时只显示文字
+        }
     }
 
     /**

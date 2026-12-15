@@ -94,6 +94,48 @@ class OpenChatTerminalControlTest {
         return ((java.util.Map<?, ?>) ((com.shimeta.model.ApiResponse<?>) body).getData()).get("code");
     }
 
+    @Test
+    void navigationIsBoundToTheKeyAndNotSelectedByTheRequest() throws Exception {
+        var req = new ObjectMapper().readValue("""
+                {"agent_id":"a1","message":"带我去书店","stream":false,"device_id":"D01"}
+                """, OpenApiChatRequest.class);
+        assertThat(code(service.chat(req, null))).isEqualTo("navigation_device_mismatch");
+        OpenApiContext.get().getKey().setNavigationDeviceId("D02");
+        assertThat(code(service.chat(req, null))).isEqualTo("navigation_device_mismatch");
+        req.setDeviceId(null);
+        req.setConversationId("foreign");
+        assertThat(code(service.chat(req, null))).isEqualTo("navigation_session_mismatch");
+        req.setConversationId("");
+        when(terminal.reserveChatCall(client)).thenReturn(granted());
+        var answer = new ChatResponse("a1", "agent", "路线", 10L, "m", 5);
+        answer.setNavigation(new com.shimeta.mcp.NavigationTurn.MapCard("D02","S1","书店","步行","http://nav/map"));
+        when(aiChatService.chat(any())).thenReturn(answer);
+        var response = (ResponseEntity<?>) service.chat(req, null);
+        var data = (java.util.Map<?,?>) ((com.shimeta.model.ApiResponse<?>) response.getBody()).getData();
+        assertThat(((java.util.Map<?,?>) data.get("navigation")).get("device_id")).isEqualTo("D02");
+        var captor = org.mockito.ArgumentCaptor.forClass(ChatRequest.class);
+        verify(aiChatService).chat(captor.capture());
+        assertThat(captor.getValue().getNavigationBinding().device()).isEqualTo("D02");
+        assertThat(captor.getValue().getNavigationBinding().session()).hasSize(64);
+        var blocked = new java.util.HashMap<String,Object>();
+        OpenChatService.addNavigation(blocked, answer, true);
+        assertThat(blocked).isEmpty();
+    }
+
+    @Test
+    void shareLinkKeepsPlatformAccountWhenNavigating() {
+        OpenApiContext.get().getKey().setNavigationDeviceId("D02");
+        OpenApiContext.get().getKey().setManagedBy(OpenApiKeyService.MANAGED_BY_SHARE_LINK);
+        when(terminal.reserveChatCall(client)).thenReturn(granted());
+        when(aiChatService.chat(any())).thenReturn(new ChatResponse("a1", "agent", "路线", 10L, "m", 5));
+        var req = request("带我去书店");
+        req.setEndUser("share:link1:visitor1");
+        service.chat(req, null);
+        var captor = org.mockito.ArgumentCaptor.forClass(ChatRequest.class);
+        verify(aiChatService).chat(captor.capture());
+        assertThat(captor.getValue().getAccount()).isEqualTo("share:link1:visitor1");
+        assertThat(captor.getValue().getNavigationBinding().device()).isEqualTo("D02");
+    }
     private TerminalControlService.CallReservation granted() {
         return new TerminalControlService.CallReservation(true, null, java.time.LocalDate.now(), client);
     }

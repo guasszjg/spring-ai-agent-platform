@@ -25,6 +25,21 @@ class OpenApiKeyManagedTest {
     private final OpenApiKeyService service = new OpenApiKeyService(repo, mock(UserRepository.class),
             mock(AgentRepository.class), mock(AuditRecorder.class), mock(OwnerNameResolver.class));
 
+    @Test
+    void onlyAdminCanBindValidOriginsAndUnbind() {
+        var k = key("k1", null);
+        k.setScopes(List.of("chat"));
+        var admin = new CurrentActor("u1", "admin", UserRole.SUPER_ADMIN);
+        when(repo.findById("k1")).thenReturn(Optional.of(k));
+        when(repo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        assertThatThrownBy(() -> service.bindNavigation("k1", "D01", new CurrentActor("u1", "d", UserRole.DEVELOPER)))
+                .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> service.bindNavigation("k1", "D01&poi=x", admin))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(service.bindNavigation("k1", "D01", admin).getNavigationDeviceId()).isEqualTo("D01");
+        assertThat(service.bindNavigation("k1", "", admin).getNavigationDeviceId()).isNull();
+    }
+
     private static OpenApiKey key(String id, String managedBy) {
         OpenApiKey k = new OpenApiKey();
         k.setId(id);

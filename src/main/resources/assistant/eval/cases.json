@@ -7695,5 +7695,27 @@
       ]
     },
     "referenceAnswer": "FAQ 优先直答的设置是草稿，修改后只在调试页生效（显示「未发布 · 仅调试生效」），需要点「发布上线」后开放接口和分享链接才按新设置执行。"
+  },
+  {
+    "id": "share-link-media-map",
+    "category": "使用问答",
+    "capabilityId": "agent.share_link.create",
+    "variant": "paraphrase",
+    "role": "DEVELOPER",
+    "question": "分享链接的 Web 页面能显示 FAQ 图片视频和导航地图吗？",
+    "expect": {
+      "toolsAny": [
+        "search_platform_docs"
+      ],
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "导航起点",
+        "路线图"
+      ]
+    },
+    "referenceAnswer": "可以。分享页和调试页一样显示 FAQ 图片、视频和导航路线图，但不显示 FAQ 直答、工具调用等调试信息，历史会话也会还原。路线图需要智能体接商场导航 MCP，并由超级管理员在链接的「导航起点」填写设备 ID，不填的链接不能导航。"
   }
 ]

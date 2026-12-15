@@ -33,6 +33,17 @@ public class AgentConversationMessage {
     private Integer tokensUsed;
     @Column(name = "trace_json", columnDefinition = "TEXT")
     private String traceJson;
+    /** 回答附带的图片、视频和导航地图（JSON：{"images":[],"videos":[],"navigation":{}}），没有附件时为空 */
+    @Column(name = "attachments_json", columnDefinition = "TEXT")
+    private String attachmentsJson;
+
+    public String getAttachmentsJson() {
+        return attachmentsJson;
+    }
+
+    public void setAttachmentsJson(String attachmentsJson) {
+        this.attachmentsJson = attachmentsJson;
+    }
     private LocalDateTime createdAt;
 
     public AgentConversationMessage() {

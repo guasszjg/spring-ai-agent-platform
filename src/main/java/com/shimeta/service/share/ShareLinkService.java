@@ -104,8 +104,16 @@ public class ShareLinkService {
             String title,
             String welcomeMessage,
             List<String> exampleQuestions,
-            Boolean showRecordNotice
+            Boolean showRecordNotice,
+            String navigationDeviceId
     ) {
+        /** 兼容不带导航起点的旧调用 */
+        public LinkRequest(String name, String accessMode, String accessCode, Integer expiresInDays, LocalDateTime expiresAt,
+                           Integer maxMessages, Long maxTokens, Integer maxVisitors, Integer visitorRpm, String title,
+                           String welcomeMessage, List<String> exampleQuestions, Boolean showRecordNotice) {
+            this(name, accessMode, accessCode, expiresInDays, expiresAt, maxMessages, maxTokens, maxVisitors, visitorRpm,
+                    title, welcomeMessage, exampleQuestions, showRecordNotice, null);
+        }
     }
 
     // ==================== 查询 ====================
@@ -250,6 +258,9 @@ public class ShareLinkService {
         link.setStatus(AgentShareLink.STATUS_ACTIVE);
         link.setCreatedBy(actor.getUserId());
         link.setApiKeyId(issueKey(agent, link, actor).getId());
+        if (request.navigationDeviceId() != null && !request.navigationDeviceId().isBlank()) {
+            keyService.setManagedNavigationDevice(link.getApiKeyId(), request.navigationDeviceId(), actor);
+        }
         link = linkRepository.save(link);
         auditRecorder.record("share_link.create", "SHARE_LINK", link.getId(), "SUCCESS", null, "MEDIUM",
                 "agent=" + agentId + " mode=" + mode + " expiresAt=" + link.getExpiresAt());
@@ -311,6 +322,14 @@ public class ShareLinkService {
             link.setVisitorRpm(validRpm(request.visitorRpm()));
         }
         applyDisplay(link, request);
+        if (request.navigationDeviceId() != null) {
+            String before = keyService.managedNavigationDevice(link.getApiKeyId());
+            String after = request.navigationDeviceId().strip();
+            if (!after.equals(before == null ? "" : before)) {
+                keyService.setManagedNavigationDevice(link.getApiKeyId(), after, actor);
+                changes.add("navigation=" + (after.isEmpty() ? "none" : after));
+            }
+        }
         link = linkRepository.save(link);
         auditRecorder.record("share_link.update", "SHARE_LINK", link.getId(), "SUCCESS", null, "LOW",
                 changes.isEmpty() ? "display" : String.join(" ", changes));
@@ -336,9 +355,14 @@ public class ShareLinkService {
     public Map<String, Object> reset(String agentId, String linkId, CurrentActor actor) {
         Agent agent = requireManageable(agentId, actor);
         AgentShareLink link = requireLink(agentId, linkId);
+        String device = keyService.managedNavigationDevice(link.getApiKeyId());
         keyService.revokeManaged(link.getApiKeyId());
         link.setCode(newUniqueCode());
         link.setApiKeyId(issueKey(agent, link, actor).getId());
+        if (device != null) {
+            // 重置只换地址和凭证，导航起点沿用；内部凭证换了，直接复制，不再要求超管
+            keyService.copyManagedNavigationDevice(link.getApiKeyId(), device);
+        }
         visitorRepository.revokeTokens(link.getId());
         link = linkRepository.save(link);
         auditRecorder.record("share_link.reset", "SHARE_LINK", link.getId(), "SUCCESS", null, "HIGH", null);
@@ -430,6 +454,7 @@ public class ShareLinkService {
         v.put("welcomeMessage", link.getWelcomeMessage());
         v.put("exampleQuestions", link.getExampleQuestions() == null ? List.of() : link.getExampleQuestions());
         v.put("showRecordNotice", !Boolean.FALSE.equals(link.getShowRecordNotice()));
+        v.put("navigationDeviceId", keyService.managedNavigationDevice(link.getApiKeyId()));
         v.put("status", link.getStatus());
         v.put("state", effectiveState(link, agent, publicEnabled, now));
         v.put("messageCount", link.getMessageCount());

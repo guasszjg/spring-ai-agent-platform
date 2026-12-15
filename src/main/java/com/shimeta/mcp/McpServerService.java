@@ -352,7 +352,9 @@ public class McpServerService implements McpToolInvoker {
             return FAILURE_PREFIX + "工具参数不是合法的 JSON 对象";
         }
         try {
-            return clientManager.callTool(server, spec.toolName(), arguments, spec.writeOperation());
+            if (!NavigationTurn.permitted(spec.toolName())) return FAILURE_PREFIX + "未授权导航工具";
+            return clientManager.callTool(server, spec.toolName(),
+                    NavigationTurn.arguments(spec.toolName(), arguments), spec.writeOperation());
         } catch (Exception e) {
             String reason = McpClientManager.describeError(e);
             log.warn("MCP tool [{}] on server [{}] failed: {}", spec.toolName(), server.getName(), reason);

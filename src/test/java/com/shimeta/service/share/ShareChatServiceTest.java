@@ -45,6 +45,22 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class ShareChatServiceTest {
+    @org.junit.jupiter.api.Test
+    @SuppressWarnings("unchecked")
+    void restoresReplyAttachmentsInVisitorHistory() {
+        java.util.Map<String, Object> item = new java.util.LinkedHashMap<>();
+        ShareChatService.putAttachments(item, "{\"images\":[\"/uploads/knowledge/a.png\"],\"videos\":[\"/v.mp4\"],"
+                + "\"navigation\":{\"deviceId\":\"D1\",\"poiId\":\"P1\",\"destination\":\"书店\",\"summary\":\"步行 2 分钟\",\"mapUrl\":\"http://nav/api/svg?device=D1&poi=P1\"}}");
+        org.assertj.core.api.Assertions.assertThat(item.get("images")).isEqualTo(java.util.List.of("/uploads/knowledge/a.png"));
+        org.assertj.core.api.Assertions.assertThat(item.get("videos")).isEqualTo(java.util.List.of("/v.mp4"));
+        org.assertj.core.api.Assertions.assertThat((java.util.Map<String, Object>) item.get("navigation"))
+                .containsEntry("map_url", "http://nav/api/svg?device=D1&poi=P1").containsEntry("destination", "书店");
+        java.util.Map<String, Object> plain = new java.util.LinkedHashMap<>();
+        ShareChatService.putAttachments(plain, null);
+        ShareChatService.putAttachments(plain, "not json");
+        org.assertj.core.api.Assertions.assertThat(plain).isEmpty();
+    }
+
 
     private final ShareAccessService access = mock(ShareAccessService.class);
     private final OpenChatService openChat = mock(OpenChatService.class);

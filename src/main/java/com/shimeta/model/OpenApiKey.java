@@ -117,6 +117,12 @@ public class OpenApiKey {
         updatedAt = LocalDateTime.now();
     }
 
+    @Column(name = "navigation_device_id", length = 64)
+    private String navigationDeviceId;
+
+    public String getNavigationDeviceId() { return navigationDeviceId; }
+    public void setNavigationDeviceId(String value) { navigationDeviceId = value; }
+
     public String getId() { return id; }
     public void setId(String id) { this.id = id; }
     public String getOwnerId() { return ownerId; }

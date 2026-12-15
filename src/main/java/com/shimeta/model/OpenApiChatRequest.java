@@ -28,6 +28,13 @@ public class OpenApiChatRequest {
 
     private String user;
 
+    @JsonProperty("device_id")
+    @JsonAlias("deviceId")
+    private String deviceId;
+
+    public String getDeviceId() { return deviceId; }
+    public void setDeviceId(String value) { deviceId = value; }
+
     @JsonProperty("inputs")
     @JsonAlias({"variables"})
     private java.util.Map<String, Object> inputs;
