@@ -246,6 +246,13 @@ public class PromptVariable {
                     String display = def.getLabel() != null && !def.getLabel().isBlank() ? def.getLabel() : k;
                     throw new IllegalArgumentException("缺少必填变量「" + display + "」(" + k + ")");
                 }
+                // 下拉变量只接受选项里的值（默认值同样要在选项里才生效）
+                if (!val.isEmpty() && enforceRequired && TYPE_SELECT.equals(def.getType())
+                        && def.getOptions() != null && !def.getOptions().isEmpty()
+                        && !def.getOptions().stream().map(o -> o == null ? "" : o.trim()).toList().contains(val)) {
+                    String display = def.getLabel() != null && !def.getLabel().isBlank() ? def.getLabel() : k;
+                    throw new IllegalArgumentException("变量「" + display + "」(" + k + ") 的值不在可选项中：" + val);
+                }
                 resolved.put(k, val);
             }
         }

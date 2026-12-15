@@ -352,9 +352,15 @@ public class McpServerService implements McpToolInvoker {
             return FAILURE_PREFIX + "工具参数不是合法的 JSON 对象";
         }
         try {
-            if (!NavigationTurn.permitted(spec.toolName())) return FAILURE_PREFIX + "未授权导航工具";
+            boolean deviceBound = com.shimeta.tool.ToolParamTurn.isBound(spec.functionName(), "device_id");
+            if (!NavigationTurn.permitted(spec.toolName(), deviceBound)) return FAILURE_PREFIX + "未授权导航工具";
+            try {
+                arguments = com.shimeta.tool.ToolParamTurn.inject(spec.functionName(), spec.inputSchema(), arguments);
+            } catch (IllegalArgumentException e) {
+                return FAILURE_PREFIX + e.getMessage();
+            }
             return clientManager.callTool(server, spec.toolName(),
-                    NavigationTurn.arguments(spec.toolName(), arguments), spec.writeOperation());
+                    NavigationTurn.arguments(spec.toolName(), arguments, deviceBound), spec.writeOperation());
         } catch (Exception e) {
             String reason = McpClientManager.describeError(e);
             log.warn("MCP tool [{}] on server [{}] failed: {}", spec.toolName(), server.getName(), reason);

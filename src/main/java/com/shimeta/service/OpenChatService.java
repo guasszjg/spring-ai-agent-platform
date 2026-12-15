@@ -277,14 +277,18 @@ public class OpenChatService {
                 && !request.getDeviceId().strip().equals(device)) {
             return error(HttpStatus.FORBIDDEN, "navigation_device_mismatch", "导航起点与当前凭证绑定不一致");
         }
-        if (device == null) {
+        // 凭证没绑定起点时，智能体可以把工具的 device_id 绑定到变量（inputs 传入），同样需要按调用方隔离的会话
+        boolean deviceFromVariable = device == null && com.shimeta.tool.ToolParamTurn.parse(agent.getToolsConfig())
+                .values().stream().anyMatch(m -> m.containsKey("device_id"));
+        if (device == null && !deviceFromVariable) {
             chatReq.setNavigationBinding(new com.shimeta.mcp.NavigationTurn.Binding(null, null));
             if (endUser.startsWith("nav:")) endUser = "user:" + endUser;
         } else {
             // A client-provided user string is not a credential. Scope history and MCP state separately.
             // 分享链接的 user 由平台按访客生成（share:{链接}:{访客}），可以信任，原样保留，访客历史才能找回
             if (!OpenApiKeyService.MANAGED_BY_SHARE_LINK.equals(ctx.getKey().getManagedBy())) {
-                endUser = "nav:" + OpenApiKeyService.sha256(ctx.getKey().getId() + ":" + device + ":" + endUser);
+                endUser = "nav:" + OpenApiKeyService.sha256(ctx.getKey().getId() + ":"
+                        + (device != null ? device : "var") + ":" + endUser);
             }
             String conversation = request.getConversationId();
             if (conversation == null || conversation.isBlank()) {

@@ -216,6 +216,17 @@ public class ChatRequest {
         this.skillIdsDraft = skillIdsDraft;
     }
 
+    /** 调试页工具草稿里的参数绑定：函数名 → (参数 → 变量名)；为空时用已发布的 tools_config */
+    private java.util.Map<String, java.util.Map<String, String>> toolParamBindingsDraft;
+
+    public java.util.Map<String, java.util.Map<String, String>> getToolParamBindingsDraft() {
+        return toolParamBindingsDraft;
+    }
+
+    public void setToolParamBindingsDraft(java.util.Map<String, java.util.Map<String, String>> toolParamBindingsDraft) {
+        this.toolParamBindingsDraft = toolParamBindingsDraft;
+    }
+
     public List<PromptVariable> getPromptVariablesDraft() {
         return promptVariablesDraft;
     }

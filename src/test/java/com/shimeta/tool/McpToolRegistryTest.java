@@ -75,6 +75,17 @@ class McpToolRegistryTest {
     }
 
     @Test
+    @DisplayName("参数绑定变量后不发给模型，对话结束清理绑定")
+    @SuppressWarnings("unchecked")
+    void boundParamHiddenFromModel() {
+        ToolParamTurn.begin(Map.of("mcp_amap__maps_weather", Map.of("city", "city_var")), Map.of("city_var", "深圳"));
+        var fn = (Map<String, Object>) registry.getToolDefinitions(List.of("mcp_amap__maps_weather")).get(0).get("function");
+        assertThat((Map<String, Object>) ((Map<String, Object>) fn.get("parameters")).get("properties")).isEmpty();
+        registry.clearCurrentContext();
+        assertThat(ToolParamTurn.isBound("mcp_amap__maps_weather", "city")).isFalse();
+    }
+
+    @Test
     @DisplayName("对话结束清理后不再能调用")
     void clearedContext() {
         registry.clearCurrentContext();

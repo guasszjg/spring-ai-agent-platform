@@ -7716,6 +7716,29 @@
         "路线图"
       ]
     },
-    "referenceAnswer": "可以。分享页和调试页一样显示 FAQ 图片、视频和导航路线图，但不显示 FAQ 直答、工具调用等调试信息，历史会话也会还原。路线图需要智能体接商场导航 MCP，并由超级管理员在链接的「导航起点」填写设备 ID，不填的链接不能导航。"
+    "referenceAnswer": "可以。分享页和调试页一样显示 FAQ 图片、视频和导航路线图，但不显示 FAQ 直答、工具调用等调试信息，历史会话也会还原。路线图需要智能体接商场导航 MCP，起点用链接的「导航起点」（超级管理员填写设备 ID）；链接没填时用智能体的起点变量，两者都没有时不能导航。"
+  },
+  {
+    "id": "tool-param-bind-variable",
+    "category": "使用问答",
+    "capabilityId": "agent.update.variables",
+    "variant": "paraphrase",
+    "role": "DEVELOPER",
+    "question": "广告机调用开放接口时怎么告诉导航工具从哪台设备出发？能不能用变量传 D01？",
+    "expect": {
+      "toolsAny": [
+        "search_platform_docs"
+      ],
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "nav_device",
+        "参数绑定变量",
+        "inputs"
+      ]
+    },
+    "referenceAnswer": "可以。给智能体加下拉变量 nav_device（D01～D08，必填），在调试页四个导航工具的「参数绑定变量」里把 device_id 绑定到 nav_device 并发布。客户端请求带 inputs: {\"nav_device\":\"D01\"}，平台直接填进工具，模型看不到也改不了。凭证或分享链接绑定了导航起点时以绑定为准。"
   }
 ]

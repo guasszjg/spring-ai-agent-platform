@@ -60,6 +60,17 @@ class PromptVariableTest {
     }
 
     @Test
+    void resolveInputsRejectsSelectValueOutsideOptions() {
+        PromptVariable nav = new PromptVariable("nav_device", "导航起点", "select", true, null, List.of("D01", "D02"), "");
+        assertEquals("D02", PromptVariable.resolveInputs(List.of(nav), Map.of("nav_device", "D02"), true).get("nav_device"));
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () ->
+                PromptVariable.resolveInputs(List.of(nav), Map.of("nav_device", "D09"), true));
+        assertTrue(ex.getMessage().contains("不在可选项中"));
+        // 非严格模式（渲染提示词）不拦截
+        assertEquals("D09", PromptVariable.resolveInputs(List.of(nav), Map.of("nav_device", "D09"), false).get("nav_device"));
+    }
+
+    @Test
     void renderTemplateIsSinglePassAndSafeAgainstNestedPlaceholders() {
         String template = "欢迎来到{{store_name}}，当前时间{{system_time}}，问题：{{input}}，未定义：{{unknown}}";
         String rendered = PromptVariable.renderTemplate(template, Map.of(

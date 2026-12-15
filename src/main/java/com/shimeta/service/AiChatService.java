@@ -177,6 +177,39 @@ public class AiChatService {
         this.compactionService = compactionService;
     }
 
+    /**
+     * 工具参数绑定变量：调试页用本窗口的工具草稿，其它调用用已发布的配置。
+     * 调试页没有凭证会话，起点等参数来自变量时按「智能体 + 账号 + 会话」生成 MCP 会话标识。
+     */
+    private void applyToolParamBindings(ChatRequest request, Agent agent,
+                                        List<com.shimeta.model.PromptVariable> variables) {
+        java.util.Map<String, java.util.Map<String, String>> bindings = request.getToolParamBindingsDraft() != null
+                ? com.shimeta.tool.ToolParamTurn.sanitizeAll(request.getToolParamBindingsDraft())
+                : com.shimeta.tool.ToolParamTurn.parse(agent.getToolsConfig());
+        if (bindings.isEmpty()) {
+            com.shimeta.tool.ToolParamTurn.clear();
+            return;
+        }
+        java.util.Map<String, String> inputs;
+        try {
+            inputs = com.shimeta.model.PromptVariable.resolveInputs(variables, request.getInputs(), false);
+        } catch (IllegalArgumentException e) {
+            inputs = java.util.Map.of();
+        }
+        com.shimeta.tool.ToolParamTurn.begin(bindings, inputs);
+        if (request.getNavigationBinding() == null) {
+            String conversation = request.getConversationId();
+            if (conversation == null || conversation.isBlank()) {
+                if (request.getNewConversationId() == null) {
+                    request.setNewConversationId(AgentConversationService.newConversationId());
+                }
+                conversation = request.getNewConversationId();
+            }
+            com.shimeta.mcp.NavigationTurn.consoleSession(OpenApiKeyService.sha256(
+                    "console:" + agent.getId() + ":" + request.getAccount() + ":" + conversation.trim()));
+        }
+    }
+
     public ChatResponse chat(ChatRequest request, StreamSink sink) {
         long startTime = System.currentTimeMillis();
         RETRIEVED_FAQ_IMAGES.remove();
@@ -203,6 +236,7 @@ public class AiChatService {
                 return result;
             }
         } finally {
+            com.shimeta.tool.ToolParamTurn.clear();
             if (ownTrace) {
                 ChatTraceContext.clear();
             }
@@ -312,6 +346,7 @@ public class AiChatService {
                 && request.getEnabledTools().stream().anyMatch(AiChatService::isMcpToolName)) {
             toolRegistry.setMcpTools(mcpServerService.runtimeSpecs());
         }
+        applyToolParamBindings(request, agent, effectivePromptVariables);
         List<java.util.Map<String, Object>> tools = toolRegistry.getToolDefinitions(request.getEnabledTools());
         // 关联了技能：系统提示里列出技能目录，再加一个 load_skill 工具让模型按需读取完整步骤
         com.shimeta.skill.SkillSession skillSession = null;

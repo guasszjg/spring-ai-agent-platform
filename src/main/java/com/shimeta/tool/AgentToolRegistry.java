@@ -200,6 +200,7 @@ public class AgentToolRegistry {
         currentMcpTools.remove();
         currentSkills.remove();
         currentKnowledge.remove();
+        ToolParamTurn.clear();
     }
 
     public List<Map<String, Object>> getToolDefinitions(List<String> enabledToolNames) {
@@ -339,8 +340,11 @@ public class AgentToolRegistry {
                 Map<String, Object> fn = new LinkedHashMap<>();
                 fn.put("name", spec.functionName());
                 fn.put("description", description.length() > 1024 ? description.substring(0, 1024) : description);
-                if (!com.shimeta.mcp.NavigationTurn.permitted(spec.toolName())) continue;
-                fn.put("parameters", com.shimeta.mcp.NavigationTurn.parameters(spec));
+                if (!com.shimeta.mcp.NavigationTurn.permitted(spec.toolName(),
+                        ToolParamTurn.isBound(spec.functionName(), "device_id"))) continue;
+                // 绑定到变量的参数由平台填写，不让模型看到
+                fn.put("parameters", ToolParamTurn.hide(spec.functionName(),
+                        com.shimeta.mcp.NavigationTurn.parameters(spec)));
                 Map<String, Object> tool = new LinkedHashMap<>();
                 tool.put("type", "function");
                 tool.put("function", fn);
