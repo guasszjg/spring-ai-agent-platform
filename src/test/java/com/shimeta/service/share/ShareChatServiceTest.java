@@ -157,6 +157,26 @@ class ShareChatServiceTest {
     }
 
     @Test
+    @DisplayName("链接固定的变量不给访客看，发消息时覆盖访客传的同名变量")
+    void fixedInputsHiddenAndEnforced() {
+        var session = access.authenticate("code-1", "tok");
+        session.agent().setPromptVariables(List.of(
+                new com.shimeta.model.PromptVariable("nav_device", "导航起点", "select", true, null, List.of("D01", "D08"), ""),
+                new com.shimeta.model.PromptVariable("lang", "语言", "text", false, "", null, "")));
+        link.setFixedInputs("{\"nav_device\":\"D08\"}");
+
+        List<?> vars = (List<?>) service.config("code-1", "tok").get("variables");
+        assertThat(vars).hasSize(1);
+        assertThat(((com.shimeta.model.PromptVariable) vars.get(0)).getKey()).isEqualTo("lang");
+
+        when(openChat.chat(any(), any(), any())).thenReturn(new SseEmitter());
+        service.send("code-1", "tok", "去书店", null, Map.of("nav_device", "D01", "lang", "en"), new MockHttpServletRequest());
+        ArgumentCaptor<OpenApiChatRequest> req = ArgumentCaptor.forClass(OpenApiChatRequest.class);
+        verify(openChat).chat(req.capture(), any(), any());
+        assertThat(req.getValue().getInputs()).containsEntry("nav_device", "D08").containsEntry("lang", "en");
+    }
+
+    @Test
     @DisplayName("对话次数用完：链接失效，不调用模型")
     void exhaustedLinkIsRejected() {
         when(linkRepository.reserveMessage(eq("L1"), any())).thenReturn(0);

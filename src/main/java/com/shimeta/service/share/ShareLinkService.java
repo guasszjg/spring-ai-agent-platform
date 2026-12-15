@@ -105,14 +105,77 @@ public class ShareLinkService {
             String welcomeMessage,
             List<String> exampleQuestions,
             Boolean showRecordNotice,
-            String navigationDeviceId
+            /** 旧版本的导航起点，界面已不再提供，保留兼容 */
+            String navigationDeviceId,
+            /** 固定变量值：变量名 → 值。为空表示不改；空对象表示清空 */
+            Map<String, String> fixedInputs
     ) {
         /** 兼容不带导航起点的旧调用 */
         public LinkRequest(String name, String accessMode, String accessCode, Integer expiresInDays, LocalDateTime expiresAt,
                            Integer maxMessages, Long maxTokens, Integer maxVisitors, Integer visitorRpm, String title,
                            String welcomeMessage, List<String> exampleQuestions, Boolean showRecordNotice) {
             this(name, accessMode, accessCode, expiresInDays, expiresAt, maxMessages, maxTokens, maxVisitors, visitorRpm,
-                    title, welcomeMessage, exampleQuestions, showRecordNotice, null);
+                    title, welcomeMessage, exampleQuestions, showRecordNotice, null, null);
+        }
+
+        public LinkRequest(String name, String accessMode, String accessCode, Integer expiresInDays, LocalDateTime expiresAt,
+                           Integer maxMessages, Long maxTokens, Integer maxVisitors, Integer visitorRpm, String title,
+                           String welcomeMessage, List<String> exampleQuestions, Boolean showRecordNotice,
+                           String navigationDeviceId) {
+            this(name, accessMode, accessCode, expiresInDays, expiresAt, maxMessages, maxTokens, maxVisitors, visitorRpm,
+                    title, welcomeMessage, exampleQuestions, showRecordNotice, navigationDeviceId, null);
+        }
+    }
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
+    static final int MAX_FIXED_INPUTS = 20;
+
+    /** 读出链接的固定变量值；没有或格式损坏时返回空 */
+    public static Map<String, String> fixedInputsOf(AgentShareLink link) {
+        Map<String, String> result = new LinkedHashMap<>();
+        if (link == null || link.getFixedInputs() == null || link.getFixedInputs().isBlank()) {
+            return result;
+        }
+        try {
+            JSON.readTree(link.getFixedInputs()).fields()
+                    .forEachRemaining(e -> result.put(e.getKey(), e.getValue().asText("")));
+        } catch (Exception ignored) {
+            // 损坏时视为没有固定值
+        }
+        return result;
+    }
+
+    /** 只保留智能体定义过的变量、非空值；下拉变量的值必须在选项里 */
+    static String fixedInputsJson(Agent agent, Map<String, String> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return null;
+        }
+        Map<String, com.shimeta.model.PromptVariable> defined = new LinkedHashMap<>();
+        if (agent.getPromptVariables() != null) {
+            agent.getPromptVariables().forEach(v -> { if (v != null && v.getKey() != null) defined.put(v.getKey(), v); });
+        }
+        Map<String, String> clean = new LinkedHashMap<>();
+        raw.forEach((key, value) -> {
+            if (key == null || value == null || value.isBlank() || clean.size() >= MAX_FIXED_INPUTS) return;
+            com.shimeta.model.PromptVariable def = defined.get(key.trim());
+            if (def == null) return;
+            String v = value.trim();
+            if (v.length() > com.shimeta.model.PromptVariable.MAX_INPUT_VALUE_LENGTH) {
+                throw new IllegalArgumentException("变量「" + key + "」的值太长");
+            }
+            if (com.shimeta.model.PromptVariable.TYPE_SELECT.equals(def.getType()) && def.getOptions() != null
+                    && !def.getOptions().isEmpty() && !def.getOptions().contains(v)) {
+                throw new IllegalArgumentException("变量「" + key + "」的值不在可选项中：" + v);
+            }
+            clean.put(def.getKey(), v);
+        });
+        if (clean.isEmpty()) {
+            return null;
+        }
+        try {
+            return JSON.writeValueAsString(clean);
+        } catch (Exception e) {
+            throw new IllegalArgumentException("固定变量值格式不正确");
         }
     }
 
@@ -261,6 +324,7 @@ public class ShareLinkService {
         if (request.navigationDeviceId() != null && !request.navigationDeviceId().isBlank()) {
             keyService.setManagedNavigationDevice(link.getApiKeyId(), request.navigationDeviceId(), actor);
         }
+        link.setFixedInputs(fixedInputsJson(agent, request.fixedInputs()));
         link = linkRepository.save(link);
         auditRecorder.record("share_link.create", "SHARE_LINK", link.getId(), "SUCCESS", null, "MEDIUM",
                 "agent=" + agentId + " mode=" + mode + " expiresAt=" + link.getExpiresAt());
@@ -328,6 +392,13 @@ public class ShareLinkService {
             if (!after.equals(before == null ? "" : before)) {
                 keyService.setManagedNavigationDevice(link.getApiKeyId(), after, actor);
                 changes.add("navigation=" + (after.isEmpty() ? "none" : after));
+            }
+        }
+        if (request.fixedInputs() != null) {
+            String json = fixedInputsJson(agent, request.fixedInputs());
+            if (!java.util.Objects.equals(json, link.getFixedInputs())) {
+                link.setFixedInputs(json);
+                changes.add("fixedInputs=" + (json == null ? "none" : json));
             }
         }
         link = linkRepository.save(link);
@@ -455,6 +526,7 @@ public class ShareLinkService {
         v.put("exampleQuestions", link.getExampleQuestions() == null ? List.of() : link.getExampleQuestions());
         v.put("showRecordNotice", !Boolean.FALSE.equals(link.getShowRecordNotice()));
         v.put("navigationDeviceId", keyService.managedNavigationDevice(link.getApiKeyId()));
+        v.put("fixedInputs", fixedInputsOf(link));
         v.put("status", link.getStatus());
         v.put("state", effectiveState(link, agent, publicEnabled, now));
         v.put("messageCount", link.getMessageCount());

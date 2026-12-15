@@ -85,7 +85,10 @@ public class ShareChatService {
         v.put("title", displayTitle(link));
         v.put("welcomeMessage", link.getWelcomeMessage());
         v.put("exampleQuestions", link.getExampleQuestions() == null ? List.of() : link.getExampleQuestions());
-        v.put("variables", s.agent().getPromptVariables() == null ? List.of() : s.agent().getPromptVariables());
+        // 链接固定了值的变量不给访客看
+        Map<String, String> fixed = ShareLinkService.fixedInputsOf(link);
+        v.put("variables", s.agent().getPromptVariables() == null ? List.of()
+                : s.agent().getPromptVariables().stream().filter(p -> p != null && !fixed.containsKey(p.getKey())).toList());
         v.put("showRecordNotice", !Boolean.FALSE.equals(link.getShowRecordNotice()));
         v.put("visitorId", s.visitor().getId());
         v.put("tokenExpiresAt", s.visitor().getTokenExpiresAt());
@@ -206,7 +209,12 @@ public class ShareChatService {
         request.setMessage(text);
         request.setConversationId(convId);
         request.setEndUser(account);
-        request.setInputs(inputs);
+        // 链接的固定变量值覆盖访客传的同名变量
+        Map<String, String> fixed = ShareLinkService.fixedInputsOf(link);
+        Map<String, Object> merged = new LinkedHashMap<>();
+        if (inputs != null) merged.putAll(inputs);
+        merged.putAll(fixed);
+        request.setInputs(merged.isEmpty() ? inputs : merged);
         request.setResponseMode("streaming");
 
         OpenApiKey key = keyService.findUsableManaged(link.getApiKeyId()).orElseThrow(ShareAccessException::linkInvalid);

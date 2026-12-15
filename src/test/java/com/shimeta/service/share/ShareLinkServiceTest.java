@@ -99,6 +99,28 @@ class ShareLinkServiceTest {
         assertThat(service.toView(link, agent, false, null)).doesNotContainKey("accessCode");
     }
 
+    private static ShareLinkService.LinkRequest fixed(Map<String, String> inputs) {
+        return new ShareLinkService.LinkRequest("nav", null, null, null, null, null, null, null, null, null, null, null,
+                null, null, inputs);
+    }
+
+    @Test
+    @DisplayName("固定变量值：只保留已定义变量和非空值，下拉值须在选项里；修改时不传不改，传空对象清空")
+    void fixedInputs() {
+        agent.setPromptVariables(java.util.List.of(new com.shimeta.model.PromptVariable("nav_device", "导航起点", "select",
+                true, null, java.util.List.of("D01", "D02"), "")));
+        Map<String, Object> view = service.create("a1", fixed(Map.of("nav_device", "D02", "unknown", "x")), dev);
+        assertThat(view.get("fixedInputs")).isEqualTo(Map.of("nav_device", "D02"));
+        String linkId = (String) view.get("id");
+
+        assertThatThrownBy(() -> service.create("a1", fixed(Map.of("nav_device", "D09")), dev))
+                .hasMessageContaining("不在可选项中");
+        service.update("a1", linkId, named(null), dev);
+        assertThat(ShareLinkService.fixedInputsOf(saved.get(linkId))).containsEntry("nav_device", "D02");
+        service.update("a1", linkId, fixed(Map.of()), dev);
+        assertThat(ShareLinkService.fixedInputsOf(saved.get(linkId))).isEmpty();
+    }
+
     @Test
     @DisplayName("访问码加密保存，创建人可随时查看；旧链接没有密文时提示重设；改为公开后清掉")
     void accessCodeCanBeViewedLater() {

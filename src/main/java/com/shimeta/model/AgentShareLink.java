@@ -133,6 +133,13 @@ public class AgentShareLink {
     public void setWelcomeMessage(String welcomeMessage) { this.welcomeMessage = welcomeMessage; }
     public List<String> getExampleQuestions() { return exampleQuestions; }
     public void setExampleQuestions(List<String> exampleQuestions) { this.exampleQuestions = exampleQuestions; }
+    /** 固定变量值的 JSON 对象，访客不可见、不可改 */
+    @Column(name = "fixed_inputs", columnDefinition = "TEXT")
+    private String fixedInputs;
+
+    public String getFixedInputs() { return fixedInputs; }
+    public void setFixedInputs(String fixedInputs) { this.fixedInputs = fixedInputs; }
+
     public Boolean getShowRecordNotice() { return showRecordNotice; }
     public void setShowRecordNotice(Boolean showRecordNotice) { this.showRecordNotice = showRecordNotice; }
     public String getStatus() { return status; }
