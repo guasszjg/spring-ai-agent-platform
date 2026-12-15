@@ -257,7 +257,10 @@ public class ResourceAuthorizationService {
             return;
         }
         String ownerUserId = agent.getOwnerId();
-        boolean isSystemAgent = Boolean.TRUE.equals(agent.getIsSystem());
+        // 超级管理员本来就能使用所有知识库，他名下的智能体不需要额外授权（与绑定知识库时的权限一致）
+        boolean isSystemAgent = Boolean.TRUE.equals(agent.getIsSystem())
+                || (ownerUserId != null && userRepository.findById(ownerUserId)
+                        .map(u -> UserRole.fromRaw(u.getRole()) == UserRole.SUPER_ADMIN).orElse(false));
 
         for (String kbId : agent.getKnowledgeBaseIds()) {
             if (kbId == null || kbId.isBlank()) continue;

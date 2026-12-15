@@ -7740,5 +7740,49 @@
       ]
     },
     "referenceAnswer": "可以。给智能体加下拉变量 nav_device（D01～D08，必填），在调试页四个导航工具的「参数绑定变量」里把 device_id 绑定到 nav_device 并发布。客户端请求带 inputs: {\"nav_device\":\"D01\"}，平台直接填进工具，模型看不到也改不了。凭证或分享链接绑定了导航起点时以绑定为准。"
+  },
+  {
+    "id": "kb-grant-ui",
+    "category": "使用问答",
+    "capabilityId": "kb.grant",
+    "variant": "paraphrase",
+    "role": "DEVELOPER",
+    "question": "我的知识库怎么给别的同事用？他的智能体绑了我的库提示依赖检查失败",
+    "expect": {
+      "toolsAny": [
+        "search_platform_docs"
+      ],
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "授权",
+        "可使用"
+      ]
+    },
+    "referenceAnswer": "在知识库详情页右上角点「授权」，搜索同事的用户名，选「可使用」后点授权。对方智能体绑了你的库就能正常调用；撤销授权后会立即无法调用。"
+  },
+  {
+    "id": "kb-grant-revoke",
+    "category": "使用问答",
+    "capabilityId": "kb.grant",
+    "variant": "canonical",
+    "role": "DEVELOPER",
+    "question": "之前给别人开的知识库权限，怎么收回来？",
+    "expect": {
+      "toolsAny": [
+        "search_platform_docs"
+      ],
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "撤销",
+        "授权"
+      ]
+    },
+    "referenceAnswer": "打开知识库详情页，点右上角「授权」，在「已授权」列表里找到这个人点「撤销」。撤销后立即生效，对方绑了这个库的智能体会无法调用。"
   }
 ]
