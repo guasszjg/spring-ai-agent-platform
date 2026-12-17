@@ -232,6 +232,7 @@
     { "id": "kb.grant", "menu": "数据 › 自建知识库", "tabId": "knowledge", "action": "把知识库授权给其他成员（可使用 / 只可查看）、修改或撤销授权", "handling": "GUIDE", "roles": ["SUPER_ADMIN", "DEVELOPER"], "docAnchor": "知识库" },
     { "id": "kb.documents.chunking", "menu": "数据 › 自建知识库", "tabId": "knowledge", "action": "上传文档时自定义分块（父子/普通分块、大小、重叠、分块条件）并预览分块效果", "handling": "GUIDE", "roles": ["SUPER_ADMIN", "DEVELOPER"], "docAnchor": "知识库切分与检索参数" },
     { "id": "kb.documents.detail", "menu": "数据 › 自建知识库", "tabId": "knowledge", "action": "查看文档的分块与元数据、搜索分块、启停单个分块、导出分块、修改分块参数重新解析", "handling": "GUIDE", "roles": ["SUPER_ADMIN", "DEVELOPER", "VIEWER"], "docAnchor": "知识库切分与检索参数" },
+    { "id": "kb.qa.extract", "menu": "数据 › 自建知识库", "tabId": "knowledge", "action": "从文档提取问答对（后台调用大模型），在「问答对审核」编辑、通过或丢弃，通过后写入 FAQ", "handling": "GUIDE", "roles": ["SUPER_ADMIN", "DEVELOPER"], "docAnchor": "知识库切分与检索参数" },
     { "id": "kb.documents.upload", "menu": "数据 › 自建知识库", "tabId": "knowledge", "action": "上传文档文件到知识库（不支持在助手面板上传）", "handling": "GUIDE", "roles": ["SUPER_ADMIN", "DEVELOPER"], "docAnchor": "知识库/文档与 FAQ" },
     { "id": "kb.documents.formats", "menu": "数据 › 自建知识库", "tabId": "knowledge", "action": "了解支持上传的文件格式、15MB 与单批 5 个限制", "handling": "DOC", "roles": ["SUPER_ADMIN", "DEVELOPER", "VIEWER"], "docAnchor": "2. 知识库/2.2 支持的文件格式（自建知识库）" },
     { "id": "kb.documents.delete", "menu": "数据 › 自建知识库", "tabId": "knowledge", "action": "删除知识库中的文档", "handling": "WRITE", "risk": "D", "tool": "delete_resource", "roles": ["SUPER_ADMIN", "DEVELOPER"], "docAnchor": "知识库/文档与 FAQ" },

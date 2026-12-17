@@ -624,6 +624,56 @@ public class LlmGatewayService {
         }
     }
 
+    /** 后台任务（问答对提取等）调用一次模型的结果 */
+    public record Completion(String content, int promptTokens, int completionTokens, String providerName, String model) {
+    }
+
+    /** 后台任务用的通道：指定了就用指定的（须可选），否则用 AI 助手通道，再否则用平台默认通道 */
+    public record BackgroundRoute(LlmProvider provider, String model) {
+    }
+
+    @Transactional
+    public BackgroundRoute resolveBackgroundRoute(String providerId, String model) {
+        LlmProvider provider;
+        String usedModel = blankToNull(model);
+        if (providerId != null && !providerId.isBlank()) {
+            provider = providerRepository.findById(providerId)
+                    .orElseThrow(() -> new IllegalArgumentException("未找到该模型通道"));
+            if (!isSelectable(provider)) {
+                throw new IllegalArgumentException("模型通道「" + provider.getName() + "」" + unavailableReason(provider));
+            }
+        } else {
+            var assistant = resolveAssistantRoute().orElseThrow(() -> new IllegalArgumentException("没有可用的模型通道，请先在模型网关配置"));
+            provider = assistant.route().primary();
+            if (usedModel == null) {
+                usedModel = assistant.model();
+            }
+        }
+        final String wanted = usedModel == null ? "" : usedModel.trim();
+        if (wanted.isEmpty() || parseModels(provider).stream().noneMatch(m -> m.equalsIgnoreCase(wanted))) {
+            usedModel = provider.getDefaultModel();
+        } else {
+            usedModel = wanted;
+        }
+        return new BackgroundRoute(provider, usedModel);
+    }
+
+    /** 不带工具、不流式地调用一次模型 */
+    public Completion completeOnce(BackgroundRoute route, List<Map<String, Object>> messages, ChatGeneration generation,
+                                   int timeoutMs) {
+        LlmProvider provider = route.provider();
+        generation.setProviderProtocol(provider.getProtocol());
+        int timeout = Math.max(5000, Math.min(firstPositive(provider.getTimeoutMs(), timeoutMs), timeoutMs));
+        OpenAiCompatibleClient.ChatResult result = provider.getProtocol() == LlmProtocolType.CUSTOM_HTTP
+                ? customHttpClient.chat(provider, messages, generation, timeout)
+                : openAiClient.chatWithTools(provider.getBaseUrl(), decryptKey(provider), route.model(),
+                parseCustomHeaders(provider.getCustomConfig()), false, messages, List.of(), null, generation, timeout, 1);
+        if (result == null) {
+            throw new IllegalStateException("模型没有返回内容");
+        }
+        return new Completion(result.content(), result.promptTokens(), result.completionTokens(), provider.getName(), route.model());
+    }
+
     public String decryptKey(LlmProvider provider) {
         if (provider == null || provider.getApiKeyEncrypted() == null) {
             return null;

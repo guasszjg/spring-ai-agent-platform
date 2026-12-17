@@ -7870,5 +7870,48 @@
       ]
     },
     "referenceAnswer": "可以。进入文档详情，找到这个分块，关掉右上角的开关即停用，不再参与检索；重新解析或重建索引后会恢复为启用。"
+  },
+  {
+    "id": "kb-qa-extract",
+    "category": "使用问答",
+    "capabilityId": "kb.qa.extract",
+    "variant": "paraphrase",
+    "role": "DEVELOPER",
+    "question": "能不能让系统自动从文档里整理出 FAQ？",
+    "expect": {
+      "toolsAny": [
+        "search_platform_docs"
+      ],
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "提取问答对",
+        "审核"
+      ]
+    },
+    "referenceAnswer": "可以。在文档详情页点「提取问答对」，后台用大模型从每个父块整理问答，结果进「问答对审核」，确认通过后写入 FAQ。上传时也可以勾选自动提取。"
+  },
+  {
+    "id": "kb-qa-review",
+    "category": "使用问答",
+    "capabilityId": "kb.qa.extract",
+    "variant": "paraphrase",
+    "role": "DEVELOPER",
+    "question": "提取出来的问答在哪里确认？",
+    "expect": {
+      "toolsAny": [
+        "search_platform_docs"
+      ],
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "问答对审核"
+      ]
+    },
+    "referenceAnswer": "在知识库的「问答对审核」页签，可编辑、通过或丢弃，支持批量；已有同问题的 FAQ 可选择跳过或覆盖。"
   }
 ]

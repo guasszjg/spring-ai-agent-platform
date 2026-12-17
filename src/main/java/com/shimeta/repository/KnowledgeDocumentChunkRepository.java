@@ -96,6 +96,20 @@ public interface KnowledgeDocumentChunkRepository extends JpaRepository<Knowledg
             + "WHERE c.documentId IN :documentIds GROUP BY c.documentId")
     List<DocumentChunkCount> countByDocumentIds(@Param("documentIds") java.util.Collection<String> documentIds);
 
+    /** 问答对提取：按父块取原文（启用的切片），不加载向量 */
+    interface UnitRow {
+        Integer getChunkIndex();
+        String getParentChunkId();
+        String getParentContent();
+        String getContent();
+        String getContextTitle();
+    }
+
+    @Query("SELECT c.chunkIndex AS chunkIndex, c.parentChunkId AS parentChunkId, c.parentContent AS parentContent, "
+            + "c.content AS content, c.contextTitle AS contextTitle FROM KnowledgeDocumentChunk c "
+            + "WHERE c.documentId = :documentId AND c.enabled = TRUE ORDER BY c.chunkIndex ASC")
+    List<UnitRow> findUnitRowsByDocumentId(@Param("documentId") String documentId);
+
     @Modifying
     @Query("UPDATE KnowledgeDocumentChunk c SET c.enabled = :enabled WHERE c.id = :id AND c.documentId = :documentId")
     int updateEnabledById(@Param("id") String id, @Param("documentId") String documentId, @Param("enabled") boolean enabled);
