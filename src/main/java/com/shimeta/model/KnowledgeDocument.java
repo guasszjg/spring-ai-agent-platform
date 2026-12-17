@@ -69,6 +69,13 @@ public class KnowledgeDocument {
     @Column(name = "is_scanned")
     private Boolean isScanned = false;
 
+    /** 自定义分块设置（JSON），为空表示默认；重建索引时沿用 */
+    @Column(name = "chunk_settings", columnDefinition = "TEXT")
+    private String chunkSettings;
+
+    public String getChunkSettings() { return chunkSettings; }
+    public void setChunkSettings(String chunkSettings) { this.chunkSettings = chunkSettings; }
+
     private Boolean enabled = true;
 
     private LocalDateTime createdAt;

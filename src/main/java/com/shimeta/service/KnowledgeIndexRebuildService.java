@@ -131,8 +131,11 @@ public class KnowledgeIndexRebuildService {
                     try (InputStream in = objectStorageService.getObject(doc.getObjectKey())) {
                         bytes = in.readAllBytes();
                     }
+                    // 沿用文档上传时的分块设置
                     chunks += springAiProvider.rebuildDocument(kb.getExternalDatasetId(),
-                            doc.getExternalDocId(), doc.getName(), bytes, embeddingConfig);
+                            doc.getExternalDocId(), doc.getName(), bytes, embeddingConfig,
+                            doc.getChunkSettings() == null ? null
+                                    : com.shimeta.rag.pipeline.ChunkSettings.stored(doc.getChunkSettings()));
                     rebuilt++;
                 }
             } catch (Exception e) {

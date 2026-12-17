@@ -181,6 +181,18 @@ class KnowledgeBaseServiceTest {
         assertThatThrownBy(() -> knowledgeBaseService.uploadDocuments("kb-1", invalidExtFiles))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("不受支持");
+
+        // 3. Dify 知识库由 Dify 分块：不支持自定义分块和预览；参数不合法时先报参数错误
+        List<MultipartFile> one = List.of(new MockMultipartFile("files", "a.txt", "text/plain", "hello".getBytes()));
+        assertThatThrownBy(() -> knowledgeBaseService.uploadDocuments("kb-1", one, "{\"childSize\":500}", null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("不支持自定义分块");
+        assertThatThrownBy(() -> knowledgeBaseService.uploadDocuments("kb-1", one, "{\"childSize\":5}", null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("子块大小");
+        assertThatThrownBy(() -> knowledgeBaseService.previewDocumentChunks("kb-1", one.get(0), null, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("不支持预览");
     }
 
     @Test

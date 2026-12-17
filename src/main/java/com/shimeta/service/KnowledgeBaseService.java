@@ -1287,6 +1287,84 @@ public class KnowledgeBaseService {
     }
 
     public List<KnowledgeDocument> uploadDocuments(String knowledgeBaseId, List<MultipartFile> files, CurrentActor actor) {
+        return uploadDocuments(knowledgeBaseId, files, null, actor);
+    }
+
+    /**
+     * 只解析和切片一个文件，不向量化、不入库，供上传前预览分块效果。
+     * 权限与上传相同，只支持自建知识库
+     */
+    public Map<String, Object> previewDocumentChunks(String knowledgeBaseId, MultipartFile file, String chunkSettingsJson,
+                                                     CurrentActor actor) {
+        KnowledgeBase kb = knowledgeBaseRepository.findById(knowledgeBaseId)
+                .orElseThrow(() -> new IllegalArgumentException("知识库不存在: " + knowledgeBaseId));
+        if (!resourceAuthorizationService.canManageKnowledgeBase(actor, kb)) {
+            throw new IllegalStateException("权限不足：您无权向该知识库上传文档");
+        }
+        if (!"SPRING_AI".equalsIgnoreCase(kb.getProvider())) {
+            throw new IllegalArgumentException("Dify 知识库由 Dify 分块，不支持预览");
+        }
+        if (file == null || file.isEmpty()) {
+            throw new IllegalArgumentException("请选择要预览的文件");
+        }
+        validateFile(file);
+        com.shimeta.rag.pipeline.ChunkSettings settings = com.shimeta.rag.pipeline.ChunkSettings.parse(chunkSettingsJson);
+        KnowledgeBaseProvider provider = resolveProvider(kb.getProvider());
+        if (!(provider instanceof com.shimeta.rag.SpringAiKnowledgeBaseProvider springAi)) {
+            throw new IllegalArgumentException("当前知识库引擎不支持预览");
+        }
+        byte[] bytes;
+        try {
+            bytes = file.getBytes();
+        } catch (java.io.IOException e) {
+            throw new IllegalArgumentException("读取文件失败: " + e.getMessage());
+        }
+        var result = springAi.previewChunks(bytes, file.getOriginalFilename() != null ? file.getOriginalFilename() : "file", settings);
+        var chunks = result.chunks();
+        java.util.Map<String, Integer> parentNo = new java.util.LinkedHashMap<>();
+        List<Map<String, Object>> items = new ArrayList<>();
+        int maxChars = 0;
+        long sumChars = 0;
+        for (var c : chunks) {
+            var piece = c.piece();
+            maxChars = Math.max(maxChars, piece.charCount());
+            sumChars += piece.charCount();
+            if (piece.parentChunkId() != null) {
+                parentNo.putIfAbsent(piece.parentChunkId(), parentNo.size() + 1);
+            }
+            if (items.size() < PREVIEW_CHUNK_LIMIT) {
+                Map<String, Object> item = new java.util.LinkedHashMap<>();
+                item.put("index", piece.index() + 1);
+                item.put("contextTitle", c.contextTitle());
+                item.put("content", piece.childContent());
+                item.put("charCount", piece.charCount());
+                item.put("parentNo", piece.parentChunkId() == null ? null : parentNo.get(piece.parentChunkId()));
+                item.put("parentCharCount", piece.parentChunkId() == null ? null : piece.parentContent().length());
+                items.add(item);
+            }
+        }
+        Map<String, Object> view = new java.util.LinkedHashMap<>();
+        view.put("fileName", file.getOriginalFilename());
+        view.put("settings", settings != null ? settings : com.shimeta.rag.pipeline.ChunkSettings.defaults());
+        view.put("customized", settings != null);
+        view.put("format", result.format());
+        view.put("parserType", result.parserType());
+        view.put("scanned", result.scanned());
+        view.put("textChars", result.textChars());
+        view.put("chunkCount", chunks.size());
+        view.put("parentCount", parentNo.size());
+        view.put("avgChars", chunks.isEmpty() ? 0 : Math.round((double) sumChars / chunks.size()));
+        view.put("maxChars", maxChars);
+        view.put("chunks", items);
+        view.put("truncated", chunks.size() > items.size());
+        return view;
+    }
+
+    static final int PREVIEW_CHUNK_LIMIT = 30;
+
+    /** @param chunkSettingsJson 自定义分块设置，空表示默认；只对自建知识库生效 */
+    public List<KnowledgeDocument> uploadDocuments(String knowledgeBaseId, List<MultipartFile> files, String chunkSettingsJson,
+                                                   CurrentActor actor) {
         KnowledgeBase kb = knowledgeBaseRepository.findById(knowledgeBaseId)
                 .orElseThrow(() -> new IllegalArgumentException("知识库不存在: " + knowledgeBaseId));
         if (!resourceAuthorizationService.canManageKnowledgeBase(actor, kb)) {
@@ -1305,6 +1383,10 @@ public class KnowledgeBaseService {
             validateFile(file);
         }
         rejectDuplicateFiles(kb, files);
+        com.shimeta.rag.pipeline.ChunkSettings chunkSettings = com.shimeta.rag.pipeline.ChunkSettings.parse(chunkSettingsJson);
+        if (chunkSettings != null && !"SPRING_AI".equalsIgnoreCase(kb.getProvider())) {
+            throw new IllegalArgumentException("Dify 知识库由 Dify 分块，不支持自定义分块");
+        }
 
         KnowledgeBaseProvider provider = resolveProvider(kb.getProvider());
         List<KnowledgeDocument> results = new ArrayList<>();
@@ -1313,7 +1395,9 @@ public class KnowledgeBaseService {
         for (MultipartFile file : files) {
             try {
                 // 1. 调用底层 Dify API / Spring AI API 上传并创建文档
-                DifyDocumentDto difyDoc = provider.uploadDocument(kb.getExternalDatasetId(), file);
+                DifyDocumentDto difyDoc = chunkSettings != null && provider instanceof com.shimeta.rag.SpringAiKnowledgeBaseProvider springAi
+                        ? springAi.uploadDocument(kb.getExternalDatasetId(), file, chunkSettings)
+                        : provider.uploadDocument(kb.getExternalDatasetId(), file);
                 long docTokens = difyDoc != null && difyDoc.getTokens() != null ? difyDoc.getTokens() : 0L;
                 totalBatchTokens += docTokens;
 
@@ -1329,6 +1413,7 @@ public class KnowledgeBaseService {
                 doc.setWordCount(difyDoc != null && difyDoc.getWordCount() != null ? difyDoc.getWordCount() : 0L);
                 doc.setTokenCount(docTokens);
                 doc.setEnabled(true);
+                doc.setChunkSettings(chunkSettings != null ? chunkSettings.toJson() : null);
 
                 // P3: 多格式解析器与扫描件标记
                 doc.setFileFormat(extStr.isBlank() ? "TXT" : extStr.toUpperCase());

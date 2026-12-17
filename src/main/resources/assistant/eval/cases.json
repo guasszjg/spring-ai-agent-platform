@@ -7784,5 +7784,48 @@
       ]
     },
     "referenceAnswer": "打开知识库详情页，点右上角「授权」，在「已授权」列表里找到这个人点「撤销」。撤销后立即生效，对方绑了这个库的智能体会无法调用。"
+  },
+  {
+    "id": "kb-chunk-custom",
+    "category": "使用问答",
+    "capabilityId": "kb.documents.chunking",
+    "variant": "paraphrase",
+    "role": "DEVELOPER",
+    "question": "上传文档的时候能自己设置切片大小吗？",
+    "expect": {
+      "toolsAny": [
+        "search_platform_docs"
+      ],
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "自定义",
+        "分块"
+      ]
+    },
+    "referenceAnswer": "可以。自建知识库在待上传队列下方选「自定义」，可设父子分块或普通分块、子块和父块大小、重叠长度和原文长度大于多少才分块，只对这一批文件生效，重建索引沿用。"
+  },
+  {
+    "id": "kb-chunk-preview",
+    "category": "使用问答",
+    "capabilityId": "kb.documents.chunking",
+    "variant": "paraphrase",
+    "role": "DEVELOPER",
+    "question": "能不能先看看文档会被切成什么样再上传？",
+    "expect": {
+      "toolsAny": [
+        "search_platform_docs"
+      ],
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "预览分块"
+      ]
+    },
+    "referenceAnswer": "可以。选好文件后点「预览分块」，只解析和切片不入库，显示块数、平均和最长字数和前 30 块内容，确认后点「按这个设置上传」。"
   }
 ]

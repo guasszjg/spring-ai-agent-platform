@@ -89,13 +89,22 @@ public class DocumentChunker {
      * 父块 (1200~1500字符) 保持段落大上下文；子块 (300~400字符) 用于高精度向量召回
      */
     public List<ParentChildPiece> splitParentChild(String text) {
+        return split(text, ChunkSettings.defaults());
+    }
+
+    /**
+     * 按分块设置切片：父子分块与默认流程相同，只是大小可调；
+     * 普通分块按章节装块（同父块的装法），每块自成一块，不再细分
+     */
+    public List<ParentChildPiece> split(String text, ChunkSettings settings) {
         if (text == null || text.isBlank()) {
             return List.of();
         }
+        ChunkSettings s = settings != null ? settings : ChunkSettings.defaults();
         String normalized = text.replace("\r\n", "\n").replace('\r', '\n').trim();
 
         // 短文本直接作为单一切片，无需二级切割
-        if (normalized.length() <= DEFAULT_CHILD_CHUNK_SIZE + 100) {
+        if (normalized.length() <= s.splitThreshold()) {
             long tokens = estimateTokens(normalized);
             return List.of(new ParentChildPiece(
                     0,
@@ -110,9 +119,18 @@ public class DocumentChunker {
 
         // 1. 先切割父块大段落：按章节标题分节，整节装进父块，一节放不下才在节内按长度切。
         //    只按长度切时，一个分类的表头会和上一个分类的最后几条落进同一个父块，下一条却被切到别的父块
-        List<String> parentRawList = packSections(splitSections(normalized), DEFAULT_PARENT_CHUNK_SIZE, DEFAULT_PARENT_CHUNK_OVERLAP);
         List<ParentChildPiece> pieces = new ArrayList<>();
         int globalIndex = 0;
+        if (s.flat()) {
+            for (String raw : packSections(splitSections(normalized), s.childSize(), s.childOverlap())) {
+                String content = raw.trim();
+                if (content.isEmpty()) continue;
+                pieces.add(new ParentChildPiece(globalIndex++, content, null, content, content.length(),
+                        estimateTokens(content), "STANDALONE"));
+            }
+            return pieces;
+        }
+        List<String> parentRawList = packSections(splitSections(normalized), s.parentSize(), s.parentOverlap());
 
         for (String parentRaw : parentRawList) {
             String parentContent = parentRaw.trim();
@@ -121,7 +139,7 @@ public class DocumentChunker {
             String parentChunkId = "parent_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
 
             // 2. 将父块进一步细切为子块
-            List<String> childRawList = recursiveSplit(parentContent, DEFAULT_CHILD_CHUNK_SIZE, DEFAULT_CHILD_CHUNK_OVERLAP, 0);
+            List<String> childRawList = recursiveSplit(parentContent, s.childSize(), s.childOverlap(), 0);
             for (String childRaw : childRawList) {
                 String childContent = childRaw.trim();
                 if (childContent.isEmpty()) continue;

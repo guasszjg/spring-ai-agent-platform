@@ -14,6 +14,7 @@ import com.shimeta.rag.engine.RetrievalRequest;
 import com.shimeta.rag.graph.GraphRagService;
 import com.shimeta.rag.pipeline.Bm25KeywordIndex;
 import com.shimeta.rag.pipeline.ContextBudgetPruner;
+import com.shimeta.rag.pipeline.ChunkSettings;
 import com.shimeta.rag.pipeline.DocumentChunker;
 import com.shimeta.rag.pipeline.KeywordRetriever;
 import com.shimeta.rag.pipeline.LocalEmbeddingService;
@@ -199,6 +200,12 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
     @Transactional
     public DifyDocumentDto uploadDocument(String externalDatasetId, MultipartFile file, String indexingTechnique,
                                           String processType, String docForm, String docType) {
+        return uploadDocument(externalDatasetId, file, (ChunkSettings) null);
+    }
+
+    /** @param chunkSettings 分块设置，null 表示默认 */
+    @Transactional
+    public DifyDocumentDto uploadDocument(String externalDatasetId, MultipartFile file, ChunkSettings chunkSettings) {
         String kbId = resolveKnowledgeBaseId(externalDatasetId);
         if (kbId == null) {
             kbId = externalDatasetId;
@@ -224,7 +231,7 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
 
         long totalTokens = documentChunker.estimateTokens(textContent);
         String docId = UUID.randomUUID().toString();
-        List<KnowledgeDocumentChunk> entities = buildChunks(kbId, docId, fileName, parseResult, textContent, null);
+        List<KnowledgeDocumentChunk> entities = buildChunks(kbId, docId, fileName, parseResult, textContent, null, chunkSettings);
 
         chunkRepository.saveAll(entities);
         log.info("Spring AI 自研多格式智能解析与向量入库完成: kbId={}, docId={}, fileName={}, format={}, parser={}, chunkCount={}, tokens={}",
@@ -257,6 +264,13 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
     @Transactional
     public int rebuildDocument(String externalDatasetId, String docId, String fileName, byte[] fileBytes,
                                EmbeddingConfig embeddingConfig) {
+        return rebuildDocument(externalDatasetId, docId, fileName, fileBytes, embeddingConfig, null);
+    }
+
+    /** @param chunkSettings 文档保存的分块设置，null 表示默认 */
+    @Transactional
+    public int rebuildDocument(String externalDatasetId, String docId, String fileName, byte[] fileBytes,
+                               EmbeddingConfig embeddingConfig, ChunkSettings chunkSettings) {
         String kbId = resolveKnowledgeBaseId(externalDatasetId);
         if (kbId == null) {
             kbId = externalDatasetId;
@@ -266,7 +280,7 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
         if (textContent == null || textContent.isBlank()) {
             throw new IllegalStateException("文件解析后没有文字");
         }
-        List<KnowledgeDocumentChunk> entities = buildChunks(kbId, docId, fileName, parseResult, textContent, embeddingConfig);
+        List<KnowledgeDocumentChunk> entities = buildChunks(kbId, docId, fileName, parseResult, textContent, embeddingConfig, chunkSettings);
         chunkRepository.deleteByDocumentId(docId);
         chunkRepository.flush();
         chunkRepository.saveAll(entities);
@@ -293,16 +307,45 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
         }
     }
 
+    /** 切片结果预览：只解析和切片，不向量化、不入库 */
+    public record ChunkPreview(DocumentChunker.ParentChildPiece piece, String contextTitle) {}
+
+    public record PreviewResult(String format, String parserType, boolean scanned, int textChars,
+                                List<ChunkPreview> chunks) {}
+
+    public PreviewResult previewChunks(byte[] fileBytes, String fileName, ChunkSettings chunkSettings) {
+        DocumentParsingService.ParseResult parseResult = documentParsingService.parse(fileBytes, fileName);
+        String textContent = parseResult.text();
+        if (textContent == null || textContent.isBlank()) {
+            throw new IllegalArgumentException("文件解析后没有文字，无法预览分块");
+        }
+        List<DocumentChunker.ParentChildPiece> pieces = splitPieces(textContent, chunkSettings);
+        boolean isDocImage = Boolean.TRUE.equals(parseResult.metadata().get("isImage"));
+        List<String> titles = isDocImage ? null
+                : documentChunker.contextTitles(textContent, pieces, DocumentChunker.documentTitle(fileName));
+        List<ChunkPreview> out = new ArrayList<>();
+        for (int i = 0; i < pieces.size(); i++) {
+            out.add(new ChunkPreview(pieces.get(i), titles == null ? null : titles.get(i)));
+        }
+        return new PreviewResult(parseResult.format(), parseResult.parserType(), parseResult.isScanned(),
+                textContent.length(), out);
+    }
+
+    private List<DocumentChunker.ParentChildPiece> splitPieces(String textContent, ChunkSettings chunkSettings) {
+        List<DocumentChunker.ParentChildPiece> pieces = documentChunker.split(textContent, chunkSettings);
+        if (pieces.isEmpty() && !textContent.isBlank()) {
+            pieces = List.of(new DocumentChunker.ParentChildPiece(0, textContent, null, textContent, textContent.length(),
+                    documentChunker.estimateTokens(textContent), "STANDALONE"));
+        }
+        return pieces;
+    }
+
     /** 解析结果切片、加上下文标题、向量化，返回待保存的切片（不保存） */
     private List<KnowledgeDocumentChunk> buildChunks(String kbId, String docId, String fileName,
                                                      DocumentParsingService.ParseResult parseResult, String textContent,
-                                                     EmbeddingConfig embeddingConfig) {
-        long totalTokens = documentChunker.estimateTokens(textContent);
-        // P2: 高级父子切片管线 (Parent-Child Chunking)
-        List<DocumentChunker.ParentChildPiece> pieces = documentChunker.splitParentChild(textContent);
-        if (pieces.isEmpty() && !textContent.isBlank()) {
-            pieces = List.of(new DocumentChunker.ParentChildPiece(0, textContent, null, textContent, textContent.length(), totalTokens, "STANDALONE"));
-        }
+                                                     EmbeddingConfig embeddingConfig, ChunkSettings chunkSettings) {
+        // P2: 高级父子切片管线 (Parent-Child Chunking)；分块大小按文档的分块设置
+        List<DocumentChunker.ParentChildPiece> pieces = splitPieces(textContent, chunkSettings);
         // 3.2：每个切片带上「文档名 › 章 › 节」，向量化和关键词检索用标题 + 正文
         List<String> titles = documentChunker.contextTitles(textContent, pieces, DocumentChunker.documentTitle(fileName));
 

@@ -50,7 +50,7 @@ class KnowledgeIndexRebuildServiceTest {
         when(storage.exists("original")).thenReturn(true);
         when(storage.getObject("original")).thenReturn(new ByteArrayInputStream(new byte[]{1}));
         when(provider.rebuildDocument(eq("dataset"), eq("doc-index"), eq("manual.txt"), any(byte[].class),
-                same(embedding))).thenReturn(2);
+                same(embedding), isNull())).thenReturn(2);
 
         KnowledgeFaq faq = new KnowledgeFaq();
         faq.setId("faq-1");
@@ -72,7 +72,7 @@ class KnowledgeIndexRebuildServiceTest {
         assertEquals(2, completed.chunks());
         var calls = inOrder(provider, knowledgeBases);
         calls.verify(provider).rebuildDocument(eq("dataset"), eq("doc-index"), eq("manual.txt"), any(byte[].class),
-                same(embedding));
+                same(embedding), isNull());
         calls.verify(knowledgeBases).rebuildFaqIndex(kb, "faq-1", embedding);
         calls.verify(knowledgeBases).updateRebuiltEmbeddingMetadata(KB_ID, embedding);
     }

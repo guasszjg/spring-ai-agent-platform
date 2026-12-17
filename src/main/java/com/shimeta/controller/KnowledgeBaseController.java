@@ -148,10 +148,28 @@ public class KnowledgeBaseController {
     @PostMapping("/{id}/documents/upload")
     public ResponseEntity<ApiResponse<List<KnowledgeDocument>>> uploadDocuments(
             @PathVariable String id,
-            @RequestParam("files") List<MultipartFile> files) {
+            @RequestParam("files") List<MultipartFile> files,
+            @RequestParam(value = "chunkSettings", required = false) String chunkSettings) {
         try {
-            List<KnowledgeDocument> uploaded = knowledgeBaseService.uploadDocuments(id, files);
+            List<KnowledgeDocument> uploaded = knowledgeBaseService.uploadDocuments(id, files, chunkSettings,
+                    com.shimeta.security.CurrentActor.get());
             return ResponseEntity.ok(ApiResponse.ok("已成功上传 " + uploaded.size() + " 个文档至知识库", uploaded));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(e.getMessage()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
+        }
+    }
+
+    /** 上传前预览分块：只解析和切片，不入库 */
+    @PostMapping("/{id}/documents/preview")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> previewDocument(
+            @PathVariable String id,
+            @RequestParam("file") MultipartFile file,
+            @RequestParam(value = "chunkSettings", required = false) String chunkSettings) {
+        try {
+            return ResponseEntity.ok(ApiResponse.ok(knowledgeBaseService.previewDocumentChunks(id, file, chunkSettings,
+                    com.shimeta.security.CurrentActor.get())));
         } catch (IllegalStateException e) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(e.getMessage()));
         } catch (IllegalArgumentException e) {
