@@ -210,9 +210,9 @@ public class QaExtractionService {
             return;
         }
         Map<String, String> existingFaq = existingFaqKeys(job.getKnowledgeBaseId());
-        // 重新提取（如上次中断）时，这个文档已经提取过且没被丢弃的问题不再重复加入
+        // 重新提取时，这个文档提取过的问题不再加入：待审核、已通过的不重复，已丢弃的不再出现
         Set<String> seen = new HashSet<>();
-        for (String q : candidateRepository.findKeptQuestionsByDocumentId(job.getDocumentId())) {
+        for (String q : candidateRepository.findExtractedQuestionsByDocumentId(job.getDocumentId())) {
             String key = FaqImportService.questionKey(q);
             if (!key.isEmpty()) {
                 seen.add(key);
