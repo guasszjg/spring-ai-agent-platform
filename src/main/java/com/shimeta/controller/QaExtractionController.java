@@ -71,6 +71,13 @@ public class QaExtractionController {
         return wrap(() -> service.candidates(id, status, documentId, keyword, page, size, CurrentActor.get()), null);
     }
 
+    @GetMapping("/qa-candidates/pending-ids")
+    public ResponseEntity<ApiResponse<List<String>>> pendingIds(@PathVariable String id,
+                                                                @RequestParam(required = false) String documentId,
+                                                                @RequestParam(required = false) String keyword) {
+        return wrap(() -> service.pendingIds(id, documentId, keyword, CurrentActor.get()), null);
+    }
+
     @GetMapping("/qa-candidates/pending-count")
     public ResponseEntity<ApiResponse<Long>> pendingCount(@PathVariable String id) {
         return wrap(() -> service.pendingCount(id, CurrentActor.get()), null);

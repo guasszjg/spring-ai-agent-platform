@@ -27,6 +27,13 @@ public interface KnowledgeQaCandidateRepository extends JpaRepository<KnowledgeQ
 
     List<KnowledgeQaCandidate> findByJobId(String jobId);
 
+    @Query("SELECT c.id FROM KnowledgeQaCandidate c WHERE c.knowledgeBaseId = :kbId AND c.status = 'PENDING' "
+            + "AND (:documentId = '' OR c.documentId = :documentId) "
+            + "AND (:keyword = '' OR LOWER(c.question) LIKE CONCAT('%', :keyword, '%') "
+            + "OR LOWER(c.answer) LIKE CONCAT('%', :keyword, '%')) ORDER BY c.createdAt ASC")
+    List<String> findPendingIds(@Param("kbId") String kbId, @Param("documentId") String documentId,
+                                @Param("keyword") String keyword, Pageable pageable);
+
     @Query("SELECT c.question FROM KnowledgeQaCandidate c WHERE c.documentId = :documentId AND c.status <> 'REJECTED'")
     List<String> findKeptQuestionsByDocumentId(@Param("documentId") String documentId);
 

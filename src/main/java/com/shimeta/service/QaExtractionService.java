@@ -325,6 +325,17 @@ public class QaExtractionService {
         return new PageResult<>(rows, p.getTotalElements(), Math.max(1, page), Math.max(1, Math.min(100, size)));
     }
 
+    static final int MAX_BULK_IDS = 5000;
+
+    /** 「全部通过 / 全部丢弃」用：符合筛选条件的全部待审核问答 ID（最多 5000 条），前端分批提交以显示进度 */
+    @Transactional(readOnly = true)
+    public List<String> pendingIds(String kbId, String docId, String keyword, CurrentActor actor) {
+        manageable(kbId, actor);
+        return candidateRepository.findPendingIds(kbId, docId == null || docId.isBlank() ? "" : docId,
+                keyword == null || keyword.isBlank() ? "" : keyword.trim().toLowerCase(java.util.Locale.ROOT),
+                PageRequest.of(0, MAX_BULK_IDS));
+    }
+
     @Transactional(readOnly = true)
     public long pendingCount(String kbId, CurrentActor actor) {
         viewable(kbId, actor);
