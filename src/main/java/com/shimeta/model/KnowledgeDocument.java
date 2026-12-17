@@ -76,6 +76,17 @@ public class KnowledgeDocument {
     public String getChunkSettings() { return chunkSettings; }
     public void setChunkSettings(String chunkSettings) { this.chunkSettings = chunkSettings; }
 
+    /** 列表展示用：切片数（含停用）和启用的切片数，不入库 */
+    @jakarta.persistence.Transient
+    private Long chunkCount;
+    @jakarta.persistence.Transient
+    private Long enabledChunkCount;
+
+    public Long getChunkCount() { return chunkCount; }
+    public void setChunkCount(Long chunkCount) { this.chunkCount = chunkCount; }
+    public Long getEnabledChunkCount() { return enabledChunkCount; }
+    public void setEnabledChunkCount(Long enabledChunkCount) { this.enabledChunkCount = enabledChunkCount; }
+
     private Boolean enabled = true;
 
     private LocalDateTime createdAt;

@@ -64,4 +64,39 @@ public interface KnowledgeDocumentChunkRepository extends JpaRepository<Knowledg
     long countByKnowledgeBaseIdAndEnabledTrue(String knowledgeBaseId);
 
     long countByDocumentId(String documentId);
+
+    /** 文档详情：切片列表不加载向量 */
+    interface ChunkRow {
+        String getId();
+        Integer getChunkIndex();
+        String getContent();
+        String getContextTitle();
+        String getParentChunkId();
+        Integer getParentLength();
+        String getChunkType();
+        Integer getCharacterCount();
+        Boolean getEnabled();
+    }
+
+    @Query("SELECT c.id AS id, c.chunkIndex AS chunkIndex, c.content AS content, c.contextTitle AS contextTitle, "
+            + "c.parentChunkId AS parentChunkId, LENGTH(c.parentContent) AS parentLength, c.chunkType AS chunkType, "
+            + "c.characterCount AS characterCount, c.enabled AS enabled FROM KnowledgeDocumentChunk c "
+            + "WHERE c.documentId = :documentId ORDER BY c.chunkIndex ASC")
+    List<ChunkRow> findRowsByDocumentId(@Param("documentId") String documentId);
+
+    /** 一批文档各自的切片数：documentId → 数量 */
+    interface DocumentChunkCount {
+        String getDocumentId();
+        Long getTotal();
+        Long getEnabledTotal();
+    }
+
+    @Query("SELECT c.documentId AS documentId, COUNT(c) AS total, "
+            + "SUM(CASE WHEN c.enabled = TRUE THEN 1 ELSE 0 END) AS enabledTotal FROM KnowledgeDocumentChunk c "
+            + "WHERE c.documentId IN :documentIds GROUP BY c.documentId")
+    List<DocumentChunkCount> countByDocumentIds(@Param("documentIds") java.util.Collection<String> documentIds);
+
+    @Modifying
+    @Query("UPDATE KnowledgeDocumentChunk c SET c.enabled = :enabled WHERE c.id = :id AND c.documentId = :documentId")
+    int updateEnabledById(@Param("id") String id, @Param("documentId") String documentId, @Param("enabled") boolean enabled);
 }

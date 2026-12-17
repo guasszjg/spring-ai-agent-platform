@@ -54,6 +54,13 @@ public class KnowledgeBaseController {
         this.ragEvaluationService = ragEvaluationService;
     }
 
+    private com.shimeta.service.KnowledgeDocumentDetailService documentDetailService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setDocumentDetailService(com.shimeta.service.KnowledgeDocumentDetailService documentDetailService) {
+        this.documentDetailService = documentDetailService;
+    }
+
     private boolean checkAdmin() {
         CurrentActor actor = CurrentActor.get();
         return actor != null && actor.isSuperAdmin();
@@ -186,6 +193,9 @@ public class KnowledgeBaseController {
             @RequestParam(defaultValue = "10") int size) {
         try {
             PageResult<KnowledgeDocument> result = knowledgeBaseService.searchDocuments(id, keyword, status, page, size);
+            if (documentDetailService != null && result.getRecords() != null) {
+                documentDetailService.fillChunkCounts(result.getRecords());
+            }
             return ResponseEntity.ok(ApiResponse.ok(result));
         } catch (IllegalStateException e) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(e.getMessage()));

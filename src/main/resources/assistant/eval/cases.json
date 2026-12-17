@@ -7827,5 +7827,48 @@
       ]
     },
     "referenceAnswer": "可以。选好文件后点「预览分块」，只解析和切片不入库，显示块数、平均和最长字数和前 30 块内容，确认后点「按这个设置上传」。"
+  },
+  {
+    "id": "kb-doc-detail",
+    "category": "使用问答",
+    "capabilityId": "kb.documents.detail",
+    "variant": "paraphrase",
+    "role": "DEVELOPER",
+    "question": "怎么看一个文档被切成了哪些分块？",
+    "expect": {
+      "toolsAny": [
+        "search_platform_docs"
+      ],
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "文档详情",
+        "分块"
+      ]
+    },
+    "referenceAnswer": "在自建知识库的文档列表点文档名或分块数进入文档详情，左侧列出全部分块，可搜索和按启用/停用筛选，右侧是元数据；也可以导出分块 CSV。"
+  },
+  {
+    "id": "kb-doc-chunk-disable",
+    "category": "使用问答",
+    "capabilityId": "kb.documents.detail",
+    "variant": "paraphrase",
+    "role": "DEVELOPER",
+    "question": "某一段切片内容不对，能不让它参与检索吗？",
+    "expect": {
+      "toolsAny": [
+        "search_platform_docs"
+      ],
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "停用"
+      ]
+    },
+    "referenceAnswer": "可以。进入文档详情，找到这个分块，关掉右上角的开关即停用，不再参与检索；重新解析或重建索引后会恢复为启用。"
   }
 ]
