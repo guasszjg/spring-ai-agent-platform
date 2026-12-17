@@ -310,6 +310,7 @@ public class QaExtractionService {
             v.put("id", c.getId());
             v.put("question", c.getQuestion());
             v.put("answer", c.getAnswer());
+            v.put("imageUrls", images(c));
             v.put("status", c.getStatus());
             v.put("documentId", c.getDocumentId());
             v.put("documentName", name);
@@ -332,6 +333,13 @@ public class QaExtractionService {
 
     @Transactional
     public KnowledgeQaCandidate update(String kbId, String id, String question, String answer, CurrentActor actor) {
+        return update(kbId, id, question, answer, null, actor);
+    }
+
+    /** @param imageUrls 配图地址，null 表示不改，空列表表示清空 */
+    @Transactional
+    public KnowledgeQaCandidate update(String kbId, String id, String question, String answer, List<String> imageUrls,
+                                       CurrentActor actor) {
         manageable(kbId, actor);
         KnowledgeQaCandidate c = candidateRepository.findById(id).filter(x -> kbId.equals(x.getKnowledgeBaseId()))
                 .orElseThrow(() -> new IllegalArgumentException("问答不存在"));
@@ -348,6 +356,9 @@ public class QaExtractionService {
         }
         c.setQuestion(q);
         c.setAnswer(a);
+        if (imageUrls != null) {
+            c.setImageUrls(imagesJson(imageUrls));
+        }
         c.setDuplicateFaqId(existingFaqKeys(kbId).get(FaqImportService.questionKey(q)));
         return candidateRepository.save(c);
     }
@@ -372,6 +383,10 @@ public class QaExtractionService {
                 req.setQuestion(c.getQuestion());
                 req.setAnswer(c.getAnswer());
                 req.setCategory(cat);
+                List<String> imgs = images(c);
+                if (!imgs.isEmpty()) {
+                    req.setImageUrls(imgs);
+                }
                 FaqImportService.ApiUpsertResult r = faqImportService.upsertForApi(kbId, req, m);
                 switch (r.action()) {
                     case FaqImportService.ACTION_CREATED -> created++;
@@ -543,6 +558,52 @@ public class QaExtractionService {
                 continue;
             }
             out.add(new ExtractedQa(limit(q, MAX_QUESTION_CHARS), limit(a, MAX_ANSWER_CHARS)));
+        }
+        return out;
+    }
+
+    static final int MAX_IMAGES = KnowledgeBaseService.MAX_FAQ_IMAGES;
+
+    /** 只收站内上传的图片和 http(s) 图片地址，最多 9 张 */
+    static String imagesJson(List<String> urls) {
+        List<String> clean = new ArrayList<>();
+        for (String u : urls) {
+            if (u == null || u.isBlank()) {
+                continue;
+            }
+            String s = u.strip();
+            if (!s.startsWith("/uploads/") && !s.startsWith("http://") && !s.startsWith("https://")) {
+                throw new IllegalArgumentException("图片地址不正确：" + limit(s, 60));
+            }
+            if (s.length() > 1000) {
+                throw new IllegalArgumentException("图片地址太长");
+            }
+            if (!clean.contains(s)) {
+                clean.add(s);
+            }
+        }
+        if (clean.size() > MAX_IMAGES) {
+            throw new IllegalArgumentException("每条问答最多 " + MAX_IMAGES + " 张图片");
+        }
+        if (clean.isEmpty()) {
+            return null;
+        }
+        try {
+            return JSON.writeValueAsString(clean);
+        } catch (Exception e) {
+            throw new IllegalArgumentException("图片地址格式不正确");
+        }
+    }
+
+    static List<String> images(KnowledgeQaCandidate c) {
+        List<String> out = new ArrayList<>();
+        if (c.getImageUrls() == null || c.getImageUrls().isBlank()) {
+            return out;
+        }
+        try {
+            JSON.readTree(c.getImageUrls()).forEach(n -> out.add(n.asText()));
+        } catch (Exception ignored) {
+            // 损坏时视为没有配图
         }
         return out;
     }

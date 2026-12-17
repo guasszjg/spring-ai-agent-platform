@@ -32,6 +32,9 @@ public class KnowledgeQaCandidate {
     private String question;
     @Column(nullable = false, columnDefinition = "TEXT")
     private String answer;
+    /** 审核时配的图片地址（JSON 数组），通过时一起写入 FAQ */
+    @Column(name = "image_urls", columnDefinition = "TEXT")
+    private String imageUrls;
     @Column(name = "source_title", length = 500)
     private String sourceTitle;
     @Column(name = "source_excerpt", columnDefinition = "TEXT")
@@ -79,6 +82,8 @@ public class KnowledgeQaCandidate {
     public void setQuestion(String question) { this.question = question; }
     public String getAnswer() { return answer; }
     public void setAnswer(String answer) { this.answer = answer; }
+    public String getImageUrls() { return imageUrls; }
+    public void setImageUrls(String imageUrls) { this.imageUrls = imageUrls; }
     public String getSourceTitle() { return sourceTitle; }
     public void setSourceTitle(String sourceTitle) { this.sourceTitle = sourceTitle; }
     public String getSourceExcerpt() { return sourceExcerpt; }

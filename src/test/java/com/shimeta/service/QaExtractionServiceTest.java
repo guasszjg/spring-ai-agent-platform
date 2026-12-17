@@ -136,8 +136,18 @@ class QaExtractionServiceTest {
         when(cands.findByKnowledgeBaseIdAndIdIn(eq("kb1"), any())).thenReturn(List.of(c));
         when(faqImport.upsertForApi(eq("kb1"), any(), eq("SKIP")))
                 .thenReturn(new FaqImportService.ApiUpsertResult(FaqImportService.ACTION_CREATED, "faq-1", "INDEXED"));
+        c.setImageUrls(QaExtractionService.imagesJson(List.of("/uploads/faq/a.png", "https://x.test/b.jpg", "/uploads/faq/a.png")));
+        var captured = new java.util.concurrent.atomic.AtomicReference<com.shimeta.rag.dto.CreateFaqRequest>();
+        when(faqImport.upsertForApi(eq("kb1"), any(), eq("SKIP"))).thenAnswer(inv -> {
+            captured.set(inv.getArgument(1));
+            return new FaqImportService.ApiUpsertResult(FaqImportService.ACTION_CREATED, "faq-1", "INDEXED");
+        });
         var r = service.approve("kb1", List.of("c1"), null, null, dev);
         assertThat(r.get("created")).isEqualTo(1);
+        assertThat(captured.get().getImageUrls()).containsExactly("/uploads/faq/a.png", "https://x.test/b.jpg");
+        assertThatThrownBy(() -> QaExtractionService.imagesJson(List.of("file:///etc/passwd"))).hasMessageContaining("图片地址");
+        assertThatThrownBy(() -> QaExtractionService.imagesJson(java.util.stream.IntStream.range(0, 10)
+                .mapToObj(i -> "/uploads/" + i + ".png").toList())).hasMessageContaining("最多");
         assertThat(c.getStatus()).isEqualTo(KnowledgeQaCandidate.APPROVED);
         assertThat(c.getFaqId()).isEqualTo("faq-1");
         assertThatThrownBy(() -> service.approve("kb1", List.of(), null, null, dev)).hasMessageContaining("请选择");

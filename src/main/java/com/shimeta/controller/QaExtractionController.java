@@ -35,7 +35,7 @@ public class QaExtractionController {
     public record ReviewRequest(List<String> ids, String onDuplicate, String category) {
     }
 
-    public record CandidateUpdate(String question, String answer) {
+    public record CandidateUpdate(String question, String answer, List<String> imageUrls) {
     }
 
     @GetMapping("/documents/{docId}/qa-extract/estimate")
@@ -80,7 +80,7 @@ public class QaExtractionController {
     public ResponseEntity<ApiResponse<KnowledgeQaCandidate>> update(@PathVariable String id, @PathVariable String candidateId,
                                                                     @RequestBody CandidateUpdate body) {
         return wrap(() -> service.update(id, candidateId, body == null ? null : body.question(),
-                body == null ? null : body.answer(), CurrentActor.get()), "已保存");
+                body == null ? null : body.answer(), body == null ? null : body.imageUrls(), CurrentActor.get()), "已保存");
     }
 
     @PostMapping("/qa-candidates/approve")
