@@ -210,7 +210,14 @@ public class QaExtractionService {
             return;
         }
         Map<String, String> existingFaq = existingFaqKeys(job.getKnowledgeBaseId());
+        // 重新提取（如上次中断）时，这个文档已经提取过且没被丢弃的问题不再重复加入
         Set<String> seen = new HashSet<>();
+        for (String q : candidateRepository.findKeptQuestionsByDocumentId(job.getDocumentId())) {
+            String key = FaqImportService.questionKey(q);
+            if (!key.isEmpty()) {
+                seen.add(key);
+            }
+        }
         String lastError = null;
         for (Unit unit : units) {
             KnowledgeQaJob fresh = jobRepository.findById(jobId).orElse(null);
@@ -290,8 +297,9 @@ public class QaExtractionService {
                                                       int page, int size, CurrentActor actor) {
         viewable(kbId, actor);
         String st = status == null || status.isBlank() || "ALL".equalsIgnoreCase(status) ? null : status.trim().toUpperCase();
-        var p = candidateRepository.search(kbId, st, docId == null || docId.isBlank() ? null : docId,
-                keyword == null || keyword.isBlank() ? null : keyword.trim(),
+        // 参数不传 null：PostgreSQL 推断不出 null 参数的类型，查询会直接报错
+        var p = candidateRepository.search(kbId, st == null ? "" : st, docId == null || docId.isBlank() ? "" : docId,
+                keyword == null || keyword.isBlank() ? "" : keyword.trim().toLowerCase(java.util.Locale.ROOT),
                 PageRequest.of(Math.max(0, page - 1), Math.max(1, Math.min(100, size)), Sort.by(Sort.Direction.ASC, "createdAt")));
         Map<String, String> docNames = new HashMap<>();
         List<Map<String, Object>> rows = new ArrayList<>();
