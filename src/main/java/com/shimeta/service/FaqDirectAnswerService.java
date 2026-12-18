@@ -255,10 +255,43 @@ public class FaqDirectAnswerService {
                 top, best.faq().getQuestion(), faqs.size());
     }
 
-    /** 文字匹配用的规范化：在精确匹配规则上统一「哪里 / 哪儿 / 什么地方」等口语说法 */
+    /** 文字匹配前去掉的客套话和口头语（不影响意思）：句中任意位置出现都去掉，长的先去 */
+    static final List<String> FILLER_ANYWHERE = List.of(
+            "我想问一下", "帮我查一下", "帮我找一下", "帮我看一下", "麻烦问一下",
+            "我想知道", "想问一下", "帮我看看", "帮我查查", "告诉我", "我想问");
+    /** 只在开头去掉 */
+    static final List<String> FILLER_PREFIXES = List.of(
+            "打扰一下", "问一下", "请问", "你好", "您好", "麻烦你", "麻烦", "你知道", "您知道");
+    /** 只在结尾去掉 */
+    static final List<String> FILLER_SUFFIXES = List.of(
+            "你知道吗", "您知道吗", "一下", "吗", "呢", "呀", "啊", "吧");
+
+    /**
+     * 文字匹配用的规范化：在精确匹配规则上去掉客套话和口头语（「请问」「告诉我」「……吗」），
+     * 并统一「哪里 / 哪儿 / 什么地方」等说法。用户问题和 FAQ 问题按同一规则处理。
+     */
     static String lexicalKey(String question) {
-        return directKey(question == null ? "" : question)
-                .replace("什么地方", "哪").replace("哪里", "哪").replace("哪儿", "哪").replace("哪边", "哪");
+        String k = directKey(question == null ? "" : question);
+        for (String f : FILLER_ANYWHERE) {
+            k = k.replace(f, "");
+        }
+        boolean changed = true;
+        while (changed && !k.isEmpty()) {
+            changed = false;
+            for (String p : FILLER_PREFIXES) {
+                if (k.startsWith(p) && k.length() > p.length()) {
+                    k = k.substring(p.length());
+                    changed = true;
+                }
+            }
+            for (String s : FILLER_SUFFIXES) {
+                if (k.endsWith(s) && k.length() > s.length()) {
+                    k = k.substring(0, k.length() - s.length());
+                    changed = true;
+                }
+            }
+        }
+        return k.replace("什么地方", "哪").replace("哪里", "哪").replace("哪儿", "哪").replace("哪边", "哪");
     }
 
     /** 返回 {用户问题的字在 FAQ 问题里出现的比例, 用户问题连续两字组合在 FAQ 问题里出现的比例} */

@@ -137,14 +137,27 @@ class FaqDirectAnswerServiceTest {
     @DisplayName("文字：短问法的字都在 FAQ 问题里时命中，不被向量分数更高的「卖什么」抢走")
     void lexicalMatch() {
         diorFaqs();
-        vectors.put("迪奥在哪", new float[]{0.83f, 0.491f, 0.265f, 0});
-        vectors.put("迪奥在哪里？", new float[]{0.83f, 0.491f, 0.265f, 0});
-        for (String q : List.of("迪奥在哪", "迪奥在哪里？")) {
+        List<String> asks = List.of("迪奥在哪", "迪奥在哪里？", "告诉我迪奥在哪", "请问迪奥在哪里呢", "你知道迪奥在哪吗", "我想问一下迪奥在哪");
+        for (String q : asks) {
+            vectors.put(q, new float[]{0.83f, 0.491f, 0.265f, 0});
+        }
+        for (String q : asks) {
             FaqDirectAnswerService.Outcome o = service.match(List.of("kb1"), q, 0.92);
             assertThat(o.hit()).as(q).isTrue();
             assertThat(o.match().faq().getId()).isEqualTo("d1");
             assertThat(o.match().method()).isEqualTo("lexical");
         }
+    }
+
+    @Test
+    @DisplayName("文字匹配的规范化：去掉客套话和口头语，有意思的词不动")
+    void lexicalKeyStripsFiller() {
+        assertThat(FaqDirectAnswerService.lexicalKey("告诉我迪奥在哪？")).isEqualTo("迪奥在哪");
+        assertThat(FaqDirectAnswerService.lexicalKey("请问，迪奥在哪里呢")).isEqualTo("迪奥在哪");
+        assertThat(FaqDirectAnswerService.lexicalKey("你知道迪奥在哪吗")).isEqualTo("迪奥在哪");
+        assertThat(FaqDirectAnswerService.lexicalKey("帮我查一下迪奥童装在几楼")).isEqualTo("迪奥童装在几楼");
+        assertThat(FaqDirectAnswerService.lexicalKey("可以带宠物吗？")).isEqualTo("可以带宠物");
+        assertThat(FaqDirectAnswerService.lexicalKey("吗")).isEqualTo("吗");
     }
 
     @Test
