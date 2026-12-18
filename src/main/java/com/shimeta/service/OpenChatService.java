@@ -667,9 +667,10 @@ public class OpenChatService {
         }
     }
 
+    /** 从没保存过工具配置时返回 null（沿用默认内置工具）；保存过的配置按勾选结果返回，全部删掉时为空列表（不带任何工具） */
     private List<String> extractEnabledTools(String toolsConfig) {
         if (toolsConfig == null || toolsConfig.isBlank()) {
-            return List.of();
+            return null;
         }
         try {
             JsonNode root = objectMapper.readTree(toolsConfig);
@@ -687,7 +688,7 @@ public class OpenChatService {
             }
         } catch (Exception ignored) {
         }
-        return List.of();
+        return null;
     }
 
     private ResponseEntity<ApiResponse<Map<String, Object>>> error(HttpStatus status, String code, String message) {

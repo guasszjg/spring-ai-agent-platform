@@ -51,8 +51,9 @@ class McpToolRegistryTest {
     void onlyWhenSelected() {
         assertThat(names(registry.getToolDefinitions(List.of("mcp_amap__maps_weather")))).containsExactly("mcp_amap__maps_weather");
         assertThat(names(registry.getToolDefinitions(List.of("获取当前时间")))).doesNotContain("mcp_amap__maps_weather");
-        assertThat(names(registry.getToolDefinitions(List.of()))).doesNotContain("mcp_amap__maps_weather").isNotEmpty();
-        assertThat(names(registry.getToolDefinitions(null))).doesNotContain("mcp_amap__maps_weather");
+        assertThat(names(registry.getToolDefinitions(null))).doesNotContain("mcp_amap__maps_weather").isNotEmpty();
+        // 用户把工具全部删掉（保存为空列表）时不带任何工具
+        assertThat(registry.getToolDefinitions(List.of())).isEmpty();
     }
 
     @Test

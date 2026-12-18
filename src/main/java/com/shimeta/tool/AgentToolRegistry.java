@@ -328,7 +328,7 @@ public class AgentToolRegistry {
             }
         }
 
-        // MCP 工具只在智能体明确勾选时才发给模型，按函数名精确匹配（内置工具在没勾选任何工具时会全部带上，MCP 不跟这个规则）
+        // MCP 工具只在智能体明确勾选时才发给模型，按函数名精确匹配（内置工具在从没保存过工具配置时会全部带上，MCP 不跟这个规则）
         List<com.shimeta.mcp.McpToolSpec> mcpTools = currentMcpTools.get();
         if (mcpTools != null && enabledToolNames != null) {
             for (com.shimeta.mcp.McpToolSpec spec : mcpTools) {
@@ -368,7 +368,8 @@ public class AgentToolRegistry {
         if (isPlatformToolDisabled(functionName)) {
             return;
         }
-        if (enabledToolNames != null && !enabledToolNames.isEmpty()) {
+        // null 表示智能体从没保存过工具配置（老数据），沿用默认带上全部内置工具；空列表表示用户明确不要任何工具
+        if (enabledToolNames != null) {
             boolean matched = enabledToolNames.stream().anyMatch(name ->
                     name.equalsIgnoreCase(uiName)
                             || name.equalsIgnoreCase(functionName)
