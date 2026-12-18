@@ -331,6 +331,41 @@ public class FaqDirectAnswerService {
         }
     }
 
+    /**
+     * 服务启动后预先在后台计算这些知识库的 FAQ 问题向量，避免重启后第一次提问的一两分钟里只能精确匹配。
+     * 没有向量模型或出错时只记日志，提问时照常按需补算。
+     */
+    public void prewarm(java.util.Collection<String> knowledgeBaseIds) {
+        try {
+            if (knowledgeBaseIds == null || knowledgeBaseIds.isEmpty()) {
+                return;
+            }
+            List<String> kbIds = activeKnowledgeBases(List.copyOf(knowledgeBaseIds));
+            if (kbIds.isEmpty()) {
+                return;
+            }
+            String modelKey = embedder.modelKey();
+            if (modelKey == null) {
+                return;
+            }
+            List<KnowledgeFaq> missing = faqRepository.findEnabledByKnowledgeBaseIds(kbIds).stream()
+                    .filter(f -> f.getQuestion() != null && !f.getQuestion().isBlank()
+                            && f.getAnswer() != null && !f.getAnswer().isBlank())
+                    .filter(f -> {
+                        CachedVec c = cache.get(f.getId());
+                        return c == null || !modelKey.equals(c.modelKey()) || !f.getQuestion().equals(c.question());
+                    })
+                    .limit(MAX_VECTOR_FAQS)
+                    .toList();
+            if (!missing.isEmpty()) {
+                log.info("FAQ 直答：启动后预先计算 {} 个知识库的 {} 条 FAQ 问题向量", kbIds.size(), missing.size());
+                warmUpAsync(missing, modelKey);
+            }
+        } catch (RuntimeException e) {
+            log.warn("FAQ 直答预计算跳过: {}", e.getMessage());
+        }
+    }
+
     private void warmUpAsync(List<KnowledgeFaq> faqs, String modelKey) {
         if (!warming.compareAndSet(false, true)) {
             return;

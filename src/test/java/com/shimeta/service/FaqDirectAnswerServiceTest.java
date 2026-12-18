@@ -166,6 +166,23 @@ class FaqDirectAnswerServiceTest {
     }
 
     @Test
+    @DisplayName("启动预计算：FAQ 很多时也提前算好向量，第一次提问就能做向量和文字匹配")
+    void prewarmBeforeFirstQuestion() throws Exception {
+        for (int i = 0; i < FaqDirectAnswerService.SYNC_EMBED_LIMIT + 1; i++) {
+            faqs.add(faq("x" + i, "问题" + i, "答案" + i));
+        }
+        service.prewarm(List.of("kb1"));
+        for (int i = 0; i < 50 && embedCalls.get() < 3; i++) {
+            Thread.sleep(20);
+        }
+        Thread.sleep(50);
+        vectors.put("三丽鸥的店在什么位置", new float[]{0.98f, 0.12f, 0.1f, 0});
+        FaqDirectAnswerService.Outcome o = service.match(List.of("kb1"), "三丽鸥的店在什么位置", 0.92);
+        assertThat(o.hit()).isTrue();
+        assertThat(o.match().method()).isEqualTo("vector");
+    }
+
+    @Test
     @DisplayName("没有激活的向量模型：只做精确匹配；换了向量模型后重算问题向量")
     void noModelAndModelChange() {
         modelKey = null;
