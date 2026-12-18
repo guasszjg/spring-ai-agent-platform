@@ -690,7 +690,10 @@ public class AiChatService {
         }
         if (stepId != null) {
             traceCtx.finishStep(stepId, (FaqDirectAnswerService.METHOD_EXACT.equals(m.method())
-                    ? "命中 · 问题相同" : String.format("命中 · 相似度 %.2f", m.similarity()))
+                    ? "命中 · 问题相同"
+                    : FaqDirectAnswerService.METHOD_LEXICAL.equals(m.method())
+                    ? String.format("命中 · 文字匹配 · 相似度 %.2f", m.similarity())
+                    : String.format("命中 · 相似度 %.2f", m.similarity()))
                     + " ·「" + m.faq().getQuestion() + "」", detail);
         }
 

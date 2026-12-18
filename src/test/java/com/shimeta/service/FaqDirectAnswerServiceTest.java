@@ -124,6 +124,47 @@ class FaqDirectAnswerServiceTest {
         assertThat(o.match().faq().getAnswer()).contains("DB135");
     }
 
+    /** 「迪奥在哪」：向量上和「卖什么」更像（0.84 对 0.83），都低于门槛 */
+    private void diorFaqs() {
+        faqs.clear();
+        faqs.add(faq("d1", "迪奥在哪儿？几楼几号铺？", "A区L1L105。"));
+        faqs.add(faq("d2", "迪奥是卖什么的？", "奢侈品时装。"));
+        vectors.put("迪奥在哪儿？几楼几号铺？", new float[]{1, 0, 0, 0});
+        vectors.put("迪奥是卖什么的？", new float[]{0.5f, 0.866f, 0, 0});
+    }
+
+    @Test
+    @DisplayName("文字：短问法的字都在 FAQ 问题里时命中，不被向量分数更高的「卖什么」抢走")
+    void lexicalMatch() {
+        diorFaqs();
+        vectors.put("迪奥在哪", new float[]{0.83f, 0.491f, 0.265f, 0});
+        vectors.put("迪奥在哪里？", new float[]{0.83f, 0.491f, 0.265f, 0});
+        for (String q : List.of("迪奥在哪", "迪奥在哪里？")) {
+            FaqDirectAnswerService.Outcome o = service.match(List.of("kb1"), q, 0.92);
+            assertThat(o.hit()).as(q).isTrue();
+            assertThat(o.match().faq().getId()).isEqualTo("d1");
+            assertThat(o.match().method()).isEqualTo("lexical");
+        }
+    }
+
+    @Test
+    @DisplayName("文字：问题里有 FAQ 问题没有的字、向量太低或两条一样像时不直答")
+    void lexicalGuards() {
+        diorFaqs();
+        vectors.put("迪奥童装在哪", new float[]{0.83f, 0.491f, 0.265f, 0});
+        assertThat(service.match(List.of("kb1"), "迪奥童装在哪", 0.92).hit()).isFalse();
+
+        vectors.put("迪奥在哪", new float[]{0.6f, 0.3f, 0.742f, 0});
+        assertThat(service.match(List.of("kb1"), "迪奥在哪", 0.92).hit()).isFalse();
+
+        faqs.add(faq("d3", "迪奥在哪个区？", "A区。"));
+        vectors.put("迪奥在哪个区？", new float[]{0.99f, 0, 0.141f, 0});
+        vectors.put("迪奥在哪", new float[]{0.83f, 0.491f, 0.265f, 0});
+        FaqDirectAnswerService.Outcome o = service.match(List.of("kb1"), "迪奥在哪", 0.92);
+        assertThat(o.hit()).isFalse();
+        assertThat(o.reason()).contains("文字匹配有两条接近");
+    }
+
     @Test
     @DisplayName("没有激活的向量模型：只做精确匹配；换了向量模型后重算问题向量")
     void noModelAndModelChange() {

@@ -31,6 +31,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *   <li>精确：问题规范化后相同（去空白和标点、不区分大小写和全角半角）。</li>
  *   <li>向量：只和 FAQ 的「问题」比（不含答案），相似度 ≥ 门槛，且明显高于第二名（差距 ≥ margin）。
  *       第二名答案与第一名相同时不算竞争。</li>
+ *   <li>文字：向量没命中时，再看用户问题的字在 FAQ 问题里出现了多少。小向量模型对「迪奥在哪」这类短问法
+ *       分不清「在哪」和「卖什么」，分数也够不上门槛；用户问题的每个字都出现在 FAQ 问题里、连续两字的组合
+ *       至少一半也出现，且向量相似度不太低（≥ {@value #LEXICAL_MIN_SIMILARITY}）时命中。多条符合时取两字组合
+ *       覆盖最多的，覆盖相同、答案不同且向量分数接近时交给模型。</li>
  *   <li>都不满足：返回未命中，走正常流程。</li>
  * </ol>
  * FAQ 问题的向量在内存里按「FAQ ID + 问题文本 + 向量模型」缓存，问题或模型变了自动重算。
@@ -48,6 +52,14 @@ public class FaqDirectAnswerService {
 
     public static final String METHOD_EXACT = "exact";
     public static final String METHOD_VECTOR = "vector";
+    public static final String METHOD_LEXICAL = "lexical";
+
+    /** 文字匹配命中时向量相似度的下限，挡住字面相近但意思无关的问题 */
+    static final double LEXICAL_MIN_SIMILARITY = 0.75;
+    /** 文字匹配要求用户问题里连续两字的组合至少有这么多出现在 FAQ 问题里 */
+    static final double LEXICAL_MIN_BIGRAM = 0.5;
+    /** 规范化后少于这么多字的问题不做文字匹配（「迪奥」这种只有名称的问法交给模型） */
+    static final int LEXICAL_MIN_CHARS = 3;
 
     /** 向量接口：modelKey 为 null 表示没有可用的向量模型 */
     public interface Embedder {
@@ -171,16 +183,26 @@ public class FaqDirectAnswerService {
             }
             embedInto(missing, modelKey);
             float[] q = normalize(embedder.embed(List.of(message.strip())).get(0));
-            return rank(faqs, q, modelKey, threshold);
+            return rank(faqs, q, modelKey, threshold, message);
         } catch (RuntimeException e) {
             log.warn("FAQ 直答向量匹配失败，改走正常流程: {}", e.getMessage());
             return new Outcome(null, "向量匹配失败：" + e.getMessage(), null, null, faqs.size(), true);
         }
     }
 
-    private Outcome rank(List<KnowledgeFaq> faqs, float[] q, String modelKey, double threshold) {
-        record Scored(KnowledgeFaq faq, double score) {
+    private record Scored(KnowledgeFaq faq, double score) {
+    }
+
+    private Outcome rank(List<KnowledgeFaq> faqs, float[] q, String modelKey, double threshold, String message) {
+        Outcome vector = rankByVector(faqs, q, modelKey, threshold);
+        if (vector.hit() || vector.technical()) {
+            return vector;
         }
+        Outcome lexical = rankByText(faqs, q, modelKey, message);
+        return lexical != null ? lexical : vector;
+    }
+
+    private List<Scored> scoreAll(List<KnowledgeFaq> faqs, float[] q, String modelKey) {
         List<Scored> scored = new ArrayList<>();
         for (KnowledgeFaq f : faqs) {
             CachedVec c = cache.get(f.getId());
@@ -189,6 +211,80 @@ public class FaqDirectAnswerService {
             }
             scored.add(new Scored(f, dot(q, c.vector())));
         }
+        return scored;
+    }
+
+    /** 文字匹配，没有符合条件的 FAQ 时返回 null */
+    private Outcome rankByText(List<KnowledgeFaq> faqs, float[] q, String modelKey, String message) {
+        String qk = lexicalKey(message);
+        if (qk.codePointCount(0, qk.length()) < LEXICAL_MIN_CHARS) {
+            return null;
+        }
+        record Cand(KnowledgeFaq faq, double score, double bigrams) {
+        }
+        List<Cand> cands = new ArrayList<>();
+        for (Scored s : scoreAll(faqs, q, modelKey)) {
+            if (s.score() < LEXICAL_MIN_SIMILARITY) {
+                continue;
+            }
+            double[] cov = coverage(qk, lexicalKey(s.faq().getQuestion()));
+            if (cov[0] >= 1.0 && cov[1] >= LEXICAL_MIN_BIGRAM) {
+                cands.add(new Cand(s.faq(), s.score(), cov[1]));
+            }
+        }
+        if (cands.isEmpty()) {
+            return null;
+        }
+        cands.sort((a, b) -> a.bigrams() != b.bigrams() ? Double.compare(b.bigrams(), a.bigrams())
+                : Double.compare(b.score(), a.score()));
+        Cand best = cands.get(0);
+        Cand rival = null;
+        for (int i = 1; i < cands.size(); i++) {
+            if (!sameAnswer(best.faq(), cands.get(i).faq())) {
+                rival = cands.get(i);
+                break;
+            }
+        }
+        double top = round(best.score());
+        if (rival != null && rival.bigrams() == best.bigrams() && best.score() - rival.score() < margin) {
+            return new Outcome(null, "文字匹配有两条接近（「" + best.faq().getQuestion() + "」「" + rival.faq().getQuestion()
+                    + "」），交给模型", top, best.faq().getQuestion(), faqs.size());
+        }
+        Double runnerUp = rival == null ? null : round(rival.score());
+        return new Outcome(toMatch(best.faq(), METHOD_LEXICAL, top, runnerUp), "文字匹配，相似度 " + top,
+                top, best.faq().getQuestion(), faqs.size());
+    }
+
+    /** 文字匹配用的规范化：在精确匹配规则上统一「哪里 / 哪儿 / 什么地方」等口语说法 */
+    static String lexicalKey(String question) {
+        return directKey(question == null ? "" : question)
+                .replace("什么地方", "哪").replace("哪里", "哪").replace("哪儿", "哪").replace("哪边", "哪");
+    }
+
+    /** 返回 {用户问题的字在 FAQ 问题里出现的比例, 用户问题连续两字组合在 FAQ 问题里出现的比例} */
+    static double[] coverage(String query, String faqQuestion) {
+        int[] cps = query.codePoints().toArray();
+        if (cps.length == 0) {
+            return new double[]{0, 0};
+        }
+        int chars = 0;
+        for (int cp : cps) {
+            if (faqQuestion.indexOf(cp) >= 0) {
+                chars++;
+            }
+        }
+        int pairs = cps.length - 1;
+        int pairHits = 0;
+        for (int i = 0; i < pairs; i++) {
+            if (faqQuestion.contains(new String(cps, i, 2))) {
+                pairHits++;
+            }
+        }
+        return new double[]{(double) chars / cps.length, pairs == 0 ? 0 : (double) pairHits / pairs};
+    }
+
+    private Outcome rankByVector(List<KnowledgeFaq> faqs, float[] q, String modelKey, double threshold) {
+        List<Scored> scored = scoreAll(faqs, q, modelKey);
         if (scored.isEmpty()) {
             return new Outcome(null, "没有可比较的 FAQ 向量", null, null, faqs.size(), true);
         }
