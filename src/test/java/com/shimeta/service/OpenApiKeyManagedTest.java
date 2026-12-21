@@ -49,6 +49,48 @@ class OpenApiKeyManagedTest {
         assertThat(OpenChatService.fixedNavigationOrigin(k)).isNull();
     }
 
+    @Test
+    void renewExpiredKeyWithoutChangingIdentityOrStatus() {
+        var k = key("k1", null);
+        k.setStatus("ACTIVE");
+        k.setExpiresAt(java.time.LocalDateTime.now().minusDays(1));
+        k.setKeyHash("unchanged");
+        var owner = new CurrentActor("u1", "dev", UserRole.DEVELOPER);
+        when(repo.findById("k1")).thenReturn(Optional.of(k));
+        when(repo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        var end = java.time.Instant.now().plusSeconds(604800).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        service.updateExpiry("k1", end.toString(), owner);
+        assertThat(service.toView(k).get("effectiveExpiryMs")).isEqualTo(end.toEpochMilli());
+        assertThat(k.getKeyHash()).isEqualTo("unchanged");
+        k.setStatus("DISABLED");
+        service.updateExpiry("k1", "permanent", owner);
+        assertThat(k.getExpiresAt()).isNull();
+        assertThat(k.getStatus()).isEqualTo("DISABLED");
+        k.setStatus("ROTATING");
+        k.setGraceExpiresAt(java.time.LocalDateTime.now().plusHours(1));
+        k.setExpiresAt(java.time.LocalDateTime.now().plusDays(2));
+        assertThat(service.toView(k).get("effectiveExpiryMs")).isEqualTo(
+                k.getGraceExpiresAt().atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli());
+    }
+
+    @Test
+    void rejectInvalidOrUnauthorizedExpiryUpdates() {
+        var k = key("k1", null);
+        var owner = new CurrentActor("u1", "dev", UserRole.DEVELOPER);
+        when(repo.findById("k1")).thenReturn(Optional.of(k));
+        k.setStatus("ACTIVE");
+        for (String value : new String[]{null, "", "invalid", "2000-01-01T00:00"})
+            assertThatThrownBy(() -> service.updateExpiry("k1", value, owner)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.updateExpiry("k1", "permanent",
+                new CurrentActor("u2", "other", UserRole.DEVELOPER))).isInstanceOf(IllegalStateException.class);
+        for (String status : List.of("ROTATING", "REVOKED")) {
+            k.setStatus(status);
+            assertThatThrownBy(() -> service.updateExpiry("k1", "permanent", owner)).isInstanceOf(IllegalArgumentException.class);
+        }
+        k.setManagedBy(OpenApiKeyService.MANAGED_BY_SHARE_LINK);
+        assertThatThrownBy(() -> service.updateExpiry("k1", "permanent", owner)).isInstanceOf(IllegalStateException.class);
+    }
+
     private static OpenApiKey key(String id, String managedBy) {
         OpenApiKey k = new OpenApiKey();
         k.setId(id);

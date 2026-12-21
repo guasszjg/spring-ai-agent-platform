@@ -166,13 +166,7 @@ public class OpenApiKeyService {
         key.setIpAllowlist(request.getIpAllowlist());
         key.setRateLimitRpm(request.getRateLimitRpm());
         key.setDailyTokenQuota(request.getDailyTokenQuota());
-        if (request.getExpiresAt() != null && !request.getExpiresAt().isBlank()) {
-            try {
-                key.setExpiresAt(LocalDateTime.parse(request.getExpiresAt()));
-            } catch (DateTimeParseException e) {
-                throw new IllegalArgumentException("过期时间格式无效");
-            }
-        }
+        key.setExpiresAt(parseExpiry(request.getExpiresAt()));
         key = keyRepository.save(key);
         auditRecorder.record("key.create", "API_KEY", key.getId(), "SUCCESS", null, "LOW", key.getKeyPrefix());
 
@@ -340,6 +334,36 @@ public class OpenApiKeyService {
         });
     }
 
+    // Older callers use server-local timestamps. Browser clients send an explicit offset.
+    static LocalDateTime parseExpiry(String value) {
+        if (value == null || value.isBlank()) return null;
+        try {
+            var parsed = java.time.format.DateTimeFormatter.ISO_DATE_TIME.parse(value.strip());
+            LocalDateTime deadline = parsed.isSupported(java.time.temporal.ChronoField.OFFSET_SECONDS)
+                    ? LocalDateTime.ofInstant(java.time.Instant.from(parsed), java.time.ZoneId.systemDefault())
+                    : LocalDateTime.from(parsed);
+            if (!deadline.isAfter(LocalDateTime.now())) throw new IllegalArgumentException("到期时间必须晚于当前时间");
+            return deadline;
+        } catch (java.time.DateTimeException e) {
+            throw new IllegalArgumentException("到期时间格式无效");
+        }
+    }
+
+    @Transactional
+    public OpenApiKey updateExpiry(String id, String value, CurrentActor actor) {
+        OpenApiKey key = requireOwned(id, actor);
+        if (!"ACTIVE".equals(key.getStatus()) && !"DISABLED".equals(key.getStatus()))
+            throw new IllegalArgumentException("仅可修改启用或停用凭证的有效期");
+        if (value == null || value.isBlank()) throw new IllegalArgumentException("请选择有效期");
+        LocalDateTime deadline = "permanent".equals(value) ? null : parseExpiry(value);
+        var before = key.getExpiresAt();
+        key.setExpiresAt(deadline);
+        OpenApiKey saved = keyRepository.save(key);
+        auditRecorder.record("key.expiry", "API_KEY", id, "SUCCESS", null, "MEDIUM",
+                "有效期 " + (before == null ? "永久" : before) + " → " + (deadline == null ? "永久" : deadline));
+        return saved;
+    }
+
     @Transactional
     public OpenApiKey updateStatus(String id, String status, CurrentActor actor) {
         OpenApiKey key = requireOwned(id, actor);
@@ -430,6 +454,12 @@ public class OpenApiKeyService {
         map.put("dailyTokenQuota", key.getDailyTokenQuota());
         map.put("status", key.getStatus());
         map.put("expiresAt", key.getExpiresAt());
+        LocalDateTime effective = key.getExpiresAt();
+        var grace = key.getGraceExpiresAt();
+        if ("ROTATING".equals(key.getStatus()) && grace != null && (effective == null || grace.isBefore(effective)))
+            effective = grace;
+        map.put("effectiveExpiryMs", effective == null ? null
+                : effective.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli());
         map.put("revokedAt", key.getRevokedAt());
         map.put("graceExpiresAt", key.getGraceExpiresAt());
         map.put("rotatedToKeyId", key.getRotatedToKeyId());
