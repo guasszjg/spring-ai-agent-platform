@@ -16,6 +16,10 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.shimeta.repository.UsageDailyRepository;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -25,15 +29,29 @@ public class OpenApiKeyController {
 
     private final OpenApiKeyService openApiKeyService;
 
-    public OpenApiKeyController(OpenApiKeyService openApiKeyService) {
+    private final UsageDailyRepository usage;
+
+    public OpenApiKeyController(OpenApiKeyService openApiKeyService, UsageDailyRepository usage) {
+        this.usage = usage;
         this.openApiKeyService = openApiKeyService;
     }
 
     @GetMapping
     public ResponseEntity<ApiResponse<List<Map<String, Object>>>> list() {
-        List<Map<String, Object>> list = openApiKeyService.listForActor(CurrentActor.get()).stream()
-                .map(openApiKeyService::toView)
-                .toList();
+        var keys = openApiKeyService.listForActor(CurrentActor.get());
+        LocalDate today = LocalDate.now();
+        long resetAt = today.plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli();
+        Map<String, Long> totals = new HashMap<>();
+        if (!keys.isEmpty()) {
+            for (var row : usage.tokensByKey(keys.stream().map(OpenApiKey::getId).toList(), today))
+                totals.put(row.getApiKeyId(), row.getTokens());
+        }
+        var list = keys.stream().map(key -> {
+            var view = openApiKeyService.toView(key);
+            view.put("todayTokens", totals.getOrDefault(key.getId(), 0L));
+            view.put("quotaResetAtMs", resetAt);
+            return view;
+        }).toList();
         return ResponseEntity.ok(ApiResponse.ok(list));
     }
 
@@ -42,6 +60,22 @@ public class OpenApiKeyController {
         try {
             return ResponseEntity.status(HttpStatus.CREATED)
                     .body(ApiResponse.ok("凭证已创建，明文仅显示一次", openApiKeyService.create(request, CurrentActor.get())));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(e.getMessage()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
+        }
+    }
+
+    @PutMapping("/{id}/quota")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> quota(@PathVariable String id,
+            @RequestBody Map<String, Object> body) {
+        try {
+            Object value = body.get("dailyTokenQuota");
+            if (!(value instanceof Integer || value instanceof Long))
+                throw new IllegalArgumentException("每日 Token 配额必须是整数，0 表示不限额");
+            var key = openApiKeyService.updateQuota(id, ((Number) value).longValue(), CurrentActor.get());
+            return ResponseEntity.ok(ApiResponse.ok(openApiKeyService.toView(key)));
         } catch (IllegalStateException e) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(e.getMessage()));
         } catch (IllegalArgumentException e) {

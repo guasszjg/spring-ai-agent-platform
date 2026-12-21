@@ -55,4 +55,13 @@ public interface UsageDailyRepository extends JpaRepository<UsageDaily, String> 
 
     @Query("SELECT COALESCE(SUM(u.promptTokens + u.completionTokens), 0) FROM UsageDaily u WHERE u.apiKeyId = :keyId AND u.statDate = :today")
     long getTodayTokensByKey(@Param("keyId") String keyId, @Param("today") LocalDate today);
+
+    interface KeyTokens {
+        String getApiKeyId();
+        Long getTokens();
+    }
+
+    @Query("SELECT u.apiKeyId AS apiKeyId, COALESCE(SUM(u.promptTokens + u.completionTokens), 0) AS tokens " +
+           "FROM UsageDaily u WHERE u.apiKeyId IN :ids AND u.statDate = :today GROUP BY u.apiKeyId")
+    List<KeyTokens> tokensByKey(@Param("ids") List<String> ids, @Param("today") LocalDate today);
 }

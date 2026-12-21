@@ -91,6 +91,38 @@ class OpenApiKeyManagedTest {
         assertThatThrownBy(() -> service.updateExpiry("k1", "permanent", owner)).isInstanceOf(IllegalStateException.class);
     }
 
+    @Test
+    void quotaCanChangeWithoutRotatingOrResettingUsage() {
+        var k = key("k1", null);
+        k.setStatus("ACTIVE");
+        k.setKeyHash("same");
+        k.setDailyTokenQuota(120000L);
+        var owner = new CurrentActor("u1", "dev", UserRole.DEVELOPER);
+        when(repo.findById("k1")).thenReturn(Optional.of(k));
+        when(repo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        var usage = mock(com.shimeta.repository.UsageDailyRepository.class);
+        when(usage.getTodayTokensByKey("k1", java.time.LocalDate.now())).thenReturn(125000L);
+        var guard = new com.shimeta.security.quota.QuotaGuard(usage);
+        var ctx = new com.shimeta.security.OpenApiContext("test", k, new com.shimeta.model.AppUser(), "127.0.0.1");
+        assertThat(guard.checkQuota(ctx).allowed()).isFalse();
+        service.updateQuota("k1", 200000L, owner);
+        assertThat(guard.checkQuota(ctx).allowed()).isTrue();
+        service.updateQuota("k1", 125000L, owner);
+        assertThat(guard.checkQuota(ctx).allowed()).isFalse();
+        service.updateQuota("k1", 0L, owner);
+        assertThat(k.getDailyTokenQuota()).isNull();
+        assertThat(guard.checkQuota(ctx).allowed()).isTrue();
+        assertThat(k.getKeyHash()).isEqualTo("same");
+        for (Long n : new Long[]{null, -1L, Long.MAX_VALUE})
+            assertThatThrownBy(() -> service.updateQuota("k1", n, owner)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.updateQuota("k1", 0L, new CurrentActor("u2", "other", UserRole.DEVELOPER)))
+                .isInstanceOf(IllegalStateException.class);
+        k.setStatus("ROTATING");
+        assertThatThrownBy(() -> service.updateQuota("k1", 0L, owner)).isInstanceOf(IllegalArgumentException.class);
+        k.setManagedBy(OpenApiKeyService.MANAGED_BY_SHARE_LINK);
+        assertThatThrownBy(() -> service.updateQuota("k1", 0L, owner)).isInstanceOf(IllegalStateException.class);
+    }
+
     private static OpenApiKey key(String id, String managedBy) {
         OpenApiKey k = new OpenApiKey();
         k.setId(id);

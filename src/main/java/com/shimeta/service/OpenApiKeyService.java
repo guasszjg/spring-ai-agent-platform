@@ -165,7 +165,7 @@ public class OpenApiKeyService {
         key.setAgentScope(agentScope);
         key.setIpAllowlist(request.getIpAllowlist());
         key.setRateLimitRpm(request.getRateLimitRpm());
-        key.setDailyTokenQuota(request.getDailyTokenQuota());
+        key.setDailyTokenQuota(validateQuota(request.getDailyTokenQuota()));
         key.setExpiresAt(parseExpiry(request.getExpiresAt()));
         key = keyRepository.save(key);
         auditRecorder.record("key.create", "API_KEY", key.getId(), "SUCCESS", null, "LOW", key.getKeyPrefix());
@@ -347,6 +347,27 @@ public class OpenApiKeyService {
         } catch (java.time.DateTimeException e) {
             throw new IllegalArgumentException("到期时间格式无效");
         }
+    }
+
+    private static Long validateQuota(Long quota) {
+        if (quota != null && (quota < 0 || quota > 9007199254740991L))
+            throw new IllegalArgumentException("每日 Token 配额超出范围");
+        return quota == null || quota == 0 ? null : quota;
+    }
+
+    @Transactional
+    public OpenApiKey updateQuota(String id, Long quota, CurrentActor actor) {
+        OpenApiKey key = requireOwned(id, actor);
+        if (!"ACTIVE".equals(key.getStatus()) && !"DISABLED".equals(key.getStatus()))
+            throw new IllegalArgumentException("仅可修改启用或停用凭证的配额");
+        if (quota == null) throw new IllegalArgumentException("请指定每日 Token 配额，0 表示不限额");
+        Long before = key.getDailyTokenQuota();
+        key.setDailyTokenQuota(validateQuota(quota));
+        OpenApiKey saved = keyRepository.save(key);
+        auditRecorder.record("key.quota", "API_KEY", id, "SUCCESS", null, "MEDIUM",
+                "每日 Token 配额 " + (before == null ? "不限" : before) + " → " +
+                (quota == 0 ? "不限" : quota));
+        return saved;
     }
 
     @Transactional
