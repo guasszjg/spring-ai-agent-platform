@@ -3,6 +3,7 @@ package com.shimeta.controller;
 import com.shimeta.model.ApiResponse;
 import com.shimeta.model.CreateOpenApiKeyRequest;
 import com.shimeta.model.OpenApiKey;
+import com.shimeta.model.UpdateOpenApiKeyRequest;
 import com.shimeta.security.CurrentActor;
 import com.shimeta.service.OpenApiKeyService;
 import org.springframework.http.HttpStatus;
@@ -42,14 +43,18 @@ public class OpenApiKeyController {
         LocalDate today = LocalDate.now();
         long resetAt = today.plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli();
         Map<String, Long> totals = new HashMap<>();
+        Map<String, String> ownerRoles = new HashMap<>();
         if (!keys.isEmpty()) {
             for (var row : usage.tokensByKey(keys.stream().map(OpenApiKey::getId).toList(), today))
                 totals.put(row.getApiKeyId(), row.getTokens());
+            ownerRoles = openApiKeyService.ownerRoles(keys.stream().map(OpenApiKey::getOwnerId).toList());
         }
+        Map<String, String> resolvedRoles = ownerRoles;
         var list = keys.stream().map(key -> {
             var view = openApiKeyService.toView(key);
             view.put("todayTokens", totals.getOrDefault(key.getId(), 0L));
             view.put("quotaResetAtMs", resetAt);
+            view.put("ownerRole", resolvedRoles.getOrDefault(key.getOwnerId(), ""));
             return view;
         }).toList();
         return ResponseEntity.ok(ApiResponse.ok(list));
@@ -60,6 +65,19 @@ public class OpenApiKeyController {
         try {
             return ResponseEntity.status(HttpStatus.CREATED)
                     .body(ApiResponse.ok("凭证已创建，明文仅显示一次", openApiKeyService.create(request, CurrentActor.get())));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(e.getMessage()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
+        }
+    }
+
+    @PutMapping("/{id}")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> update(@PathVariable String id,
+            @RequestBody UpdateOpenApiKeyRequest request) {
+        try {
+            var key = openApiKeyService.update(id, request, CurrentActor.get());
+            return ResponseEntity.ok(ApiResponse.ok("凭证配置已更新，原 Key 保持不变", openApiKeyService.toView(key)));
         } catch (IllegalStateException e) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(e.getMessage()));
         } catch (IllegalArgumentException e) {

@@ -4,6 +4,7 @@ import com.shimeta.model.Agent;
 import com.shimeta.model.AppUser;
 import com.shimeta.model.CreateOpenApiKeyRequest;
 import com.shimeta.model.OpenApiKey;
+import com.shimeta.model.UpdateOpenApiKeyRequest;
 import com.shimeta.model.UserRole;
 import com.shimeta.model.UserStatus;
 import com.shimeta.repository.AgentRepository;
@@ -20,11 +21,15 @@ import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -353,6 +358,126 @@ public class OpenApiKeyService {
         if (quota != null && (quota < 0 || quota > 9007199254740991L))
             throw new IllegalArgumentException("每日 Token 配额超出范围");
         return quota == null || quota == 0 ? null : quota;
+    }
+
+    @Transactional
+    public OpenApiKey update(String id, UpdateOpenApiKeyRequest request, CurrentActor actor) {
+        if (actor == null || actor.isViewer()) {
+            throw new IllegalStateException("无权修改开放凭证");
+        }
+        OpenApiKey key = requireOwned(id, actor);
+        if (!"ACTIVE".equals(key.getStatus()) && !"DISABLED".equals(key.getStatus())) {
+            throw new IllegalArgumentException("仅可修改启用或停用凭证的配置");
+        }
+        AppUser owner = userRepository.findById(key.getOwnerId())
+                .orElseThrow(() -> new IllegalArgumentException("凭证所属账号不存在"));
+        UserRole ownerRole = UserRole.fromRaw(owner.getRole());
+
+        List<String> changes = new ArrayList<>();
+        boolean permissionChanged = false;
+
+        if (request.getName() != null) {
+            String name = request.getName().trim();
+            if (name.isEmpty()) {
+                throw new IllegalArgumentException("请填写凭证名称");
+            }
+            if (name.length() > 100) {
+                throw new IllegalArgumentException("凭证名称不能超过 100 个字符");
+            }
+            if (!name.equals(key.getName())) {
+                changes.add("名称 " + key.getName() + " → " + name);
+                key.setName(name);
+            }
+        }
+
+        if (request.getScopes() != null) {
+            List<String> nextScopes = normalizeList(request.getScopes());
+            OpenApiScopes.validateAgainstRole(ownerRole, nextScopes);
+            List<String> prevScopes = normalizeList(key.getScopes());
+            if (!new LinkedHashSet<>(prevScopes).equals(new LinkedHashSet<>(nextScopes))) {
+                changes.add("权限 " + prevScopes + " → " + nextScopes);
+                permissionChanged = true;
+            }
+            key.setScopes(nextScopes);
+        }
+
+        if (request.getAgentScope() != null) {
+            List<String> nextAgents = normalizeList(request.getAgentScope());
+            if (ownerRole == UserRole.SUPER_ADMIN && nextAgents.isEmpty()) {
+                throw new IllegalArgumentException("超级管理员凭证必须限定智能体范围，禁止 agent_scope 为空");
+            }
+            List<String> prevAgents = normalizeList(key.getAgentScope());
+            if (!new LinkedHashSet<>(prevAgents).equals(new LinkedHashSet<>(nextAgents))) {
+                changes.add("智能体范围 " + (prevAgents.isEmpty() ? "全部" : prevAgents.size() + " 个")
+                        + " → " + (nextAgents.isEmpty() ? "全部" : nextAgents.size() + " 个"));
+                permissionChanged = true;
+            }
+            key.setAgentScope(nextAgents);
+        }
+
+        if (request.getDailyTokenQuota() != null) {
+            Long nextQuota = validateQuota(request.getDailyTokenQuota());
+            Long prevQuota = key.getDailyTokenQuota();
+            if (!java.util.Objects.equals(prevQuota, nextQuota)) {
+                changes.add("每日 Token 配额 " + (prevQuota == null ? "不限" : prevQuota)
+                        + " → " + (nextQuota == null ? "不限" : nextQuota));
+                key.setDailyTokenQuota(nextQuota);
+            }
+        }
+
+        if (request.getExpiresAt() != null && !request.getExpiresAt().isBlank()) {
+            String rawExpiry = request.getExpiresAt().trim();
+            if (!"keep".equalsIgnoreCase(rawExpiry)) {
+                LocalDateTime nextExpiry = "permanent".equalsIgnoreCase(rawExpiry) ? null : parseExpiry(rawExpiry);
+                LocalDateTime prevExpiry = key.getExpiresAt();
+                if (!java.util.Objects.equals(prevExpiry, nextExpiry)) {
+                    changes.add("有效期 " + (prevExpiry == null ? "永久" : prevExpiry)
+                            + " → " + (nextExpiry == null ? "永久" : nextExpiry));
+                    key.setExpiresAt(nextExpiry);
+                }
+            }
+        }
+
+        OpenApiKey saved = keyRepository.save(key);
+        if (!changes.isEmpty()) {
+            auditRecorder.record("key.update", "API_KEY", id, "SUCCESS", null,
+                    permissionChanged ? "HIGH" : "MEDIUM", String.join("；", changes));
+        }
+        return saved;
+    }
+
+    private static List<String> normalizeList(List<String> values) {
+        if (values == null || values.isEmpty()) {
+            return new ArrayList<>();
+        }
+        Set<String> deduped = new LinkedHashSet<>();
+        for (String v : values) {
+            if (v != null && !v.isBlank()) {
+                deduped.add(v.trim());
+            }
+        }
+        return new ArrayList<>(deduped);
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, String> ownerRoles(Collection<String> ownerIds) {
+        Map<String, String> map = new HashMap<>();
+        if (ownerIds == null || ownerIds.isEmpty()) {
+            return map;
+        }
+        Set<String> ids = new LinkedHashSet<>();
+        for (String id : ownerIds) {
+            if (id != null && !id.isBlank()) {
+                ids.add(id);
+            }
+        }
+        if (ids.isEmpty()) {
+            return map;
+        }
+        for (AppUser user : userRepository.findAllById(ids)) {
+            map.put(user.getId(), UserRole.fromRaw(user.getRole()).getCode());
+        }
+        return map;
     }
 
     @Transactional

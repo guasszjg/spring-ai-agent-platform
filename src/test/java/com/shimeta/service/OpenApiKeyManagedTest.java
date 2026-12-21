@@ -154,4 +154,117 @@ class OpenApiKeyManagedTest {
         assertThat(k.getKeyHash()).hasSize(64);
         assertThat(k.getKeyPrefix()).startsWith("managed-");
     }
+
+    @Test
+    @DisplayName("编辑凭证可原地修改名称、权限、智能体范围、配额与有效期，保持原 Key 不变")
+    void updateKeyInPlacePreservesIdentityAndAudits() {
+        var userRepo = mock(UserRepository.class);
+        var audit = mock(AuditRecorder.class);
+        var svc = new OpenApiKeyService(repo, userRepo, mock(AgentRepository.class), audit, mock(OwnerNameResolver.class));
+
+        var ownerUser = new com.shimeta.model.AppUser();
+        ownerUser.setId("u1");
+        ownerUser.setRole(UserRole.DEVELOPER.getCode());
+        when(userRepo.findById("u1")).thenReturn(Optional.of(ownerUser));
+
+        var k = key("k1", null);
+        k.setName("旧名称");
+        k.setKeyHash("hash-keep");
+        k.setKeyPrefix("sk-live-12345678");
+        k.setStatus("ACTIVE");
+        k.setScopes(List.of("chat"));
+        k.setAgentScope(List.of("a1"));
+        k.setDailyTokenQuota(50000L);
+        var origExpiry = java.time.LocalDateTime.now().plusDays(10).withNano(0);
+        k.setExpiresAt(origExpiry);
+        when(repo.findById("k1")).thenReturn(Optional.of(k));
+        when(repo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        var actor = new CurrentActor("u1", "dev", UserRole.DEVELOPER);
+        var req = new com.shimeta.model.UpdateOpenApiKeyRequest();
+        req.setName("  新名称  ");
+        req.setScopes(List.of("chat", "agents:read", "chat"));
+        req.setAgentScope(List.of("a1", "a2", "a1"));
+        req.setDailyTokenQuota(100000L);
+        req.setExpiresAt("keep");
+
+        var saved = svc.update("k1", req, actor);
+        assertThat(saved.getName()).isEqualTo("新名称");
+        assertThat(saved.getScopes()).containsExactly("chat", "agents:read");
+        assertThat(saved.getAgentScope()).containsExactly("a1", "a2");
+        assertThat(saved.getDailyTokenQuota()).isEqualTo(100000L);
+        assertThat(saved.getExpiresAt()).isEqualTo(origExpiry);
+        assertThat(saved.getKeyHash()).isEqualTo("hash-keep");
+        assertThat(saved.getKeyPrefix()).isEqualTo("sk-live-12345678");
+        assertThat(saved.getStatus()).isEqualTo("ACTIVE");
+        org.mockito.Mockito.verify(audit).record(
+                org.mockito.ArgumentMatchers.eq("key.update"),
+                org.mockito.ArgumentMatchers.eq("API_KEY"),
+                org.mockito.ArgumentMatchers.eq("k1"),
+                org.mockito.ArgumentMatchers.eq("SUCCESS"),
+                org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.eq("HIGH"),
+                org.mockito.ArgumentMatchers.contains("权限"));
+
+        // 设为永久有效与不限配额
+        var clearReq = new com.shimeta.model.UpdateOpenApiKeyRequest();
+        clearReq.setDailyTokenQuota(0L);
+        clearReq.setExpiresAt("permanent");
+        svc.update("k1", clearReq, actor);
+        assertThat(k.getDailyTokenQuota()).isNull();
+        assertThat(k.getExpiresAt()).isNull();
+    }
+
+    @Test
+    @DisplayName("编辑凭证严格校验权限、超管智能体范围、名称、状态与归属")
+    void updateKeyRejectsInvalidAndUnauthorizedChanges() {
+        var userRepo = mock(UserRepository.class);
+        var svc = new OpenApiKeyService(repo, userRepo, mock(AgentRepository.class), mock(AuditRecorder.class), mock(OwnerNameResolver.class));
+
+        var adminUser = new com.shimeta.model.AppUser();
+        adminUser.setId("u1");
+        adminUser.setRole(UserRole.SUPER_ADMIN.getCode());
+        when(userRepo.findById("u1")).thenReturn(Optional.of(adminUser));
+
+        var k = key("k1", null);
+        k.setName("联调凭证");
+        k.setStatus("ACTIVE");
+        k.setScopes(List.of("chat"));
+        k.setAgentScope(List.of("a1"));
+        when(repo.findById("k1")).thenReturn(Optional.of(k));
+
+        var admin = new CurrentActor("u1", "admin", UserRole.SUPER_ADMIN);
+        var emptyAgents = new com.shimeta.model.UpdateOpenApiKeyRequest();
+        emptyAgents.setAgentScope(List.of());
+        assertThatThrownBy(() -> svc.update("k1", emptyAgents, admin)).isInstanceOf(IllegalArgumentException.class);
+
+        var emptyScopes = new com.shimeta.model.UpdateOpenApiKeyRequest();
+        emptyScopes.setScopes(List.of());
+        assertThatThrownBy(() -> svc.update("k1", emptyScopes, admin)).isInstanceOf(IllegalArgumentException.class);
+
+        var badScope = new com.shimeta.model.UpdateOpenApiKeyRequest();
+        badScope.setScopes(List.of("unknown:scope"));
+        assertThatThrownBy(() -> svc.update("k1", badScope, admin)).isInstanceOf(IllegalArgumentException.class);
+
+        var blankName = new com.shimeta.model.UpdateOpenApiKeyRequest();
+        blankName.setName("   ");
+        assertThatThrownBy(() -> svc.update("k1", blankName, admin)).isInstanceOf(IllegalArgumentException.class);
+
+        var viewer = new CurrentActor("u3", "v", UserRole.VIEWER);
+        assertThatThrownBy(() -> svc.update("k1", new com.shimeta.model.UpdateOpenApiKeyRequest(), viewer))
+                .isInstanceOf(IllegalStateException.class);
+
+        var other = new CurrentActor("u2", "other", UserRole.DEVELOPER);
+        assertThatThrownBy(() -> svc.update("k1", new com.shimeta.model.UpdateOpenApiKeyRequest(), other))
+                .isInstanceOf(IllegalStateException.class);
+
+        k.setStatus("REVOKED");
+        assertThatThrownBy(() -> svc.update("k1", new com.shimeta.model.UpdateOpenApiKeyRequest(), admin))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        k.setStatus("ACTIVE");
+        k.setManagedBy(OpenApiKeyService.MANAGED_BY_SHARE_LINK);
+        assertThatThrownBy(() -> svc.update("k1", new com.shimeta.model.UpdateOpenApiKeyRequest(), admin))
+                .isInstanceOf(IllegalStateException.class);
+    }
 }
