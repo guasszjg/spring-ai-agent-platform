@@ -279,7 +279,6 @@ public class OpenApiKeyService {
         newKey.setOwnerId(oldKey.getOwnerId());
         newKey.setCreatedBy(actor.getUserId());
         newKey.setIssuerAuthVersion(actor.getAuthVersion());
-        newKey.setNavigationDeviceId(oldKey.getNavigationDeviceId());
         newKey.setName(oldKey.getName() + " (轮换)");
         newKey.setKeyPrefix(newPlaintext.substring(0, Math.min(16, newPlaintext.length())));
         newKey.setKeyHash(sha256(newPlaintext));
@@ -315,7 +314,7 @@ public class OpenApiKeyService {
     }
 
     /**
-     * 给平台托管凭证（分享链接）绑定或解除导航起点：空字符串解除。规则与 {@link #bindNavigation} 相同，
+     * 给平台托管凭证（分享链接）绑定或解除导航起点：空字符串解除。
      * 只有超级管理员可以设置；权限和链接归属由调用方（分享链接服务）先校验。
      */
     @Transactional
@@ -339,23 +338,6 @@ public class OpenApiKeyService {
             k.setNavigationDeviceId(device);
             keyRepository.save(k);
         });
-    }
-
-    @Transactional
-    public OpenApiKey bindNavigation(String id, String device, CurrentActor actor) {
-        if (actor == null || !actor.isSuperAdmin()) throw new IllegalStateException("仅超级管理员可绑定导航起点");
-        OpenApiKey key = requireOwned(id, actor);
-        if (!"ACTIVE".equals(key.getStatus()) || !key.getScopes().contains("chat"))
-            throw new IllegalArgumentException("请选择有效的对话凭证");
-        if (device == null) throw new IllegalArgumentException("缺少 deviceId，解绑时请传空字符串");
-        String value = device.strip();
-        if (!value.isEmpty() && !value.matches("[A-Za-z0-9_-]{1,64}"))
-            throw new IllegalArgumentException("起点限 1 至 64 位字母、数字、下划线或短横线");
-        key.setNavigationDeviceId(value.isEmpty() ? null : value);
-        OpenApiKey saved = keyRepository.save(key);
-        auditRecorder.record("key.navigation", "API_KEY", id, "SUCCESS", null, "MEDIUM",
-                value.isEmpty() ? "解除导航绑定" : "导航起点 " + value);
-        return saved;
     }
 
     @Transactional
@@ -440,7 +422,6 @@ public class OpenApiKeyService {
         map.put("ownerUsername", ownerNameResolver.username(key.getOwnerId()));
         map.put("createdBy", key.getCreatedBy());
         map.put("name", key.getName());
-        map.put("navigationDeviceId", key.getNavigationDeviceId());
         map.put("keyPrefix", key.getKeyPrefix());
         map.put("scopes", key.getScopes());
         map.put("agentScope", key.getAgentScope());

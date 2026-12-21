@@ -49,19 +49,6 @@ public class OpenApiKeyController {
         }
     }
 
-    @PutMapping("/{id}/navigation")
-    public ResponseEntity<ApiResponse<Map<String, Object>>> navigation(@PathVariable String id,
-                                                                      @RequestBody Map<String, String> body) {
-        try {
-            var key = openApiKeyService.bindNavigation(id, body.get("deviceId"), CurrentActor.get());
-            return ResponseEntity.ok(ApiResponse.ok(openApiKeyService.toView(key)));
-        } catch (IllegalStateException e) {
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(e.getMessage()));
-        } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
-        }
-    }
-
     @PutMapping("/{id}/status")
     public ResponseEntity<ApiResponse<Map<String, Object>>> status(@PathVariable String id, @RequestBody Map<String, String> body) {
         try {

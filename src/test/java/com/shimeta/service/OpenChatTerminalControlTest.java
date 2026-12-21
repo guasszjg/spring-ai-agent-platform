@@ -95,27 +95,32 @@ class OpenChatTerminalControlTest {
     }
 
     @Test
-    void navigationIsBoundToTheKeyAndNotSelectedByTheRequest() throws Exception {
+    void navigationUsesAgentInputInsteadOfLegacyKeyOrigin() throws Exception {
         var req = new ObjectMapper().readValue("""
                 {"agent_id":"a1","message":"带我去书店","stream":false,"device_id":"D01"}
                 """, OpenApiChatRequest.class);
         assertThat(code(service.chat(req, null))).isEqualTo("navigation_device_mismatch");
         OpenApiContext.get().getKey().setNavigationDeviceId("D02");
         assertThat(code(service.chat(req, null))).isEqualTo("navigation_device_mismatch");
+        agentRepository.findById("a1").orElseThrow().setToolsConfig("""
+                [{"name":"mcp_d01__mall_navigate","enabled":true,"config":{"paramBindings":{"device_id":"nav_device"}}}]
+                """);
+        req.setInputs(java.util.Map.of("nav_device", "D01"));
         req.setDeviceId(null);
         req.setConversationId("foreign");
         assertThat(code(service.chat(req, null))).isEqualTo("navigation_session_mismatch");
         req.setConversationId("");
         when(terminal.reserveChatCall(client)).thenReturn(granted());
         var answer = new ChatResponse("a1", "agent", "路线", 10L, "m", 5);
-        answer.setNavigation(new com.shimeta.mcp.NavigationTurn.MapCard("D02","S1","书店","步行","http://nav/map"));
+        answer.setNavigation(new com.shimeta.mcp.NavigationTurn.MapCard("D01","S1","书店","步行","http://nav/map"));
         when(aiChatService.chat(any())).thenReturn(answer);
         var response = (ResponseEntity<?>) service.chat(req, null);
         var data = (java.util.Map<?,?>) ((com.shimeta.model.ApiResponse<?>) response.getBody()).getData();
-        assertThat(((java.util.Map<?,?>) data.get("navigation")).get("device_id")).isEqualTo("D02");
+        assertThat(((java.util.Map<?,?>) data.get("navigation")).get("device_id")).isEqualTo("D01");
         var captor = org.mockito.ArgumentCaptor.forClass(ChatRequest.class);
         verify(aiChatService).chat(captor.capture());
-        assertThat(captor.getValue().getNavigationBinding().device()).isEqualTo("D02");
+        assertThat(captor.getValue().getNavigationBinding().device()).isNull();
+        assertThat(captor.getValue().getInputs().get("nav_device")).isEqualTo("D01");
         assertThat(captor.getValue().getNavigationBinding().session()).hasSize(64);
         var blocked = new java.util.HashMap<String,Object>();
         OpenChatService.addNavigation(blocked, answer, true);

@@ -26,18 +26,27 @@ class OpenApiKeyManagedTest {
             mock(AgentRepository.class), mock(AuditRecorder.class), mock(OwnerNameResolver.class));
 
     @Test
-    void onlyAdminCanBindValidOriginsAndUnbind() {
+    void legacyKeyOriginDoesNotOverrideAgentVariable() {
         var k = key("k1", null);
+        k.setNavigationDeviceId("D02");
+        assertThat(OpenChatService.fixedNavigationOrigin(k)).isNull();
+    }
+
+    @Test
+    void onlyAdminCanBindValidShareOriginsAndUnbind() {
+        var k = key("k1", OpenApiKeyService.MANAGED_BY_SHARE_LINK);
         k.setScopes(List.of("chat"));
         var admin = new CurrentActor("u1", "admin", UserRole.SUPER_ADMIN);
         when(repo.findById("k1")).thenReturn(Optional.of(k));
         when(repo.save(any())).thenAnswer(inv -> inv.getArgument(0));
-        assertThatThrownBy(() -> service.bindNavigation("k1", "D01", new CurrentActor("u1", "d", UserRole.DEVELOPER)))
+        assertThatThrownBy(() -> service.setManagedNavigationDevice("k1", "D01", new CurrentActor("u1", "d", UserRole.DEVELOPER)))
                 .isInstanceOf(IllegalStateException.class);
-        assertThatThrownBy(() -> service.bindNavigation("k1", "D01&poi=x", admin))
+        assertThatThrownBy(() -> service.setManagedNavigationDevice("k1", "D01&poi=x", admin))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThat(service.bindNavigation("k1", "D01", admin).getNavigationDeviceId()).isEqualTo("D01");
-        assertThat(service.bindNavigation("k1", "", admin).getNavigationDeviceId()).isNull();
+        service.setManagedNavigationDevice("k1", "D01", admin);
+        assertThat(OpenChatService.fixedNavigationOrigin(k)).isEqualTo("D01");
+        service.setManagedNavigationDevice("k1", "", admin);
+        assertThat(OpenChatService.fixedNavigationOrigin(k)).isNull();
     }
 
     private static OpenApiKey key(String id, String managedBy) {

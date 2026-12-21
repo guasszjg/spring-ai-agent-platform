@@ -39,6 +39,13 @@ import java.util.concurrent.CompletableFuture;
 @Service
 public class OpenChatService {
 
+    // 普通凭证可能留有历史起点。仅分享链接沿用固定起点，开放调用由智能体变量提供。
+    static String fixedNavigationOrigin(OpenApiKey key) {
+        return OpenApiKeyService.MANAGED_BY_SHARE_LINK.equals(key.getManagedBy())
+                ? key.getNavigationDeviceId() : null;
+    }
+
+
     private static final Logger log = LoggerFactory.getLogger(OpenChatService.class);
     /** 一次对话请求最多指定的知识库数量 */
     static final int MAX_REQUEST_KNOWLEDGE_BASES = 10;
@@ -272,7 +279,7 @@ public class OpenChatService {
         String endUser = request.getEndUser() != null && !request.getEndUser().isBlank()
                 ? request.getEndUser().trim()
                 : (request.getUser() != null && !request.getUser().isBlank() ? request.getUser().trim() : "API-Caller");
-        String device = ctx.getKey().getNavigationDeviceId();
+        String device = fixedNavigationOrigin(ctx.getKey());
         if (request.getDeviceId() != null && !request.getDeviceId().isBlank()
                 && !request.getDeviceId().strip().equals(device)) {
             return error(HttpStatus.FORBIDDEN, "navigation_device_mismatch", "导航起点与当前凭证绑定不一致");
