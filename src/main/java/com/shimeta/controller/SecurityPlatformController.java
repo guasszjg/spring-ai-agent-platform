@@ -94,6 +94,16 @@ public class SecurityPlatformController {
         return ResponseEntity.ok(ApiResponse.ok(securityPlatformService.listClients(CurrentActor.get())));
     }
 
+    @GetMapping("/clients/page")
+    public ResponseEntity<ApiResponse<PageResult<ClientCredential>>> clientsPage(
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String keyword) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                securityPlatformService.pageClients(CurrentActor.get(), page, size, status, keyword)));
+    }
+
     @PostMapping("/clients")
     public ResponseEntity<ApiResponse<ClientCredential>> saveClient(@RequestBody ClientCredential body) {
         try {

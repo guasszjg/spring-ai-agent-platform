@@ -2,6 +2,7 @@ package com.shimeta.repository;
 
 import com.shimeta.model.ClientCredential;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -11,7 +12,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
-public interface ClientCredentialRepository extends JpaRepository<ClientCredential, String> {
+public interface ClientCredentialRepository extends JpaRepository<ClientCredential, String>, JpaSpecificationExecutor<ClientCredential> {
 
     /**
      * 原子占用一次对话次数：总次数和当天次数都没用完时，两个计数各加 1；返回 0 表示有一个已用完。

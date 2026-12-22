@@ -1,7 +1,9 @@
 package com.shimeta.service;
 
+import com.shimeta.model.AppUser;
 import com.shimeta.model.ClientCredential;
 import com.shimeta.model.GuardrailPolicy;
+import com.shimeta.model.PageResult;
 import com.shimeta.repository.AuditEventRepository;
 import com.shimeta.repository.ClientCredentialRepository;
 import com.shimeta.repository.ExternalIdentityRepository;
@@ -9,13 +11,22 @@ import com.shimeta.repository.GuardrailPolicyRepository;
 import com.shimeta.repository.OpenApiKeyRepository;
 import com.shimeta.security.CurrentActor;
 import com.shimeta.security.OpenApiAuthFilter;
+import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Root;
+import jakarta.persistence.criteria.Subquery;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 @Service
@@ -99,12 +110,75 @@ public class SecurityPlatformService {
         } else {
             list = actor != null ? clientRepository.findByOwnerIdOrderByUpdatedAtDesc(actor.getUserId()) : List.of();
         }
+        populateOwnerUsernames(list);
+        return list;
+    }
+
+    @Transactional(readOnly = true)
+    public PageResult<ClientCredential> pageClients(CurrentActor actor, int page, int size, String status, String keyword) {
+        int pageNum = Math.max(page, 1);
+        int pageSize = Math.min(Math.max(size, 1), 100);
+        if (actor == null) {
+            return new PageResult<>(List.of(), 0, pageNum, pageSize);
+        }
+        String normalizedStatus = status != null && !status.isBlank() ? status.trim().toUpperCase(Locale.ROOT) : null;
+        String normalizedKeyword = keyword != null && !keyword.isBlank() ? keyword.trim().toLowerCase(Locale.ROOT) : null;
+        String ownerKeyword = normalizedKeyword != null && normalizedKeyword.startsWith("@")
+                ? normalizedKeyword.substring(1)
+                : normalizedKeyword;
+
+        Specification<ClientCredential> spec = (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            if (!actor.isSuperAdmin()) {
+                predicates.add(cb.equal(root.get("ownerId"), actor.getUserId()));
+            }
+            if (normalizedStatus != null) {
+                predicates.add(cb.equal(cb.upper(root.get("status")), normalizedStatus));
+            }
+            if (normalizedKeyword != null) {
+                String like = "%" + escapeLike(normalizedKeyword) + "%";
+                List<Predicate> keywordOr = new ArrayList<>();
+                keywordOr.add(cb.like(cb.lower(cb.coalesce(root.<String>get("clientId"), "")), like, '\\'));
+                keywordOr.add(cb.like(cb.lower(cb.coalesce(root.<String>get("label"), "")), like, '\\'));
+                keywordOr.add(cb.like(cb.lower(cb.coalesce(root.<String>get("clientType"), "")), like, '\\'));
+                keywordOr.add(cb.like(cb.lower(cb.coalesce(root.<String>get("ownerId"), "")), like, '\\'));
+                if (ownerKeyword != null && !ownerKeyword.isBlank()) {
+                    String ownerLike = "%" + escapeLike(ownerKeyword) + "%";
+                    Subquery<String> userSubquery = query.subquery(String.class);
+                    Root<AppUser> userRoot = userSubquery.from(AppUser.class);
+                    userSubquery.select(userRoot.<String>get("id"))
+                            .where(cb.and(
+                                    cb.equal(userRoot.get("id"), root.get("ownerId")),
+                                    cb.like(cb.lower(cb.coalesce(userRoot.<String>get("username"), "")), ownerLike, '\\')
+                            ));
+                    keywordOr.add(cb.exists(userSubquery));
+                }
+                predicates.add(cb.or(keywordOr.toArray(new Predicate[0])));
+            }
+            return cb.and(predicates.toArray(new Predicate[0]));
+        };
+
+        Page<ClientCredential> result = clientRepository.findAll(
+                spec,
+                PageRequest.of(pageNum - 1, pageSize, Sort.by(Sort.Direction.DESC, "updatedAt")));
+        List<ClientCredential> records = result.getContent();
+        populateOwnerUsernames(records);
+        return new PageResult<>(records, result.getTotalElements(), pageNum, pageSize);
+    }
+
+    private void populateOwnerUsernames(List<ClientCredential> list) {
+        if (list == null || list.isEmpty()) {
+            return;
+        }
         Map<String, String> names = ownerNameResolver.usernames(
                 list.stream().map(ClientCredential::getOwnerId).toList());
         for (ClientCredential client : list) {
             client.setOwnerUsername(OwnerNameResolver.lookup(names, client.getOwnerId()));
         }
-        return list;
+    }
+
+    private static String escapeLike(String raw) {
+        return raw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 
     @Transactional
