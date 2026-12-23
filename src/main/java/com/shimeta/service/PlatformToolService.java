@@ -349,6 +349,9 @@ public class PlatformToolService {
         if (isBocha(entity)) {
             return toolRegistry.testBochaConnection(key);
         }
+        if ("hot_list".equals(entity.getCode())) {
+            return toolRegistry.testHotList();
+        }
         if (isDeepSeekSearch(entity)) {
             return toolRegistry.testDeepSeekSearch(key != null && !key.isBlank() ? key : gatewayDeepSeekKey());
         }

@@ -37,7 +37,8 @@ public final class PlatformToolCatalog {
                         "计算历史上或未来的某个具体日期是星期几。当用户询问某一天是周几或星期几时调用。",
                         50),
                 searchTool(),
-                deepSeekSearchTool()
+                deepSeekSearchTool(),
+                hotListTool()
         );
     }
 
@@ -58,6 +59,25 @@ public final class PlatformToolCatalog {
         tool.setEnabled(true);
         tool.setBuiltin(true);
         tool.setSortOrder(sort);
+        return tool;
+    }
+
+    private static PlatformTool hotListTool() {
+        PlatformTool tool = new PlatformTool();
+        tool.setId("tool-hot-list");
+        tool.setCode(HotListTool.CODE);
+        tool.setName(HotListTool.NAME);
+        tool.setTitle(HotListTool.NAME);
+        tool.setPrefix("hot");
+        tool.setCategory("SEARCH");
+        tool.setIcon("fa-solid fa-fire");
+        tool.setIconClass("icon-blue");
+        tool.setHelp("获取 36氪、知乎、微博、掘金和今日头条的热榜，按来源提供时间信息。");
+        tool.setDescription(HotListTool.DESCRIPTION);
+        tool.setConfigJson("{\"count\":5}");
+        tool.setEnabled(true);
+        tool.setBuiltin(true);
+        tool.setSortOrder(62);
         return tool;
     }
 

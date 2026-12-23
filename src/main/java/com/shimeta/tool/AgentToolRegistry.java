@@ -296,6 +296,11 @@ public class AgentToolRegistry {
                         "required", List.of("query")
                 ));
 
+        if (enabledToolNames != null && enabledToolNames.stream().anyMatch(t ->
+                HotListTool.CODE.equalsIgnoreCase(t) || HotListTool.NAME.equals(t))) {
+            addIfEnabled(list, enabledToolNames, HotListTool.NAME, HotListTool.CODE, HotListTool.DESCRIPTION, HotListTool.schema());
+        }
+
         addIfEnabled(list, enabledToolNames, "DeepSeek 联网搜索", "deepseek_web_search",
                 "DeepSeek 联网搜索引擎。当用户询问最新时事、实时天气、新闻事件、实时数据或任何需要获取最新互联网真实信息的场景时，必须调用本工具检索权威事实。注意：严禁用本工具查询“今天几号”、“现在几点”等系统时钟问题（当前日期时间请直接使用系统基准时间或获取当前时间工具）。",
                 Map.of("type", "object",
@@ -438,7 +443,7 @@ public class AgentToolRegistry {
             return;
         }
         String code = TOOL_ALIASES.getOrDefault(toolName, toolName);
-        boolean known = code.startsWith("time_") || com.shimeta.service.KnowledgeSearchSession.TOOL_NAME.equals(code) || "bocha_web_search".equals(code) || "deepseek_web_search".equals(code)
+        boolean known = HotListTool.CODE.equals(code) || code.startsWith("time_") || com.shimeta.service.KnowledgeSearchSession.TOOL_NAME.equals(code) || "bocha_web_search".equals(code) || "deepseek_web_search".equals(code)
                 || findHttpTool(code) != null || findMcpTool(code) != null;
         if (!known) {
             return;
@@ -476,6 +481,7 @@ public class AgentToolRegistry {
                 case "time_timestamp_converter", "timestamp_converter" -> handleTimestampConverter(root);
                 case "time_date_calculator", "date_calculator" -> handleDateCalculator(root);
                 case "bocha_web_search", "web_search" -> handleBochaWebSearch(root);
+                case HotListTool.CODE -> HotListTool.execute(httpClient, objectMapper, root, platformInt(HotListTool.CODE, "count", 5));
                 case "deepseek_web_search" -> handleDeepSeekWebSearch(root);
                 default -> handleCustomOrUnknown(toolName, root);
             };
@@ -775,6 +781,10 @@ public class AgentToolRegistry {
             case 400 -> "搜索参数无效";
             default -> "服务暂不可用，请稍后再试";
         };
+    }
+
+    public Map<String, Object> testHotList() {
+        return HotListTool.test(httpClient, objectMapper);
     }
 
     public Map<String, Object> testDeepSeekSearch(String apiKey) {

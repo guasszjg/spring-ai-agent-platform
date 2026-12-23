@@ -1073,6 +1073,9 @@ public class AiChatService {
             if (hasTime) {
                 toolGuide.append("- 当前智能体已装配时间工具集（包含获取当前时间、星期几计算器等）。当用户询问“今天多少号”、“今天几号”、“现在几点”、“当前日期”等本地时序问题时，可直接参考系统基准时间或优先调用 `time_get_current_time` 工具，严禁使用联网搜索查询当前本地系统时间！\n");
             }
+            if (builtinToolNames.contains("热榜工具") || builtinToolNames.contains("hot_list")) {
+                toolGuide.append("- 查询平台热搜、热榜时优先调用 hot_list，按原排名回答。没有发布时间时请勿推测，不能将抓取时间或提问时间写成发布时间。\n");
+            }
             if (hasBocha || hasDeepSeekSearch) {
                 List<String> searchTools = new java.util.ArrayList<>();
                 if (hasBocha) {
