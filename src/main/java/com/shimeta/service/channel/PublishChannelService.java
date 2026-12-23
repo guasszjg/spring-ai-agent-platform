@@ -346,6 +346,7 @@ public class PublishChannelService {
                 case WECOM -> testWeCom(config, secrets);
                 case WECHAT_MP -> testWeChatMp(config, secrets);
                 case WECHAT_PERSONAL -> testWeChatPersonal(agent, ch, config, secrets);
+                case QQ -> testQq(config, secrets);
             };
             result.put("latencyMs", System.currentTimeMillis() - start);
             return result;
@@ -483,6 +484,30 @@ public class PublishChannelService {
         return okResult("微信个人号桥接通道就绪（智能体运行正常，桥接密钥有效），可直接在 Gewechat / Wechaty 桥接端接入回调地址");
     }
 
+    private Map<String, Object> testQq(Map<String, String> config, Map<String, String> secrets) throws Exception {
+        String appId = config.get("appId");
+        String appSecret = secrets.get("appSecret");
+        if (!hasText(appId) || !hasText(appSecret)) {
+            return failResult("请先填写 QQ 机器人 AppID 和 AppSecret");
+        }
+        // 本地自检 Ed25519 签名能力
+        ChannelCryptoUtils.signQqWebhook(appSecret, "self-check");
+        String body = objectMapper.writeValueAsString(Map.of("appId", appId, "clientSecret", appSecret));
+        HttpRequest req = HttpRequest.newBuilder(URI.create("https://bots.qq.com/app/getAppAccessToken"))
+                .timeout(Duration.ofSeconds(8))
+                .header("Content-Type", "application/json; charset=utf-8")
+                .POST(HttpRequest.BodyPublishers.ofString(body))
+                .build();
+        HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        JsonNode root = objectMapper.readTree(resp.body());
+        if (resp.statusCode() == 200 && hasText(root.path("access_token").asText())) {
+            String expire = root.path("expires_in").asText("7200");
+            return okResult("QQ 机器人凭据与 Ed25519 签名自检通过，已成功获取 access_token（有效期 " + expire + "s）");
+        }
+        String msg = root.path("message").asText(root.path("msg").asText("HTTP " + resp.statusCode()));
+        return failResult("QQ 机器人鉴权失败：" + msg);
+    }
+
     private static Map<String, Object> okResult(String msg) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("success", true);
@@ -530,6 +555,10 @@ public class PublishChannelService {
                         throw new IllegalArgumentException("异步回复推送地址必须以 http:// 或 https:// 开头");
                     }
                 }
+            }
+            case QQ -> {
+                if (!hasText(config.get("appId"))) throw new IllegalArgumentException("请填写 QQ 机器人 AppID");
+                if (creating && !hasText(secrets.get("appSecret"))) throw new IllegalArgumentException("请填写 QQ 机器人 AppSecret");
             }
         }
     }

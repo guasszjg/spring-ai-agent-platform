@@ -35,7 +35,8 @@ public class AgentPublishChannel {
         DINGTALK("dingtalk", "钉钉机器人"),
         WECOM("wecom", "企业微信机器人"),
         WECHAT_PERSONAL("wechat-personal", "微信个人号"),
-        WECHAT_MP("wechat-mp", "微信公众号");
+        WECHAT_MP("wechat-mp", "微信公众号"),
+        QQ("qq", "QQ 机器人");
 
         private final String slug;
         private final String label;

@@ -14,8 +14,12 @@ import javax.xml.parsers.DocumentBuilderFactory;
 import java.io.StringReader;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.security.KeyFactory;
 import java.security.MessageDigest;
+import java.security.PrivateKey;
 import java.security.SecureRandom;
+import java.security.Signature;
+import java.security.spec.PKCS8EncodedKeySpec;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.HexFormat;
@@ -280,6 +284,49 @@ public final class ChannelCryptoUtils {
                 + "<TimeStamp>" + timestamp + "</TimeStamp>"
                 + "<Nonce><![CDATA[" + escapeCdata(nonce) + "]]></Nonce>"
                 + "</xml>";
+    }
+
+    private static final byte[] ED25519_PKCS8_PREFIX = HexFormat.of().parseHex("302e020100300506032b657004220420");
+
+    /** QQ 机器人官方 Webhook v2 Ed25519 签名：将 appSecret 重复填充至 32 字节作为 Ed25519 种子 */
+    public static String signQqWebhook(String appSecret, String payload) {
+        if (appSecret == null || appSecret.isBlank()) {
+            throw new IllegalArgumentException("未配置 QQ 机器人 AppSecret");
+        }
+        try {
+            byte[] seed = deriveQqEd25519Seed(appSecret.trim());
+            byte[] pkcs8 = new byte[ED25519_PKCS8_PREFIX.length + 32];
+            System.arraycopy(ED25519_PKCS8_PREFIX, 0, pkcs8, 0, ED25519_PKCS8_PREFIX.length);
+            System.arraycopy(seed, 0, pkcs8, ED25519_PKCS8_PREFIX.length, 32);
+            PrivateKey privateKey = KeyFactory.getInstance("Ed25519").generatePrivate(new PKCS8EncodedKeySpec(pkcs8));
+            Signature sig = Signature.getInstance("Ed25519");
+            sig.initSign(privateKey);
+            sig.update((payload == null ? "" : payload).getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(sig.sign());
+        } catch (IllegalArgumentException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalStateException("QQ Webhook Ed25519 签名失败", e);
+        }
+    }
+
+    /** QQ 机器人回调验签（RFC 8032 Ed25519 为确定性签名，可直接恒定时间比对） */
+    public static boolean verifyQqSignature(String appSecret, String timestamp, String rawBody, String signatureHex) {
+        if (appSecret == null || appSecret.isBlank() || timestamp == null || timestamp.isBlank()
+                || signatureHex == null || signatureHex.isBlank()) {
+            return false;
+        }
+        String expected = signQqWebhook(appSecret, timestamp.trim() + (rawBody == null ? "" : rawBody));
+        return constantTimeEquals(expected.toLowerCase(), signatureHex.trim().toLowerCase());
+    }
+
+    private static byte[] deriveQqEd25519Seed(String secret) {
+        byte[] src = secret.getBytes(StandardCharsets.UTF_8);
+        byte[] seed = new byte[32];
+        for (int i = 0; i < 32; i++) {
+            seed[i] = src[i % src.length];
+        }
+        return seed;
     }
 
     public record WxDecrypted(String content, String receiveId) {}

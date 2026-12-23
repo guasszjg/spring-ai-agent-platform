@@ -254,4 +254,32 @@ class PublishChannelTest {
         assertEquals(128L, ok.getBody().get("tokens"));
         verify(channelRepository).recordSuccessUsage(eq("ch-wxp1"), eq(128L), any(), any());
     }
+
+    @Test
+    void dispatch_qqWebhookShouldSignOp13ChallengeAndVerifyEd25519Header() throws Exception {
+        String secret = "qq-bot-secret-2026";
+        AgentPublishChannel ch = new AgentPublishChannel();
+        ch.setId("ch-qq1");
+        ch.setAgentId("agent-1");
+        ch.setChannelType("QQ");
+        ch.setCode("qq-code");
+        ch.setConfigJson(objectMapper.writeValueAsString(Map.of("appId", "102099999")));
+        ch.setSecretsCipher(secretCrypto.encrypt(objectMapper.writeValueAsString(Map.of("appSecret", secret))));
+
+        when(channelRepository.findByCode("qq-code")).thenReturn(Optional.of(ch));
+
+        String rawBody = "{\"op\":13,\"d\":{\"plain_token\":\"pt-hello-888\",\"event_ts\":\"1734940000\"}}";
+        String ts = "1734940000";
+        String validHeaderSig = ChannelCryptoUtils.signQqWebhook(secret, ts + rawBody);
+
+        // 1) 错误签名拒绝 401
+        ResponseEntity<Map<String, Object>> bad = dispatchService.handleQq("qq-code", ts, "00deadbeef", rawBody, null);
+        assertEquals(401, bad.getStatusCode().value());
+
+        // 2) 正确签名通过并返回 Ed25519 挑战签名
+        ResponseEntity<Map<String, Object>> ok = dispatchService.handleQq("qq-code", ts, validHeaderSig, rawBody, null);
+        assertEquals(200, ok.getStatusCode().value());
+        assertEquals("pt-hello-888", ok.getBody().get("plain_token"));
+        assertEquals(ChannelCryptoUtils.signQqWebhook(secret, "1734940000pt-hello-888"), ok.getBody().get("signature"));
+    }
 }

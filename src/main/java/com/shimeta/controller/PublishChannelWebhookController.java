@@ -97,4 +97,14 @@ public class PublishChannelWebhookController {
             HttpServletRequest request) {
         return dispatchService.handleWeChatPersonal(code, secretHeader, authHeader, body, request);
     }
+
+    @PostMapping("/qq/{code}")
+    public ResponseEntity<Map<String, Object>> qq(
+            @PathVariable String code,
+            @RequestHeader(value = "X-Signature-Timestamp", required = false) String timestamp,
+            @RequestHeader(value = "X-Signature-Ed25519", required = false) String signature,
+            @RequestBody String rawBody,
+            HttpServletRequest request) {
+        return dispatchService.handleQq(code, timestamp, signature, rawBody, request);
+    }
 }

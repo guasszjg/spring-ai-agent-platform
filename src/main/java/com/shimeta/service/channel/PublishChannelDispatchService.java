@@ -57,7 +57,7 @@ import java.util.regex.Pattern;
 public class PublishChannelDispatchService {
 
     private static final Logger log = LoggerFactory.getLogger(PublishChannelDispatchService.class);
-    private static final Pattern AT_MENTION_PREFIX = Pattern.compile("^(?:@_user_\\d+\\s+|@[^\\s\\u00a0]{1,40}[\\s\\u00a0]+)+");
+    private static final Pattern AT_MENTION_PREFIX = Pattern.compile("^(?:<@!?\\d+>\\s*|@_user_\\d+\\s+|@[^\\s\\u00a0]{1,40}[\\s\\u00a0]+)+");
     private static final int MAX_MESSAGE_CHARS = 4000;
     private static final long WECHAT_SYNC_WAIT_MS = 4200L;
 
@@ -659,6 +659,171 @@ public class PublishChannelDispatchService {
         } catch (Exception e) {
             recordErrorSafe(ch.getId(), "桥接异步回推失败: " + e.getMessage());
         }
+    }
+
+    // ==================== 6. QQ 官方机器人（Webhook v2 · Ed25519） ====================
+
+    public ResponseEntity<Map<String, Object>> handleQq(String code, String timestamp, String signature,
+                                                        String rawBody, HttpServletRequest request) {
+        AgentPublishChannel ch = findChannel(code, ChannelType.QQ);
+        if (ch == null) {
+            return ResponseEntity.status(404).body(Map.of("code", 404, "message", "channel_not_found"));
+        }
+        Map<String, String> config = channelService.readConfig(ch);
+        Map<String, String> secrets = channelService.readSecrets(ch);
+        String appSecret = secrets.get("appSecret");
+        if (hasText(signature) && !ChannelCryptoUtils.verifyQqSignature(appSecret, timestamp, rawBody, signature)) {
+            recordErrorSafe(ch.getId(), "QQ 机器人 Ed25519 回调签名校验失败");
+            return ResponseEntity.status(401).body(Map.of("code", 401, "message", "invalid_signature"));
+        }
+        try {
+            JsonNode root = objectMapper.readTree(rawBody);
+            int op = root.path("op").asInt(-1);
+            // op=13: QQ 开放平台配置回调地址时的 Ed25519 握手挑战
+            if (op == 13) {
+                JsonNode d = root.path("d");
+                String plainToken = d.path("plain_token").asText("");
+                String eventTs = d.path("event_ts").asText("");
+                String sig = ChannelCryptoUtils.signQqWebhook(appSecret, eventTs + plainToken);
+                return ResponseEntity.ok(Map.of("plain_token", plainToken, "signature", sig));
+            }
+            // op=0: 消息事件分发
+            if (op == 0) {
+                String eventType = root.path("t").asText("");
+                JsonNode d = root.path("d");
+                String msgId = d.path("id").asText("");
+                if (isDuplicate(ch.getId(), msgId)) {
+                    return ResponseEntity.ok(Map.of("op", 12, "d", 0));
+                }
+                String content = d.path("content").asText("");
+                String remoteIp = clientIp(request);
+
+                if ("C2C_MESSAGE_CREATE".equals(eventType)) {
+                    String openid = d.path("author").path("user_openid").asText("");
+                    if (hasText(openid)) {
+                        executor.submit(() -> {
+                            DispatchResult res = invokeAgent(ch, "qq:c2c:" + openid, content, false, true, false, remoteIp);
+                            if (!res.ignored() && hasText(res.reply())) {
+                                replyQqV2Message(ch, config, secrets, "/v2/users/" + openid + "/messages", msgId, res.reply());
+                            }
+                        });
+                    }
+                } else if ("GROUP_AT_MESSAGE_CREATE".equals(eventType)) {
+                    String groupOpenid = d.path("group_openid").asText("");
+                    String memberOpenid = d.path("author").path("member_openid").asText("member");
+                    if (hasText(groupOpenid)) {
+                        executor.submit(() -> {
+                            DispatchResult res = invokeAgent(ch, "qq:group:" + groupOpenid + ":" + memberOpenid, content, true, true, false, remoteIp);
+                            if (!res.ignored() && hasText(res.reply())) {
+                                replyQqV2Message(ch, config, secrets, "/v2/groups/" + groupOpenid + "/messages", msgId, res.reply());
+                            }
+                        });
+                    }
+                } else if ("AT_MESSAGE_CREATE".equals(eventType)) {
+                    String channelId = d.path("channel_id").asText("");
+                    String userId = d.path("author").path("id").asText("user");
+                    if (hasText(channelId)) {
+                        executor.submit(() -> {
+                            DispatchResult res = invokeAgent(ch, "qq:guild:" + channelId + ":" + userId, content, true, true, false, remoteIp);
+                            if (!res.ignored() && hasText(res.reply())) {
+                                replyQqChannelMessage(ch, config, secrets, "/channels/" + channelId + "/messages", msgId, res.reply());
+                            }
+                        });
+                    }
+                } else if ("DIRECT_MESSAGE_CREATE".equals(eventType)) {
+                    String guildId = d.path("guild_id").asText("");
+                    String userId = d.path("author").path("id").asText("user");
+                    if (hasText(guildId)) {
+                        executor.submit(() -> {
+                            DispatchResult res = invokeAgent(ch, "qq:dm:" + guildId + ":" + userId, content, false, true, false, remoteIp);
+                            if (!res.ignored() && hasText(res.reply())) {
+                                replyQqChannelMessage(ch, config, secrets, "/dms/" + guildId + "/messages", msgId, res.reply());
+                            }
+                        });
+                    }
+                }
+            }
+            // QQ Webhook HTTP ACK
+            return ResponseEntity.ok(Map.of("op", 12, "d", 0));
+        } catch (Exception e) {
+            recordErrorSafe(ch.getId(), "QQ 回调异常: " + e.getMessage());
+            return ResponseEntity.badRequest().body(Map.of("code", 400, "message", e.getMessage()));
+        }
+    }
+
+    private void replyQqV2Message(AgentPublishChannel ch, Map<String, String> config, Map<String, String> secrets,
+                                  String path, String msgId, String replyText) {
+        try {
+            String token = getQqAccessToken(ch.getId(), config.get("appId"), secrets.get("appSecret"));
+            String apiHost = "true".equalsIgnoreCase(config.get("sandbox"))
+                    ? "https://sandbox.api.sgroup.qq.com" : "https://api.sgroup.qq.com";
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("content", replyText);
+            body.put("msg_type", 0);
+            if (hasText(msgId)) {
+                body.put("msg_id", msgId);
+                body.put("msg_seq", 1);
+            }
+            HttpRequest req = HttpRequest.newBuilder(URI.create(apiHost + path))
+                    .timeout(Duration.ofSeconds(10))
+                    .header("Authorization", "QQBot " + token)
+                    .header("X-Union-Appid", config.getOrDefault("appId", ""))
+                    .header("Content-Type", "application/json; charset=utf-8")
+                    .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)))
+                    .build();
+            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (resp.statusCode() >= 300) {
+                recordErrorSafe(ch.getId(), "QQ 回复消息失败 HTTP " + resp.statusCode() + ": " + truncate(resp.body(), 200));
+            }
+        } catch (Exception e) {
+            recordErrorSafe(ch.getId(), "QQ 发送回复异常: " + e.getMessage());
+        }
+    }
+
+    private void replyQqChannelMessage(AgentPublishChannel ch, Map<String, String> config, Map<String, String> secrets,
+                                       String path, String msgId, String replyText) {
+        try {
+            String token = getQqAccessToken(ch.getId(), config.get("appId"), secrets.get("appSecret"));
+            String apiHost = "true".equalsIgnoreCase(config.get("sandbox"))
+                    ? "https://sandbox.api.sgroup.qq.com" : "https://api.sgroup.qq.com";
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("content", replyText);
+            if (hasText(msgId)) {
+                body.put("msg_id", msgId);
+            }
+            HttpRequest req = HttpRequest.newBuilder(URI.create(apiHost + path))
+                    .timeout(Duration.ofSeconds(10))
+                    .header("Authorization", "QQBot " + token)
+                    .header("Content-Type", "application/json; charset=utf-8")
+                    .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)))
+                    .build();
+            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (resp.statusCode() >= 300) {
+                recordErrorSafe(ch.getId(), "QQ 频道回复失败 HTTP " + resp.statusCode() + ": " + truncate(resp.body(), 200));
+            }
+        } catch (Exception e) {
+            recordErrorSafe(ch.getId(), "QQ 频道发送回复异常: " + e.getMessage());
+        }
+    }
+
+    private String getQqAccessToken(String channelId, String appId, String appSecret) throws Exception {
+        String cacheKey = "qq:" + channelId + ":" + appId;
+        String cached = tokenCache.getIfPresent(cacheKey);
+        if (cached != null) return cached;
+        String body = objectMapper.writeValueAsString(Map.of("appId", appId, "clientSecret", appSecret));
+        HttpRequest req = HttpRequest.newBuilder(URI.create("https://bots.qq.com/app/getAppAccessToken"))
+                .timeout(Duration.ofSeconds(8))
+                .header("Content-Type", "application/json; charset=utf-8")
+                .POST(HttpRequest.BodyPublishers.ofString(body))
+                .build();
+        HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        JsonNode root = objectMapper.readTree(resp.body());
+        String token = root.path("access_token").asText("");
+        if (!hasText(token)) {
+            throw new IllegalStateException("获取 QQ access_token 失败: " + root.path("message").asText());
+        }
+        tokenCache.put(cacheKey, token);
+        return token;
     }
 
     // ==================== 统一调度执行核心 ====================
