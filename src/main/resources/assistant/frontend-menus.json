@@ -1,7 +1,7 @@
 [
   {
     "id": "metrics",
-    "title": "监控",
+    "title": "运行监控",
     "items": [
       {
         "id": "overview",
@@ -17,7 +17,7 @@
   },
   {
     "id": "studio",
-    "title": "构建",
+    "title": "工作台",
     "items": [
       {
         "id": "agents",
@@ -63,11 +63,11 @@
   },
   {
     "id": "knowledge",
-    "title": "数据",
+    "title": "知识中心",
     "items": [
       {
         "id": "knowledge",
-        "name": "自建知识库",
+        "name": "通用知识库",
         "superAdminOnly": false,
         "roles": [
           "SUPER_ADMIN",
@@ -89,7 +89,7 @@
   },
   {
     "id": "governance",
-    "title": "管理",
+    "title": "系统管理",
     "nonAdminTitle": "规则与安全",
     "items": [
       {

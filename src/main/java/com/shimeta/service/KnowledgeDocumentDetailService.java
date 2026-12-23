@@ -26,7 +26,7 @@ import java.util.Map;
 
 /**
  * 文档详情页：文档元数据、切片浏览与搜索、单个切片启停、导出切片、按新的分块设置重新解析。
- * 切片表里的 documentId 是文档的 externalDocId（自建知识库由平台生成）
+ * 切片表里的 documentId 是文档的 externalDocId（通用知识库由平台生成）
  */
 @Service
 public class KnowledgeDocumentDetailService {

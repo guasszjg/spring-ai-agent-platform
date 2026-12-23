@@ -23,7 +23,7 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
-/** FAQ 批量导入、导出、索引状态与批量操作（只支持自建知识库） */
+/** FAQ 批量导入、导出、索引状态与批量操作（只支持通用知识库） */
 @RestController
 @RequestMapping("/api/knowledge-bases")
 public class KnowledgeFaqBatchController {

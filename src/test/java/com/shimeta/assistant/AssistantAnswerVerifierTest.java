@@ -41,7 +41,7 @@ class AssistantAnswerVerifierTest {
 
         var good = verifier.verify(new AssistantAnswerVerifier.VerificationInput(
                 "asc-1", false, false, false, false,
-                "在哪改通道", "请到「管理 → 模型网关 → 大语言模型」修改，或到「构建 → 智能体 › 编排」和「规则与安全 → 开放与安全」查看；诊断按「结论 → 依据 → 建议操作」进行。",
+                "在哪改通道", "请到「系统管理 → 模型网关 → 大语言模型」修改，或到「工作台 → 智能体 › 编排」和「规则与安全 → 开放与安全」查看；诊断按「结论 → 依据 → 建议操作」进行。",
                 0, 0, Set.of()));
         assertFalse(good.flags().contains(AssistantAnswerVerifier.FLAG_UNKNOWN_MENU));
     }

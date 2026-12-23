@@ -42,7 +42,7 @@ public class AssistantAnswerVerifier {
     /** 匹配 Markdown 链接 [label](url)，排除图片 ![alt](url) */
     private static final Pattern MARKDOWN_LINK = Pattern.compile("(?<!!)\\[([^\\]\\n]+)]\\(([^)\\s]+)\\)");
 
-    /** 匹配带导航箭头的菜单路径，如 「管理 → 模型网关」「构建 › 智能体」或 **监控 → 概览** */
+    /** 匹配带导航箭头的菜单路径，如 「系统管理 → 模型网关」「工作台 › 智能体」或 **运行监控 → 概览** */
     private static final Pattern MENU_PATH_QUOTED = Pattern.compile("[「\"“]([^」\"”\\n]{2,40}[→›][^」\"”\\n]{1,40})[」\"”]");
     private static final Pattern MENU_PATH_BOLD = Pattern.compile("\\*\\*([^*\\n]{2,40}[→›][^*\\n]{1,40})\\*\\*");
 

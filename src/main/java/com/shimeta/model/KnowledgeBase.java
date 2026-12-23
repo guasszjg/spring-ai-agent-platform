@@ -30,7 +30,7 @@ public class KnowledgeBase {
     private String avatar = "📚";
 
     /**
-     * 知识来源：SPRING_AI 自建知识库，DIFY 外部 Dify 知识库。创建后不可更改
+     * 知识来源：SPRING_AI 通用知识库，DIFY 外部 Dify 知识库。创建后不可更改
      */
     @Column(length = 32, nullable = false)
     private String provider = "SPRING_AI";

@@ -292,7 +292,7 @@ public class AssistantQueryTools {
                 }
                 String url = "/dashboard?tab=knowledge";
                 m.put("dashboardTab", "knowledge");
-                m.put("title", "自建知识库");
+                m.put("title", "通用知识库");
                 m.put("url", url);
                 m.put("link", url);
                 return ok(m);
@@ -378,7 +378,7 @@ public class AssistantQueryTools {
     private static final Map<String, String> PAGE_NAMES = Map.ofEntries(
             Map.entry("overview", "概览"), Map.entry("agents", "智能体列表"), Map.entry("templates", "场景模板"),
             Map.entry("tools", "工具"), Map.entry("skills", "技能库"),
-            Map.entry("knowledge", "自建知识库"), Map.entry("knowledge-dify", "Dify 知识库"),
+            Map.entry("knowledge", "通用知识库"), Map.entry("knowledge-dify", "Dify 知识库"),
             Map.entry("gateway", "模型网关"), Map.entry("gateway-llm", "模型网关 · 大语言模型"),
             Map.entry("gateway-embedding", "模型网关 · 向量模型"), Map.entry("gateway-rerank", "模型网关 · Rerank 模型"),
             Map.entry("gateway-ocr", "模型网关 · OCR 识别"), Map.entry("gateway-dify", "模型网关 · Dify 知识引擎"),
@@ -1035,7 +1035,7 @@ public class AssistantQueryTools {
             res.put("enabledToolCount", totalEnabledTools);
             res.put("servers", servers);
             if (servers.isEmpty()) {
-                res.put("note", "当前平台还没有接入任何 MCP 服务（serverCount=0），请如实告知用户可到「构建 → 工具 → MCP 服务」添加，严禁编造。");
+                res.put("note", "当前平台还没有接入任何 MCP 服务（serverCount=0），请如实告知用户可到「工作台 → 工具 → MCP 服务」添加，严禁编造。");
             }
             return ok(res);
         }
@@ -1129,7 +1129,7 @@ public class AssistantQueryTools {
         res.put("returned", items.size());
         res.put("items", items);
         if (filtered.isEmpty()) {
-            res.put("note", "当前技能库中共有 0 个可见技能（为空），请如实告知用户目前还没有任何技能，可在「构建 → 技能库」新建或导入 SKILL.md，严禁编造不存在的技能。");
+            res.put("note", "当前技能库中共有 0 个可见技能（为空），请如实告知用户目前还没有任何技能，可在「工作台 → 技能库」新建或导入 SKILL.md，严禁编造不存在的技能。");
         }
         return ok(res);
     }

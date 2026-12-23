@@ -322,7 +322,7 @@ public class AssistantExtendedQueryTools {
                 }
                 if (("kb_rebuild".equals(operation) || "kb_eval".equals(operation))
                         && !"SPRING_AI".equals(kb.getProvider())) {
-                    throw new IllegalArgumentException("该操作只适用于自建知识库");
+                    throw new IllegalArgumentException("该操作只适用于通用知识库");
                 }
                 info.put("page", "knowledge");
                 info.put("kbId", kb.getId());
@@ -500,7 +500,7 @@ public class AssistantExtendedQueryTools {
         res.put("returned", items.size());
         res.put("items", items);
         if (items.isEmpty()) {
-            res.put("note", "当前没有匹配的工具（total=0），可在「构建 → 工具」查看或新增自定义 HTTP 工具。");
+            res.put("note", "当前没有匹配的工具（total=0），可在「工作台 → 工具」查看或新增自定义 HTTP 工具。");
         }
         return ok(res);
     }
@@ -895,7 +895,7 @@ public class AssistantExtendedQueryTools {
         res.put("returned", items.size());
         res.put("items", items);
         if (items.isEmpty()) {
-            res.put("note", "该知识库暂无检索评测记录，可在「数据 → 自建知识库 → 检索评测」新建评测集并运行。");
+            res.put("note", "该知识库暂无检索评测记录，可在「知识中心 → 通用知识库 → 检索评测」新建评测集并运行。");
         }
         return ok(res);
     }
@@ -1361,7 +1361,7 @@ public class AssistantExtendedQueryTools {
                 } else if (slowCount > 0) {
                     extra.add(check("近期对话日志", "WARN",
                             "最近抽查的对话中有 " + slowCount + " 条响应耗时超过 15 秒",
-                            "可在调试页打开「链路开」或由超管在「构建 → 工具」临时开启「记录开放接口调用链路」，精确定位慢在哪个阶段"));
+                            "可在调试页打开「链路开」或由超管在「工作台 → 工具」临时开启「记录开放接口调用链路」，精确定位慢在哪个阶段"));
                 }
                 if (latestTraceSummary != null) {
                     String traceStatus = String.valueOf(latestTraceSummary.getOrDefault("status", "ok"));
@@ -1410,7 +1410,7 @@ public class AssistantExtendedQueryTools {
                 if (!riskyTools.isEmpty()) {
                     extra.add(check("工具调用失败率", "WARN",
                             "检测到本月高失败率工具：" + String.join("、", riskyTools),
-                            "到「构建 → 工具」检查对应 HTTP/MCP 工具的连通性、鉴权密钥与超时配置"));
+                            "到「工作台 → 工具」检查对应 HTTP/MCP 工具的连通性、鉴权密钥与超时配置"));
                 }
             } catch (RuntimeException ignored) {
                 // 工具统计异常时不阻断主诊断流程

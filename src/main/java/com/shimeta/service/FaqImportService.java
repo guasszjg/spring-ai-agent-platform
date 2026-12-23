@@ -49,7 +49,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 /**
- * FAQ 批量导入、导出与批量操作（3.10，只支持自建知识库）。
+ * FAQ 批量导入、导出与批量操作（3.10，只支持通用知识库）。
  * 导入分两步：预览只解析、校验、查重，不写库；确认后一个事务写入，状态为「等待建索引」，由 {@link FaqIndexWorker} 在后台分批建索引。
  */
 @Service
@@ -410,7 +410,7 @@ public class FaqImportService {
      * 录入一条 FAQ，按问题查重（与页面导入相同：忽略首尾和连续空白、大小写、全角半角）。
      * SKIP：已有相同问题时不写入；OVERWRITE：用本条替换已有 FAQ 的答案、分类、图片和视频；ADD：不查重直接新增。
      * 每条单独一个事务，并锁住知识库这一行：并发的批量请求（包括客户端超时后重试）逐条串行，查重才可靠，多实例部署同样有效。
-     * 自建知识库和 Dify 知识库都支持。权限由调用方先行校验，这里的 createFaq / updateFaq 还会再校验一次。
+     * 通用知识库和 Dify 知识库都支持。权限由调用方先行校验，这里的 createFaq / updateFaq 还会再校验一次。
      */
     @Transactional
     public ApiUpsertResult upsertForApi(String kbId, CreateFaqRequest req, String mode) {

@@ -8,7 +8,7 @@ import java.util.LinkedHashSet;
 import java.util.Set;
 
 /**
- * 知识来源隔离规则：自建知识库与 Dify 知识库分开管理、分开使用。
+ * 知识来源隔离规则：通用知识库与 Dify 知识库分开管理、分开使用。
  * 一个智能体只能绑定同一种来源的知识库——两种引擎的相关度分数不可比，混合排序会让召回质量不可控。
  */
 public final class KnowledgeSourcePolicy {
@@ -30,7 +30,7 @@ public final class KnowledgeSourcePolicy {
     }
 
     public static String sourceName(EngineType engine) {
-        return engine == EngineType.SPRING_AI ? "自建知识库" : "Dify 知识库";
+        return engine == EngineType.SPRING_AI ? "通用知识库" : "Dify 知识库";
     }
 
     /**
@@ -44,7 +44,7 @@ public final class KnowledgeSourcePolicy {
             engines.add(engineOf(kb));
         }
         if (engines.size() > 1) {
-            throw new IllegalArgumentException("一个智能体只能使用一种知识来源：自建知识库和 Dify 知识库不能同时绑定");
+            throw new IllegalArgumentException("一个智能体只能使用一种知识来源：通用知识库和 Dify 知识库不能同时绑定");
         }
         return engines.isEmpty() ? null : engines.iterator().next();
     }

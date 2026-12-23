@@ -24,7 +24,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * 重建自建知识库的索引：用上传时保存的原件，逐个文档重新解析、切片、向量化，替换原来的切片。
+ * 重建通用知识库的索引：用上传时保存的原件，逐个文档重新解析、切片、向量化，替换原来的切片。
  * 解析或切片方式升级后（例如 3.2 给切片加上下文标题）让已有文档生效。后台逐个处理，页面轮询进度。
  */
 @Service
@@ -89,7 +89,7 @@ public class KnowledgeIndexRebuildService {
     public synchronized Status start(String kbId, CurrentActor actor) {
         KnowledgeBase kb = knowledgeBaseService.requireManageable(kbId, actor);
         if (!"SPRING_AI".equalsIgnoreCase(kb.getProvider())) {
-            throw new IllegalArgumentException("只有自建知识库可以重建索引，Dify 知识库由 Dify 处理");
+            throw new IllegalArgumentException("只有通用知识库可以重建索引，Dify 知识库由 Dify 处理");
         }
         Status current = statuses.get(kbId);
         if (current != null && RUNNING.equals(current.state())) {

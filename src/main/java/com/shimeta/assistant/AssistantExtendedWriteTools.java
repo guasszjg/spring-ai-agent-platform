@@ -194,7 +194,7 @@ public class AssistantExtendedWriteTools {
         return List.of(
                 // ---------- A 级：新建 ----------
                 AssistantTool.write(CREATE_HTTP_TOOL, "生成新建 HTTP 工具操作",
-                        "新建一个自定义 HTTP 工具（A 级待确认卡片）。若工具需要调用密钥，请告知用户建好后在「构建 → 工具」补充密钥，不要让用户在对话中发送密钥。",
+                        "新建一个自定义 HTTP 工具（A 级待确认卡片）。若工具需要调用密钥，请告知用户建好后在「工作台 → 工具」补充密钥，不要让用户在对话中发送密钥。",
                         schema(Map.of(
                                 "name", prop("string", "工具名称（不超过 50 字）"),
                                 "title", prop("string", "展示标题，可选，默认同 name"),
@@ -253,7 +253,7 @@ public class AssistantExtendedWriteTools {
                                 Map.entry("removeTools", Map.of("type", "array", "items", Map.of("type", "string"), "description", "要取消勾选的工具编码或名称列表"))), "agent"),
                         this::draftUpdateAgentSettings),
                 AssistantTool.write(UPDATE_KB_SETTINGS, "生成修改知识库检索设置操作",
-                        "修改自建知识库的检索方式、Top K、分数阈值、向量/关键词权重与 Rerank 开关（B 级修改对比卡片）。",
+                        "修改通用知识库的检索方式、Top K、分数阈值、向量/关键词权重与 Rerank 开关（B 级修改对比卡片）。",
                         schema(Map.of(
                                 "knowledgeBase", prop("string", "知识库名称或 ID"),
                                 "searchMethod", enumProp("检索方式：hybrid_search 混合、semantic_search 向量、full_text_search 全文",
@@ -312,11 +312,11 @@ public class AssistantExtendedWriteTools {
 
                 // ---------- C 级：运行任务 ----------
                 AssistantTool.write(REBUILD_KB_INDEX, "生成重建知识库索引操作",
-                        "触发平台自建知识库后台重建索引（C 级运行卡片，会重新解析并向量化全部文档，注明预计耗时与向量化消耗）。",
+                        "触发平台通用知识库后台重建索引（C 级运行卡片，会重新解析并向量化全部文档，注明预计耗时与向量化消耗）。",
                         schema(Map.of("knowledgeBase", prop("string", "知识库名称或 ID")), "knowledgeBase"),
                         this::draftRebuildKbIndex),
                 AssistantTool.write(RUN_RAG_EVAL, "生成运行知识库检索评测操作",
-                        "对自建知识库的默认评测集发起一次检索评测运行（C 级运行卡片，注明耗时与可能的 Rerank 消耗）。",
+                        "对通用知识库的默认评测集发起一次检索评测运行（C 级运行卡片，注明耗时与可能的 Rerank 消耗）。",
                         schema(Map.of(
                                 "knowledgeBase", prop("string", "知识库名称或 ID"),
                                 "label", prop("string", "本次评测标签，可选")), "knowledgeBase"),
@@ -419,7 +419,7 @@ public class AssistantExtendedWriteTools {
                 .addField("接口地址", url)
                 .addField("超时时间", timeoutSec + " 秒")
                 .addLongField("工具说明", desc)
-                .note("如接口需要鉴权密钥，请创建后前往「构建 → 工具」页面补充配置。")
+                .note("如接口需要鉴权密钥，请创建后前往「工作台 → 工具」页面补充配置。")
                 .build();
         return support.createPendingCard(ctx, CREATE_HTTP_TOOL, "A", "新建自定义 HTTP 工具：" + title, payload, preview, "HTTP_TOOL");
     }
@@ -530,7 +530,7 @@ public class AssistantExtendedWriteTools {
                 .addField("远程地址", url);
         if (slug != null) pb.addField("短标识", slug);
         if (remark != null) pb.addField("备注", remark);
-        pb.note("登记后拉取的远程工具默认处于「待审核」状态，需在「构建 → 工具 → MCP 服务」人工审核启用后才可供智能体调用。");
+        pb.note("登记后拉取的远程工具默认处于「待审核」状态，需在「工作台 → 工具 → MCP 服务」人工审核启用后才可供智能体调用。");
         return support.createPendingCard(ctx, REGISTER_MCP_SERVER, "A", "登记 MCP 服务：" + name, payload, pb.build(), "MCP_SERVER");
     }
 
@@ -1367,7 +1367,7 @@ public class AssistantExtendedWriteTools {
                 title = "切换激活向量模型：" + targetName;
                 pb.addField("目标向量模型", targetName)
                         .addField("模型标识", cfg.getModelName())
-                        .addImpact("切换全局激活向量模型会影响全部自建知识库的向量检索，若维度或模型不同需重建索引")
+                        .addImpact("切换全局激活向量模型会影响全部通用知识库的向量检索，若维度或模型不同需重建索引")
                         .confirmTargetName(targetName);
             }
             case "activate_rerank" -> {

@@ -12,7 +12,7 @@ import java.time.LocalDateTime;
 import java.util.UUID;
 
 /**
- * Rerank 重排模型配置。全平台同时只生效一个，自建知识库选择「Rerank 模型」模式时调用它。
+ * Rerank 重排模型配置。全平台同时只生效一个，通用知识库选择「Rerank 模型」模式时调用它。
  */
 @Entity
 @Table(name = "rerank_configs")

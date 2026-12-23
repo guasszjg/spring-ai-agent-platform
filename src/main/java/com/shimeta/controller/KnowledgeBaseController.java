@@ -500,7 +500,7 @@ public class KnowledgeBaseController {
         this.rebuildService = rebuildService;
     }
 
-    /** 用保存的原件重建自建知识库的索引（解析、切片方式升级后让已有文档生效），后台逐个文档处理 */
+    /** 用保存的原件重建通用知识库的索引（解析、切片方式升级后让已有文档生效），后台逐个文档处理 */
     @PostMapping("/{id}/rebuild-index")
     public ResponseEntity<ApiResponse<com.shimeta.service.KnowledgeIndexRebuildService.Status>> rebuildIndex(@PathVariable String id) {
         return evalAction("已开始重建索引", () -> rebuildService.start(id, CurrentActor.get()));

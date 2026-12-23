@@ -1292,7 +1292,7 @@ public class KnowledgeBaseService {
 
     /**
      * 只解析和切片一个文件，不向量化、不入库，供上传前预览分块效果。
-     * 权限与上传相同，只支持自建知识库
+     * 权限与上传相同，只支持通用知识库
      */
     public Map<String, Object> previewDocumentChunks(String knowledgeBaseId, MultipartFile file, String chunkSettingsJson,
                                                      CurrentActor actor) {
@@ -1362,7 +1362,7 @@ public class KnowledgeBaseService {
 
     static final int PREVIEW_CHUNK_LIMIT = 30;
 
-    /** @param chunkSettingsJson 自定义分块设置，空表示默认；只对自建知识库生效 */
+    /** @param chunkSettingsJson 自定义分块设置，空表示默认；只对通用知识库生效 */
     public List<KnowledgeDocument> uploadDocuments(String knowledgeBaseId, List<MultipartFile> files, String chunkSettingsJson,
                                                    CurrentActor actor) {
         KnowledgeBase kb = knowledgeBaseRepository.findById(knowledgeBaseId)
@@ -1797,7 +1797,7 @@ public class KnowledgeBaseService {
         if (kb.getExternalDatasetId() != null) {
             try {
                 KnowledgeBaseProvider provider = resolveProvider(kb.getProvider());
-                // 自建知识库按 FAQ 的启用状态写切片，停用的 FAQ 不参与检索
+                // 通用知识库按 FAQ 的启用状态写切片，停用的 FAQ 不参与检索
                 DifyDocumentDto difyDoc = provider instanceof SpringAiKnowledgeBaseProvider springAi
                         ? springAi.syncFaqDocument(kb.getExternalDatasetId(), faq.getExternalDocId(), faq.getQuestion(),
                                 faq.getAnswer(), faq.getCategory(), !Boolean.FALSE.equals(faq.getEnabled()), null)
@@ -1825,7 +1825,7 @@ public class KnowledgeBaseService {
         }
         if (!(resolveProvider(kb.getProvider()) instanceof SpringAiKnowledgeBaseProvider provider)
                 || kb.getExternalDatasetId() == null || kb.getExternalDatasetId().isBlank()) {
-            throw new IllegalStateException("自建知识库的索引未配置");
+            throw new IllegalStateException("通用知识库的索引未配置");
         }
         DifyDocumentDto indexed = provider.syncFaqDocument(kb.getExternalDatasetId(), faq.getExternalDocId(),
                 faq.getQuestion(), faq.getAnswer(), faq.getCategory(), !Boolean.FALSE.equals(faq.getEnabled()), embeddingConfig);
