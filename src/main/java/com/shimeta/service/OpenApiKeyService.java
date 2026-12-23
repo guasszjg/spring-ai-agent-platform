@@ -84,6 +84,8 @@ public class OpenApiKeyService {
 
     /** 平台自动管理的凭证来源：分享链接 */
     public static final String MANAGED_BY_SHARE_LINK = "SHARE_LINK";
+    /** 平台自动管理的凭证来源：第三方发布渠道 */
+    public static final String MANAGED_BY_PUBLISH_CHANNEL = "PUBLISH_CHANNEL";
 
     /**
      * 签发一个由平台管理的对话凭证：只有 chat 权限、只能调用这一个智能体。明文不返回也不保存，
