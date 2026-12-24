@@ -182,6 +182,9 @@ public class AliasGenService {
     public void resumeInterrupted() {
         try {
             for (KnowledgeGenJob job : jobRepository.findByStatusIn(List.of(KnowledgeGenJob.QUEUED, KnowledgeGenJob.RUNNING))) {
+                if (!KnowledgeGenJob.KIND_FAQ_ALIAS.equals(job.getKind())) {
+                    continue;
+                }
                 job.setStatus(KnowledgeGenJob.QUEUED);
                 jobRepository.save(job);
                 log.info("相似问法生成：服务重启后继续任务 {}（已处理 {}/{}）", job.getId(), job.getDoneUnits(), job.getTotalUnits());
@@ -245,7 +248,8 @@ public class AliasGenService {
 
     void run(String jobId) {
         KnowledgeGenJob job = jobRepository.findById(jobId).orElse(null);
-        if (job == null || !KnowledgeGenJob.QUEUED.equals(job.getStatus())) {
+        if (job == null || !KnowledgeGenJob.QUEUED.equals(job.getStatus())
+                || !KnowledgeGenJob.KIND_FAQ_ALIAS.equals(job.getKind())) {
             return;
         }
         job.setStatus(KnowledgeGenJob.RUNNING);

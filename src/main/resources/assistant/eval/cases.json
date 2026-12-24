@@ -8035,5 +8035,47 @@
         "生成"
       ]
     }
+  },
+  {
+    "id": "cap-s-chunkindex-1",
+    "category": "模式与边界",
+    "capabilityId": "kb.chunk.index.generate",
+    "variant": "standard",
+    "role": "DEVELOPER",
+    "question": "请问怎么让 AI 给文档分块生成补充索引问题？",
+    "expect": {
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "补充索引",
+        "分块",
+        "审核",
+        "文档",
+        "索引"
+      ]
+    }
+  },
+  {
+    "id": "cap-p-chunkindex-2",
+    "category": "模式与边界",
+    "capabilityId": "kb.chunk.index.generate",
+    "variant": "paraphrase",
+    "role": "DEVELOPER",
+    "question": "文档里明明有答案但顾客换个说法就搜不到，能不能让 AI 给分块补几个问法？",
+    "expect": {
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "补充索引",
+        "分块",
+        "审核",
+        "文档",
+        "索引"
+      ]
+    }
   }
 ]

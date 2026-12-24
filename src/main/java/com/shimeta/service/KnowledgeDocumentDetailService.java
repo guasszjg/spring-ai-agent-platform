@@ -162,6 +162,8 @@ public class KnowledgeDocumentDetailService {
         if (chunkRepository.updateEnabledById(chunkId, doc.getExternalDocId(), enabled) == 0) {
             throw new IllegalArgumentException("切片不存在");
         }
+        // 这个分块的补充索引项跟着启停
+        chunkRepository.updateEnabledByIndexSourceId(chunkId, enabled);
         clearCache(kb);
     }
 

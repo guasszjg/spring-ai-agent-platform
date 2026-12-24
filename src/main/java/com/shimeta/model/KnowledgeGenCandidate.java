@@ -51,7 +51,20 @@ public class KnowledgeGenCandidate {
     @Column(length = 300)
     private String note;
 
+    /** 文档分块补充索引：所属文档 */
+    @Column(length = 64)
+    private String documentId;
+
+    /** 文档分块补充索引：通过后生成的索引切片 ID */
+    @Column(length = 64)
+    private String indexChunkId;
+
     private LocalDateTime createdAt;
+
+    public String getDocumentId() { return documentId; }
+    public void setDocumentId(String documentId) { this.documentId = documentId; }
+    public String getIndexChunkId() { return indexChunkId; }
+    public void setIndexChunkId(String indexChunkId) { this.indexChunkId = indexChunkId; }
 
     @Column(length = 64)
     private String reviewedBy;

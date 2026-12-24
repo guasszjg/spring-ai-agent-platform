@@ -120,6 +120,25 @@ public class KnowledgeDocumentChunk {
     @Column(nullable = false)
     private Boolean enabled = true;
 
+    /** 补充索引项（chunkType = INDEX）指向的原分块 ID；普通切片为空 */
+    @Column(name = "index_source_id", length = 64)
+    private String indexSourceId;
+
+    /** 补充索引项所属的文档（documentId 留空，避免出现在文档详情里）；普通切片为空 */
+    @Column(name = "index_document_id", length = 64)
+    private String indexDocumentId;
+
+    public String getIndexSourceId() { return indexSourceId; }
+    public void setIndexSourceId(String indexSourceId) { this.indexSourceId = indexSourceId; }
+    public String getIndexDocumentId() { return indexDocumentId; }
+    public void setIndexDocumentId(String indexDocumentId) { this.indexDocumentId = indexDocumentId; }
+
+    public static final String TYPE_INDEX = "INDEX";
+
+    public boolean indexItem() {
+        return TYPE_INDEX.equalsIgnoreCase(chunkType);
+    }
+
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 

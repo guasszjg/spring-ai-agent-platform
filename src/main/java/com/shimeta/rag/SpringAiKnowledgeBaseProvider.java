@@ -85,6 +85,71 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
         this.bm25Index = bm25Index;
     }
 
+    private org.springframework.context.ApplicationEventPublisher eventPublisher;
+
+    @Autowired(required = false)
+    public void setEventPublisher(org.springframework.context.ApplicationEventPublisher eventPublisher) {
+        this.eventPublisher = eventPublisher;
+    }
+
+    /** 文档的切片重建了（补充索引项要按内容重新挂到新分块上） */
+    public record DocumentChunksRebuiltEvent(String knowledgeBaseId, String documentId, List<KnowledgeDocumentChunk> chunks) {
+    }
+
+    /** 文档删除了（补充索引候选一并清掉） */
+    public record DocumentRemovedEvent(String knowledgeBaseId, String documentId) {
+    }
+
+    private void publish(Object event) {
+        if (eventPublisher != null) {
+            eventPublisher.publishEvent(event);
+        }
+    }
+
+    /**
+     * 补充索引项（v2.1.0 C）：把一个「顾客可能怎么问」存成只用于召回的切片。向量和 BM25 用问题文字，
+     * 命中后交给模型的是原分块内容（父块或分块本身），问题文字不进入模型上下文。
+     */
+    @Transactional
+    public String createIndexChunk(KnowledgeDocumentChunk source, String question) {
+        KnowledgeDocumentChunk c = new KnowledgeDocumentChunk();
+        c.setKnowledgeBaseId(source.getKnowledgeBaseId());
+        c.setDocumentId(null);
+        c.setIndexDocumentId(source.getDocumentId());
+        c.setIndexSourceId(source.getId());
+        c.setChunkType(KnowledgeDocumentChunk.TYPE_INDEX);
+        c.setChunkIndex(source.getChunkIndex());
+        c.setContent(question);
+        String parent = source.getParentContent() != null && !source.getParentContent().isBlank()
+                ? source.getParentContent() : source.getContent();
+        c.setParentContent(parent);
+        c.setParentChunkId(source.getParentChunkId());
+        c.setContextTitle(source.getContextTitle());
+        c.setMetadataJson(source.getMetadataJson());
+        c.setCharacterCount(question.length());
+        c.setTokenCount(documentChunker.estimateTokens(question));
+        c.setEnabled(!Boolean.FALSE.equals(source.getEnabled()));
+        applyEmbedding(c, embeddingService.embed(question));
+        c = chunkRepository.save(c);
+        if (semanticCacheService != null) {
+            semanticCacheService.clearCache(source.getKnowledgeBaseId());
+        }
+        return c.getId();
+    }
+
+    @Transactional
+    public void deleteIndexChunk(String chunkId) {
+        if (chunkId == null) {
+            return;
+        }
+        chunkRepository.findById(chunkId).filter(KnowledgeDocumentChunk::indexItem).ifPresent(c -> {
+            chunkRepository.delete(c);
+            if (semanticCacheService != null) {
+                semanticCacheService.clearCache(c.getKnowledgeBaseId());
+            }
+        });
+    }
+
     @Autowired
     public SpringAiKnowledgeBaseProvider(KnowledgeDocumentChunkRepository chunkRepository,
                                          KnowledgeBaseRepository knowledgeBaseRepository,
@@ -282,10 +347,12 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
         }
         List<KnowledgeDocumentChunk> entities = buildChunks(kbId, docId, fileName, parseResult, textContent, embeddingConfig, chunkSettings);
         chunkRepository.deleteByDocumentId(docId);
+        chunkRepository.deleteByIndexDocumentId(docId);
         chunkRepository.flush();
         chunkRepository.saveAll(entities);
         log.info("重建文档切片: kbId={}, docId={}, fileName={}, chunkCount={}", kbId, docId, fileName, entities.size());
         afterChunksSaved(kbId, entities);
+        publish(new DocumentChunksRebuiltEvent(kbId, docId, entities));
         return entities.size();
     }
 
@@ -433,7 +500,9 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
     public void deleteDocument(String externalDatasetId, String externalDocId) {
         if (externalDocId != null && !externalDocId.isBlank()) {
             chunkRepository.deleteByDocumentId(externalDocId);
+            chunkRepository.deleteByIndexDocumentId(externalDocId);
             String kbId = resolveKnowledgeBaseId(externalDatasetId);
+            publish(new DocumentRemovedEvent(kbId, externalDocId));
             if (kbId != null && semanticCacheService != null) {
                 semanticCacheService.clearCache(kbId);
             }
@@ -841,8 +910,10 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
             boolean parentExpanded = false;
             String finalContent = ch.getContent();
             long finalTokens = ch.getTokenCount() != null ? ch.getTokenCount() : 0L;
+            // 补充索引项只用于召回：不管是否展开父块，交给模型的都是原分块内容
+            boolean viaIndex = ch.indexItem();
 
-            if (expandParent && ch.getParentContent() != null && !ch.getParentContent().isBlank()) {
+            if ((expandParent || viaIndex) && ch.getParentContent() != null && !ch.getParentContent().isBlank()) {
                 String pId = ch.getParentChunkId() != null ? ch.getParentChunkId() : ("parent_" + ch.getId());
                 if (seenParents.contains(pId)) {
                     continue;
@@ -870,7 +941,11 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
             metadata.put("characterCount", finalContent.length());
             metadata.put("parentExpanded", parentExpanded);
             metadata.put("chunkType", ch.getChunkType() != null ? ch.getChunkType() : "CHILD");
-            metadata.put("matchedBy", sc.matchedBy());
+            metadata.put("matchedBy", viaIndex ? "INDEX_ITEM" : sc.matchedBy());
+            if (viaIndex) {
+                metadata.put("indexQuestion", ch.getContent());
+                metadata.put("indexSourceId", ch.getIndexSourceId());
+            }
             if (ch.getFaqId() != null) {
                 metadata.put("faqId", ch.getFaqId());
             }
@@ -889,8 +964,8 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
             }
 
             RetrievedChunk rc = RetrievedChunk.builder()
-                    .chunkId(ch.getId())
-                    .documentId(ch.getDocumentId())
+                    .chunkId(viaIndex && ch.getIndexSourceId() != null ? ch.getIndexSourceId() : ch.getId())
+                    .documentId(viaIndex ? ch.getIndexDocumentId() : ch.getDocumentId())
                     .parentChunkId(ch.getParentChunkId())
                     .sourceName(sourceName)
                     .pageNumber(ch.getChunkIndex() != null ? ch.getChunkIndex() + 1 : 1)
@@ -904,7 +979,7 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
                     .tokenCount((int) finalTokens)
                     .imageUrl(ch.getImageUrl())
                     .imageCaption(ch.getImageCaption())
-                    .matchedBy(sc.matchedBy())
+                    .matchedBy(viaIndex ? "INDEX_ITEM" : sc.matchedBy())
                     .chunkType(ch.getChunkType() != null ? ch.getChunkType() : "CHILD")
                     .metadata(metadata)
                     .build();

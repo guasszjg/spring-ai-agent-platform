@@ -22,6 +22,19 @@ public interface KnowledgeGenCandidateRepository extends JpaRepository<Knowledge
 
     long countByKnowledgeBaseIdAndKindAndStatus(String knowledgeBaseId, String kind, String status);
 
+    List<KnowledgeGenCandidate> findByDocumentIdAndKind(String documentId, String kind);
+
+    @Query("SELECT DISTINCT c.targetId FROM KnowledgeGenCandidate c WHERE c.knowledgeBaseId = :kb AND c.kind = :kind AND c.documentId = :doc AND c.status = :status ORDER BY c.targetId")
+    List<String> findTargetIdsByDocument(@Param("kb") String kb, @Param("kind") String kind, @Param("doc") String doc,
+                                         @Param("status") String status, Pageable pageable);
+
+    @Query("SELECT COUNT(DISTINCT c.targetId) FROM KnowledgeGenCandidate c WHERE c.knowledgeBaseId = :kb AND c.kind = :kind AND c.documentId = :doc AND c.status = :status")
+    long countTargetsByDocument(@Param("kb") String kb, @Param("kind") String kind, @Param("doc") String doc, @Param("status") String status);
+
+    @org.springframework.data.jpa.repository.Modifying
+    @Query("DELETE FROM KnowledgeGenCandidate c WHERE c.documentId = :doc")
+    int deleteByDocumentId(@Param("doc") String doc);
+
     List<KnowledgeGenCandidate> findByKnowledgeBaseIdAndKindAndTargetIdIn(String knowledgeBaseId, String kind, Collection<String> targetIds);
 
     List<KnowledgeGenCandidate> findByKnowledgeBaseIdAndKindAndStatus(String knowledgeBaseId, String kind, String status);

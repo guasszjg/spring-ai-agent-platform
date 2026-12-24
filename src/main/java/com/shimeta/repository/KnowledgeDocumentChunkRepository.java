@@ -65,6 +65,17 @@ public interface KnowledgeDocumentChunkRepository extends JpaRepository<Knowledg
 
     long countByDocumentId(String documentId);
 
+    /** 补充索引项 */
+    List<KnowledgeDocumentChunk> findByIndexDocumentId(String indexDocumentId);
+
+    @org.springframework.data.jpa.repository.Modifying
+    @Query("DELETE FROM KnowledgeDocumentChunk c WHERE c.indexDocumentId = :documentId")
+    int deleteByIndexDocumentId(@Param("documentId") String documentId);
+
+    @org.springframework.data.jpa.repository.Modifying
+    @Query("UPDATE KnowledgeDocumentChunk c SET c.enabled = :enabled WHERE c.indexSourceId = :sourceId")
+    int updateEnabledByIndexSourceId(@Param("sourceId") String sourceId, @Param("enabled") boolean enabled);
+
     /** 文档详情：切片列表不加载向量 */
     interface ChunkRow {
         String getId();

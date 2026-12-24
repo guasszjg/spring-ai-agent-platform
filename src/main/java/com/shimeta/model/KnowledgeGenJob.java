@@ -15,6 +15,7 @@ import java.util.UUID;
 public class KnowledgeGenJob {
 
     public static final String KIND_FAQ_ALIAS = "FAQ_ALIAS";
+    public static final String KIND_CHUNK_INDEX = "CHUNK_INDEX";
 
     public static final String QUEUED = "QUEUED";
     public static final String RUNNING = "RUNNING";
