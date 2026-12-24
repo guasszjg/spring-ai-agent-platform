@@ -259,6 +259,60 @@ public class ModelGatewayController {
     }
 
     // ==========================================
+    // 图片理解模型（模型网关 › 图片理解）
+    // ==========================================
+
+    public record VisionModelRequest(String providerId, String model) {
+    }
+
+    @GetMapping("/vision-models")
+    public ResponseEntity<ApiResponse<List<LlmGatewayService.VisionModelView>>> visionModels() {
+        if (!checkAdmin()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error("权限不足：仅超级管理员可查看图片理解模型"));
+        }
+        return ResponseEntity.ok(ApiResponse.ok(gatewayService.visionModelViews()));
+    }
+
+    @PostMapping("/vision-models")
+    public ResponseEntity<ApiResponse<LlmGatewayService.VisionModelView>> addVisionModel(@RequestBody VisionModelRequest body) {
+        if (!checkAdmin()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error("权限不足：仅超级管理员可修改图片理解模型"));
+        }
+        try {
+            return ResponseEntity.ok(ApiResponse.ok("已添加", gatewayService.addVisionModel(
+                    body == null ? null : body.providerId(), body == null ? null : body.model())));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
+        }
+    }
+
+    @PostMapping("/vision-models/remove")
+    public ResponseEntity<ApiResponse<Void>> removeVisionModel(@RequestBody VisionModelRequest body) {
+        if (!checkAdmin()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error("权限不足：仅超级管理员可修改图片理解模型"));
+        }
+        try {
+            gatewayService.removeVisionModel(body == null ? null : body.providerId(), body == null ? null : body.model());
+            return ResponseEntity.ok(ApiResponse.ok("已移除", null));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
+        }
+    }
+
+    @PostMapping("/vision-models/test")
+    public ResponseEntity<ApiResponse<LlmGatewayService.VisionModelView>> testVisionModel(@RequestBody VisionModelRequest body) {
+        if (!checkAdmin()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error("权限不足：仅超级管理员可测试图片理解模型"));
+        }
+        try {
+            return ResponseEntity.ok(ApiResponse.ok(gatewayService.testVisionModel(
+                    body == null ? null : body.providerId(), body == null ? null : body.model())));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
+        }
+    }
+
+    // ==========================================
     // Embedding 向量模型管理接口
     // ==========================================
     @GetMapping("/embeddings")

@@ -74,6 +74,10 @@ public class LlmProvider {
     @jakarta.persistence.Column(columnDefinition = "TEXT")
     private String visionModels;
 
+    /** 图片理解模型最近一次看图测试的结果（JSON：模型名小写 → status、message、latencyMs、at） */
+    @jakarta.persistence.Column(columnDefinition = "TEXT")
+    private String visionProbe;
+
     @Column(length = 500)
     private String remark;
 
@@ -213,6 +217,14 @@ public class LlmProvider {
 
     public void setModelSizeTier(String modelSizeTier) {
         this.modelSizeTier = modelSizeTier;
+    }
+
+    public String getVisionProbe() {
+        return visionProbe;
+    }
+
+    public void setVisionProbe(String visionProbe) {
+        this.visionProbe = visionProbe;
     }
 
     public String getVisionModels() {

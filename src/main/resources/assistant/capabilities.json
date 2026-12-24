@@ -91,6 +91,7 @@
             { "id": "gateway-embedding", "name": "向量模型", "roles": ["SUPER_ADMIN"] },
             { "id": "gateway-rerank", "name": "Rerank 模型", "roles": ["SUPER_ADMIN"] },
             { "id": "gateway-ocr", "name": "OCR 识别", "roles": ["SUPER_ADMIN"] },
+            { "id": "gateway-vision", "name": "图片理解", "roles": ["SUPER_ADMIN"] },
             { "id": "gateway-dify", "name": "Dify 知识引擎", "roles": ["SUPER_ADMIN"] }
           ]
         },
@@ -263,6 +264,8 @@
     { "id": "gateway.rerank.manage", "menu": "系统管理 › 模型网关 › Rerank 模型", "tabId": "gateway-rerank", "action": "切换激活 Rerank 模型", "handling": "WRITE", "risk": "D", "tool": "manage_gateway_channel", "roles": ["SUPER_ADMIN"], "docAnchor": "1. 模型网关（仅超级管理员）/1.3 Rerank 模型" },
     { "id": "gateway.ocr.explain", "menu": "系统管理 › 模型网关 › OCR 识别", "tabId": "gateway-ocr", "action": "了解本地 PaddleOCR 与在线云端 OCR 识别配置", "handling": "DOC", "roles": ["SUPER_ADMIN", "DEVELOPER", "VIEWER"], "docAnchor": "1. 模型网关（仅超级管理员）/1.4 OCR 识别" },
     { "id": "gateway.ocr.manage", "menu": "系统管理 › 模型网关 › OCR 识别", "tabId": "gateway-ocr", "action": "配置并激活 OCR 识别服务", "handling": "GUIDE", "roles": ["SUPER_ADMIN"], "docAnchor": "1. 模型网关（仅超级管理员）/1.4 OCR 识别" },
+    { "id": "gateway.vision.explain", "menu": "系统管理 › 模型网关 › 图片理解", "tabId": "gateway-vision", "action": "了解图片理解模型（看图模型）的作用、看图测试与默认 / 备用设置", "handling": "DOC", "roles": ["SUPER_ADMIN", "DEVELOPER", "VIEWER"], "docAnchor": "1. 模型网关（仅超级管理员）/1.6 图片理解" },
+    { "id": "gateway.vision.manage", "menu": "系统管理 › 模型网关 › 图片理解", "tabId": "gateway-vision", "action": "添加图片理解模型、做看图测试并设为默认", "handling": "GUIDE", "roles": ["SUPER_ADMIN"], "docAnchor": "1. 模型网关（仅超级管理员）/1.6 图片理解" },
     { "id": "gateway.dify.explain", "menu": "系统管理 › 模型网关 › Dify 知识引擎", "tabId": "gateway-dify", "action": "了解 Dify 外部知识引擎接入前提与配置说明", "handling": "DOC", "roles": ["SUPER_ADMIN", "DEVELOPER", "VIEWER"], "docAnchor": "1. 模型网关（仅超级管理员）/1.5 Dify 知识引擎" },
     { "id": "gateway.dify.manage", "menu": "系统管理 › 模型网关 › Dify 知识引擎", "tabId": "gateway-dify", "action": "更新 Dify 知识引擎密钥", "handling": "WRITE", "risk": "D", "tool": "manage_gateway_channel", "roles": ["SUPER_ADMIN"], "docAnchor": "1. 模型网关（仅超级管理员）/1.5 Dify 知识引擎" },
 

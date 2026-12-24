@@ -1198,6 +1198,178 @@ public class LlmGatewayService {
         return Optional.empty();
     }
 
+    // ==================== 图片理解模型页（模型网关 › 图片理解） ====================
+
+    /** 图片理解模型列表的一行：哪个通道的哪个模型、能不能用、最近一次看图测试、是不是默认 / 备用 */
+    public record VisionModelView(String providerId, String providerName, String model, boolean providerReady,
+                                  String unavailableReason, boolean local, String probeStatus, String probeMessage,
+                                  Long probeLatencyMs, String probeAt, boolean isDefault, boolean isFallback) {
+    }
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper VISION_JSON = new com.fasterxml.jackson.databind.ObjectMapper();
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Map<String, Object>> visionProbes(LlmProvider p) {
+        if (p.getVisionProbe() == null || p.getVisionProbe().isBlank()) {
+            return new LinkedHashMap<>();
+        }
+        try {
+            return VISION_JSON.readValue(p.getVisionProbe(), LinkedHashMap.class);
+        } catch (Exception e) {
+            return new LinkedHashMap<>();
+        }
+    }
+
+    @Transactional
+    public List<VisionModelView> visionModelViews() {
+        Optional<com.shimeta.model.ModelUsageDefault> row = usageRow(USAGE_VISION);
+        List<VisionModelView> out = new ArrayList<>();
+        for (LlmProvider p : providerRepository.findAllByOrderByBuiltinDescCreatedAtAsc()) {
+            for (String m : visionModels(p)) {
+                out.add(visionView(p, m, row.orElse(null)));
+            }
+        }
+        return out;
+    }
+
+    private VisionModelView visionView(LlmProvider p, String model, com.shimeta.model.ModelUsageDefault row) {
+        Map<String, Object> probe = visionProbes(p).get(model.toLowerCase(Locale.ROOT));
+        String primaryModel = row == null ? null : (row.getModel() == null ? p.getDefaultModel() : row.getModel());
+        String fallbackModel = row == null ? null : (row.getFallbackModel() == null ? p.getDefaultModel() : row.getFallbackModel());
+        boolean isDefault = row != null && p.getId().equals(row.getProviderId()) && model.equalsIgnoreCase(String.valueOf(primaryModel));
+        boolean isFallback = row != null && p.getId().equals(row.getFallbackProviderId()) && model.equalsIgnoreCase(String.valueOf(fallbackModel));
+        return new VisionModelView(p.getId(), p.getName(), model, isSelectable(p), unavailableReason(p),
+                isLocalEndpoint(p.getBaseUrl()),
+                probe == null ? null : (String) probe.get("status"),
+                probe == null ? null : (String) probe.get("message"),
+                probe == null || probe.get("latencyMs") == null ? null : ((Number) probe.get("latencyMs")).longValue(),
+                probe == null ? null : (String) probe.get("at"),
+                isDefault, isFallback);
+    }
+
+    /** 把某个通道里的模型标记为图片理解模型；模型不在通道列表里时一并加进去 */
+    @Transactional
+    public VisionModelView addVisionModel(String providerId, String model) {
+        LlmProvider p = requireProvider(blankToNull(providerId) == null ? "" : providerId, "通道");
+        if (p.getProtocol() == LlmProtocolType.CUSTOM_HTTP) {
+            throw new IllegalArgumentException("自定义 HTTP 通道不支持图片输入，请选 OpenAI 兼容通道");
+        }
+        String m = blankToNull(model);
+        if (m == null) {
+            throw new IllegalArgumentException("请填写模型名称");
+        }
+        if (parseModels(p).stream().noneMatch(x -> x.equalsIgnoreCase(m))) {
+            String models = p.getModels() == null || p.getModels().isBlank() ? m : p.getModels() + "," + m;
+            p.setModels(normalizeModelCsv(models));
+        }
+        List<String> vision = new ArrayList<>(visionModels(p));
+        if (vision.stream().noneMatch(x -> x.equalsIgnoreCase(m))) {
+            vision.add(m);
+        }
+        p.setVisionModels(String.join(",", vision));
+        providerRepository.save(p);
+        return visionView(p, m, usageRow(USAGE_VISION).orElse(null));
+    }
+
+    /** 取消标记；正在被用作默认或备用时先要换掉 */
+    @Transactional
+    public void removeVisionModel(String providerId, String model) {
+        LlmProvider p = requireProvider(providerId, "通道");
+        VisionModelView v = visionView(p, model, usageRow(USAGE_VISION).orElse(null));
+        if (v.isDefault() || v.isFallback()) {
+            throw new IllegalArgumentException("「" + model + "」正在作为图片识别的" + (v.isDefault() ? "默认" : "备用")
+                    + "模型，请先把" + (v.isDefault() ? "默认" : "备用") + "换成别的模型");
+        }
+        List<String> vision = new ArrayList<>(visionModels(p));
+        vision.removeIf(x -> x.equalsIgnoreCase(model));
+        p.setVisionModels(vision.isEmpty() ? null : String.join(",", vision));
+        Map<String, Map<String, Object>> probes = visionProbes(p);
+        probes.remove(model.toLowerCase(Locale.ROOT));
+        p.setVisionProbe(writeProbes(probes));
+        providerRepository.save(p);
+    }
+
+    private String writeProbes(Map<String, Map<String, Object>> probes) {
+        if (probes.isEmpty()) {
+            return null;
+        }
+        try {
+            return VISION_JSON.writeValueAsString(probes);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 看图测试用的图：白底上一个红色实心圆，不依赖字体，板端无字体也能生成 */
+    static String visionTestImage() {
+        java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(160, 120, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        java.awt.Graphics2D g = img.createGraphics();
+        g.setColor(java.awt.Color.WHITE);
+        g.fillRect(0, 0, 160, 120);
+        g.setColor(new java.awt.Color(220, 30, 30));
+        g.fillOval(40, 20, 80, 80);
+        g.dispose();
+        try (java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
+            javax.imageio.ImageIO.write(img, "png", out);
+            return "data:image/png;base64," + java.util.Base64.getEncoder().encodeToString(out.toByteArray());
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("生成测试图片失败：" + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * 真实发一张图给模型：问图里是什么颜色的什么形状，答出「红」和「圆」算通过。
+     * 结果记在通道上（按模型），图片理解页和「按用途设置」都显示最近一次结果。
+     */
+    @Transactional
+    public VisionModelView testVisionModel(String providerId, String model) {
+        LlmProvider p = requireProvider(providerId, "通道");
+        if (!isReady(p)) {
+            throw new IllegalArgumentException("通道「" + p.getName() + "」" + unavailableReason(p));
+        }
+        String m = blankToNull(model) == null ? p.getDefaultModel() : model.trim();
+        List<Map<String, Object>> content = List.of(
+                Map.of("type", "text", "text", "图片里画的是什么颜色的什么形状？只用不超过十个字回答。"),
+                Map.of("type", "image_url", "image_url", Map.of("url", visionTestImage())));
+        List<Map<String, Object>> messages = List.of(Map.of("role", "user", "content", content));
+        String status;
+        String message;
+        long start = System.currentTimeMillis();
+        try {
+            ChatGeneration generation = new ChatGeneration();
+            Completion c = completeOnce(p, m, messages, generation, 30000);
+            String reply = c.content() == null ? "" : c.content().strip();
+            if (reply.contains("红") && reply.contains("圆")) {
+                status = "SUCCESS";
+                message = "认出了图片：" + truncate(reply, 40);
+            } else if (reply.isEmpty()) {
+                status = "FAILED";
+                message = "模型没有返回内容";
+            } else {
+                status = "WRONG";
+                message = "有回复但没认对（应为红色圆形）：" + truncate(reply, 40);
+            }
+        } catch (RuntimeException e) {
+            status = "FAILED";
+            message = "调用失败：" + truncate(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage(), 120);
+        }
+        long latency = System.currentTimeMillis() - start;
+        Map<String, Map<String, Object>> probes = visionProbes(p);
+        Map<String, Object> probe = new LinkedHashMap<>();
+        probe.put("status", status);
+        probe.put("message", message);
+        probe.put("latencyMs", latency);
+        probe.put("at", LocalDateTime.now().withNano(0).toString());
+        probes.put(m.toLowerCase(Locale.ROOT), probe);
+        p.setVisionProbe(writeProbes(probes));
+        providerRepository.save(p);
+        return visionView(p, m, usageRow(USAGE_VISION).orElse(null));
+    }
+
+    private static String truncate(String s, int max) {
+        return s == null || s.length() <= max ? s : s.substring(0, max) + "…";
+    }
+
     /** 保存一行的请求；providerId 为空表示清空（对话用途不能清空） */
     public record UsageDefaultRequest(String providerId, String model, String fallbackProviderId, String fallbackModel) {
     }

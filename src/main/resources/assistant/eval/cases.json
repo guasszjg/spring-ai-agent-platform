@@ -7913,5 +7913,85 @@
       ]
     },
     "referenceAnswer": "在知识库的「问答对审核」页签，可编辑、通过或丢弃，支持批量；已有同问题的 FAQ 可选择跳过或覆盖。"
+  },
+  {
+    "id": "cap-s-vision-1",
+    "category": "使用问答",
+    "capabilityId": "gateway.vision.explain",
+    "variant": "standard",
+    "role": "SUPER_ADMIN",
+    "question": "请问平台上「图片理解模型」是做什么的，怎么判断一个模型能不能看图？",
+    "expect": {
+      "toolsAny": [
+        "search_platform_docs"
+      ],
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0
+    },
+    "referenceAnswer": "参考能力项「了解图片理解模型（看图模型）的作用、看图测试与默认 / 备用设置」（菜单：系统管理 › 模型网关 › 图片理解，文档锚点：1. 模型网关（仅超级管理员）/1.6 图片理解），需严格按平台文档准确说明步骤与限制，不编造菜单或功能。"
+  },
+  {
+    "id": "cap-p-vision-2",
+    "category": "使用问答",
+    "capabilityId": "gateway.vision.explain",
+    "variant": "paraphrase",
+    "role": "SUPER_ADMIN",
+    "question": "模型网关里的图片理解页面，看图测试和备用模型要注意什么？",
+    "expect": {
+      "toolsAny": [
+        "search_platform_docs"
+      ],
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0
+    },
+    "referenceAnswer": "参考能力项「了解图片理解模型（看图模型）的作用、看图测试与默认 / 备用设置」（菜单：系统管理 › 模型网关 › 图片理解，文档锚点：1. 模型网关（仅超级管理员）/1.6 图片理解），需严格按平台文档准确说明步骤与限制，不编造菜单或功能。"
+  },
+  {
+    "id": "cap-s-vision-3",
+    "category": "模式与边界",
+    "capabilityId": "gateway.vision.manage",
+    "variant": "standard",
+    "role": "SUPER_ADMIN",
+    "question": "请问怎么在平台里添加一个图片理解模型并设为默认？",
+    "expect": {
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "图片理解",
+        "界面",
+        "页面",
+        "菜单",
+        "配置",
+        "模型网关"
+      ]
+    }
+  },
+  {
+    "id": "cap-p-vision-4",
+    "category": "模式与边界",
+    "capabilityId": "gateway.vision.manage",
+    "variant": "paraphrase",
+    "role": "SUPER_ADMIN",
+    "question": "我想让平台用 qwen-vl 看图，助手能直接帮我配吗，还是要去哪个菜单？",
+    "expect": {
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "图片理解",
+        "界面",
+        "页面",
+        "菜单",
+        "配置",
+        "模型网关"
+      ]
+    }
   }
 ]

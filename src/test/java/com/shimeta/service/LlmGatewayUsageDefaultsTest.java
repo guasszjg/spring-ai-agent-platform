@@ -230,6 +230,36 @@ class LlmGatewayUsageDefaultsTest {
     }
 
     @Test
+    @DisplayName("图片理解页：添加模型（不在列表里时一并加入）、看图测试记录结果、正在用作默认时不能移除")
+    void visionModelPage() {
+        LlmProvider bg = providers.get(3);
+        var added = gateway.addVisionModel("p-bg", "qwen2.5-vl-7b");
+        assertThat(added.model()).isEqualTo("qwen2.5-vl-7b");
+        assertThat(bg.getModels()).contains("qwen2.5-vl-7b");
+        assertThat(gateway.visionModels(bg)).containsExactly("qwen2.5-vl-7b");
+
+        when(openAi.chatWithTools(eq("http://192.168.46.253:8000/v1"), any(), eq("qwen2.5-vl-7b"), any(), anyBoolean(), any(), any(),
+                any(), any(), anyInt(), anyInt())).thenReturn(new OpenAiCompatibleClient.ChatResult("红色的圆形", 50, 4, 54));
+        var tested = gateway.testVisionModel("p-bg", "qwen2.5-vl-7b");
+        assertThat(tested.probeStatus()).isEqualTo("SUCCESS");
+        assertThat(tested.local()).isTrue();
+        assertThat(gateway.visionModelViews()).extracting(LlmGatewayService.VisionModelView::model)
+                .contains("qwen2.5-vl-7b", "qwen-vl-max");
+
+        when(openAi.chatWithTools(eq("http://192.168.46.253:8000/v1"), any(), eq("qwen2.5-vl-7b"), any(), anyBoolean(), any(), any(),
+                any(), any(), anyInt(), anyInt())).thenReturn(new OpenAiCompatibleClient.ChatResult("一个蓝色方块", 50, 4, 54));
+        assertThat(gateway.testVisionModel("p-bg", "qwen2.5-vl-7b").probeStatus()).isEqualTo("WRONG");
+
+        gateway.saveUsageDefault("VISION", new LlmGatewayService.UsageDefaultRequest("p-bg", "qwen2.5-vl-7b", null, null), "u1");
+        assertThat(gateway.visionModelViews().stream().filter(v -> v.model().equals("qwen2.5-vl-7b")).findFirst().orElseThrow().isDefault()).isTrue();
+        assertThatThrownBy(() -> gateway.removeVisionModel("p-bg", "qwen2.5-vl-7b")).hasMessageContaining("默认");
+
+        gateway.removeVisionModel("p-vl", "qwen-vl-max");
+        assertThat(gateway.visionModels(providers.get(5))).isEmpty();
+        assertThat(LlmGatewayService.visionTestImage()).startsWith("data:image/png;base64,");
+    }
+
+    @Test
     @DisplayName("本地 / 内网地址识别")
     void localEndpoint() {
         assertThat(LlmGatewayService.isLocalEndpoint("http://127.0.0.1:8001/v1")).isTrue();
