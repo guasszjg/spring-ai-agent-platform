@@ -106,8 +106,10 @@ public class AgentQaEvalController {
     }
 
     @GetMapping(BASE + "/runs")
-    public ResponseEntity<ApiResponse<List<Map<String, Object>>>> runs(@PathVariable String id) {
-        return wrap(() -> service.listRuns(id, CurrentActor.get()), null);
+    public ResponseEntity<ApiResponse<com.shimeta.model.PageResult<Map<String, Object>>>> runs(@PathVariable String id,
+                                                                                             @RequestParam(defaultValue = "1") int page,
+                                                                                             @RequestParam(defaultValue = "10") int size) {
+        return wrap(() -> service.listRuns(id, page, size, CurrentActor.get()), null);
     }
 
     @GetMapping(BASE + "/runs/{runId}")

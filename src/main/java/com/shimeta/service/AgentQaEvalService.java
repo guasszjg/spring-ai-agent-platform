@@ -496,9 +496,15 @@ public class AgentQaEvalService {
         runRepository.delete(run);
     }
 
-    public List<Map<String, Object>> listRuns(String agentId, CurrentActor actor) {
+    /** 运行记录分页，最新的在前 */
+    public com.shimeta.model.PageResult<Map<String, Object>> listRuns(String agentId, int page, int size, CurrentActor actor) {
         viewable(agentId, actor);
-        return runRepository.findTop30ByAgentIdOrderByCreatedAtDesc(agentId).stream().map(r -> runView(r, null)).toList();
+        int p = Math.max(1, page);
+        int s = Math.max(1, Math.min(50, size));
+        org.springframework.data.domain.Page<AgentQaRun> rows = runRepository.findByAgentIdOrderByCreatedAtDesc(agentId,
+                org.springframework.data.domain.PageRequest.of(p - 1, s));
+        return new com.shimeta.model.PageResult<>(rows.getContent().stream().map(r -> runView(r, null)).toList(),
+                (int) rows.getTotalElements(), p, s);
     }
 
     /** 报告：汇总指标、和基线比较（默认同模式上一次完成的运行）、逐题结果 */
