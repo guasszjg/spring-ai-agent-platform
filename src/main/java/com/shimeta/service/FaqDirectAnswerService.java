@@ -13,9 +13,14 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
@@ -35,6 +40,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *       分不清「在哪」和「卖什么」，分数也够不上门槛；用户问题的每个字都出现在 FAQ 问题里、连续两字的组合
  *       至少一半也出现，且向量相似度不太低（≥ {@value #LEXICAL_MIN_SIMILARITY}）时命中。多条符合时取两字组合
  *       覆盖最多的，覆盖相同、答案不同且向量分数接近时交给模型。</li>
+ *   <li>向量和文字匹配都要过数字一致性检查：用户问题和 FAQ 问题都带数字且不一样时不直答。</li>
  *   <li>都不满足：返回未命中，走正常流程。</li>
  * </ol>
  * FAQ 问题的向量在内存里按「FAQ ID + 问题文本 + 向量模型」缓存，问题或模型变了自动重算。
@@ -124,10 +130,102 @@ public class FaqDirectAnswerService {
         this.margin = margin;
     }
 
-    /** 精确匹配用的规范化：在导入查重规则之上再去掉标点和符号，「三丽鸥在哪？」与「三丽鸥 在哪」视为相同 */
+    /**
+     * 精确匹配用的规范化：在导入查重规则之上再去掉标点和符号，「三丽鸥在哪？」与「三丽鸥 在哪」视为相同。
+     * 数字里的小数点、负号和百分号保留，「0.5元」与「05元」、「-1层」与「1层」不算相同。
+     */
     static String directKey(String question) {
         String k = FaqImportService.questionKey(question);
-        return k.replaceAll("[\\p{P}\\p{S}\\s]+", "");
+        k = k.replaceAll("(?<=\\d)\\.(?=\\d)", "\uE000")
+                .replaceAll("(?<![\\p{L}\\p{N}])-(?=\\d)", "\uE001")
+                .replace("%", "\uE002");
+        k = k.replaceAll("[\\p{P}\\p{S}\\s]+", "");
+        return k.replace('\uE000', '.').replace('\uE001', '-').replace('\uE002', '%');
+    }
+
+    /** 含汉字数字但不表示数量的常用词，取数字前先去掉 */
+    private static final List<String> NON_NUMERIC_WORDS = List.of(
+            "一下", "一起", "一样", "一些", "一般", "一直", "一定", "一共", "一切", "一旦", "一边", "一会",
+            "一致", "一律", "一键", "一体", "统一", "唯一", "万一", "之一", "万象");
+    private static final Pattern NUMBER = Pattern.compile(
+            "((?<![\\p{L}\\p{N}.])-)?\\d+(?:\\.\\d+)?|[零一二两三四五六七八九十百千万]+|半");
+
+    /**
+     * 问题里的数字（阿拉伯数字、小数、负数和汉字数字统一换成数值），用于数字一致性检查。
+     * 「一元」与「1元」都得到 1；单独的「百 / 千 / 万」不算数字。
+     */
+    static Set<String> numbers(String question) {
+        Set<String> out = new LinkedHashSet<>();
+        if (question == null || question.isBlank()) {
+            return out;
+        }
+        String s = FaqImportService.questionKey(question);
+        for (String w : NON_NUMERIC_WORDS) {
+            s = s.replace(w, " ");
+        }
+        Matcher m = NUMBER.matcher(s);
+        while (m.find()) {
+            String t = m.group();
+            BigDecimal v;
+            if ("半".equals(t)) {
+                v = new BigDecimal("0.5");
+            } else if (Character.isDigit(t.charAt(t.length() - 1))) {
+                try {
+                    v = new BigDecimal(t);
+                } catch (NumberFormatException e) {
+                    continue;
+                }
+            } else {
+                if (t.chars().allMatch(c -> c == '百' || c == '千' || c == '万')) {
+                    continue;
+                }
+                v = BigDecimal.valueOf(chineseNumber(t));
+            }
+            out.add(v.stripTrailingZeros().toPlainString());
+        }
+        return out;
+    }
+
+    private static long chineseNumber(String t) {
+        long total = 0;
+        long section = 0;
+        long num = 0;
+        for (char c : t.toCharArray()) {
+            int d = "零一二三四五六七八九".indexOf(c);
+            if (c == '两') {
+                d = 2;
+            }
+            if (d >= 0) {
+                num = d;
+            } else if (c == '十') {
+                section += (num == 0 ? 1 : num) * 10;
+                num = 0;
+            } else if (c == '百') {
+                section += num * 100;
+                num = 0;
+            } else if (c == '千') {
+                section += num * 1000;
+                num = 0;
+            } else if (c == '万') {
+                total += (section + num) * 10000;
+                section = 0;
+                num = 0;
+            }
+        }
+        return total + section + num;
+    }
+
+    /**
+     * 数字一致性：用户问题和候选问题都带数字且数字不一样时不能直答（「消费10元」不能答「消费1元」的条目）。
+     * 只有一边带数字时不拦，交给向量和文字匹配的其他条件判断。
+     */
+    static boolean numbersConsistent(String message, String faqQuestion) {
+        Set<String> a = numbers(message);
+        if (a.isEmpty()) {
+            return true;
+        }
+        Set<String> b = numbers(faqQuestion);
+        return b.isEmpty() || a.equals(b);
     }
 
     public Outcome match(List<String> knowledgeBaseIds, String message, double threshold) {
@@ -194,7 +292,7 @@ public class FaqDirectAnswerService {
     }
 
     private Outcome rank(List<KnowledgeFaq> faqs, float[] q, String modelKey, double threshold, String message) {
-        Outcome vector = rankByVector(faqs, q, modelKey, threshold);
+        Outcome vector = rankByVector(faqs, q, modelKey, threshold, message);
         if (vector.hit() || vector.technical()) {
             return vector;
         }
@@ -228,7 +326,7 @@ public class FaqDirectAnswerService {
                 continue;
             }
             double[] cov = coverage(qk, lexicalKey(s.faq().getQuestion()));
-            if (cov[0] >= 1.0 && cov[1] >= LEXICAL_MIN_BIGRAM) {
+            if (cov[0] >= 1.0 && cov[1] >= LEXICAL_MIN_BIGRAM && numbersConsistent(message, s.faq().getQuestion())) {
                 cands.add(new Cand(s.faq(), s.score(), cov[1]));
             }
         }
@@ -316,7 +414,7 @@ public class FaqDirectAnswerService {
         return new double[]{(double) chars / cps.length, pairs == 0 ? 0 : (double) pairHits / pairs};
     }
 
-    private Outcome rankByVector(List<KnowledgeFaq> faqs, float[] q, String modelKey, double threshold) {
+    private Outcome rankByVector(List<KnowledgeFaq> faqs, float[] q, String modelKey, double threshold, String message) {
         List<Scored> scored = scoreAll(faqs, q, modelKey);
         if (scored.isEmpty()) {
             return new Outcome(null, "没有可比较的 FAQ 向量", null, null, faqs.size(), true);
@@ -338,6 +436,11 @@ public class FaqDirectAnswerService {
         Double runnerUp = second == null ? null : round(secondScore);
         if (bestScore < threshold) {
             return new Outcome(null, "最高相似度 " + top + " 低于门槛 " + threshold, top, best.getQuestion(), faqs.size());
+        }
+        // 第一名数字对不上时不往下顺延，交给模型（不能拿低分的条目顶上）
+        if (!numbersConsistent(message, best.getQuestion())) {
+            return new Outcome(null, "问题里的数字和「" + best.getQuestion() + "」不一致，交给模型",
+                    top, best.getQuestion(), faqs.size());
         }
         if (second != null && bestScore - secondScore < margin) {
             return new Outcome(null, "第一名 " + top + " 与第二名 " + runnerUp + " 太接近（「" + second.getQuestion() + "」），交给模型",

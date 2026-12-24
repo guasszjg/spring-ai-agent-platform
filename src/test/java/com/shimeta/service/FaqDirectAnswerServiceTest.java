@@ -161,6 +161,55 @@ class FaqDirectAnswerServiceTest {
     }
 
     @Test
+    @DisplayName("精确匹配保留小数点、负号和百分号：0.5元≠05元，-1层≠1层；其他标点照常忽略")
+    void directKeyKeepsNumberSymbols() {
+        assertThat(FaqDirectAnswerService.directKey("消费0.5元积几分？")).isNotEqualTo(FaqDirectAnswerService.directKey("消费05元积几分"));
+        assertThat(FaqDirectAnswerService.directKey("-1层有什么")).isNotEqualTo(FaqDirectAnswerService.directKey("1层有什么"));
+        assertThat(FaqDirectAnswerService.directKey("打8.5折吗")).isEqualTo("打8.5折吗");
+        assertThat(FaqDirectAnswerService.directKey("满100减20%？")).isEqualTo("满100减20%");
+        assertThat(FaqDirectAnswerService.directKey(" 三丽鸥 在哪?")).isEqualTo(FaqDirectAnswerService.directKey("三丽鸥在哪？"));
+        assertThat(FaqDirectAnswerService.directKey("B1-L105在哪")).isEqualTo("b1l105在哪");
+        assertThat(FaqDirectAnswerService.directKey("1. 怎么注册")).isEqualTo("1怎么注册");
+    }
+
+    @Test
+    @DisplayName("数字提取：阿拉伯、小数、负数、汉字数字统一成数值；万象城、一下等不算数字")
+    void numbersExtracted() {
+        assertThat(FaqDirectAnswerService.numbers("消费1元积几分")).containsExactly("1");
+        assertThat(FaqDirectAnswerService.numbers("消费一元积几分")).containsExactly("1");
+        assertThat(FaqDirectAnswerService.numbers("消费10元积几分")).containsExactly("10");
+        assertThat(FaqDirectAnswerService.numbers("二十五号几点关门")).containsExactly("25");
+        assertThat(FaqDirectAnswerService.numbers("两点开门吗")).containsExactly("2");
+        assertThat(FaqDirectAnswerService.numbers("打0.50折")).containsExactly("0.5");
+        assertThat(FaqDirectAnswerService.numbers("-1层停车")).containsExactly("-1");
+        assertThat(FaqDirectAnswerService.numbers("深圳湾万象城在哪，帮我看一下")).isEmpty();
+        assertThat(FaqDirectAnswerService.numbers("迪奥在哪儿？几楼几号铺？")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("数字一致性：消费10元不直答「消费1元」，消费一元可以；只有一边带数字时不拦")
+    void numbersConsistency() {
+        faqs.clear();
+        faqs.add(faq("p1", "消费1元积几分？", "普通商户每消费1元积1分。"));
+        faqs.add(faq("p2", "停车怎么收费？", "首小时免费。"));
+        vectors.put("消费1元积几分？", new float[]{1, 0, 0, 0});
+        vectors.put("停车怎么收费？", new float[]{0, 1, 0, 0});
+        vectors.put("消费10元，积几分", new float[]{0.97f, 0.1f, 0.22f, 0});
+        vectors.put("消费一元积几分呀", new float[]{0.97f, 0.1f, 0.22f, 0});
+        vectors.put("B2停车怎么收费", new float[]{0.1f, 0.97f, 0.22f, 0});
+
+        FaqDirectAnswerService.Outcome ten = service.match(List.of("kb1"), "消费10元，积几分", 0.92);
+        assertThat(ten.hit()).isFalse();
+        assertThat(ten.reason()).contains("数字");
+
+        FaqDirectAnswerService.Outcome one = service.match(List.of("kb1"), "消费一元积几分呀", 0.92);
+        assertThat(one.hit()).isTrue();
+        assertThat(one.match().faq().getId()).isEqualTo("p1");
+
+        assertThat(service.match(List.of("kb1"), "B2停车怎么收费", 0.92).hit()).isTrue();
+    }
+
+    @Test
     @DisplayName("文字：问题里有 FAQ 问题没有的字、向量太低或两条一样像时不直答")
     void lexicalGuards() {
         diorFaqs();
