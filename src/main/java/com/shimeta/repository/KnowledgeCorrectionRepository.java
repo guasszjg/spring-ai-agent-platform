@@ -19,4 +19,8 @@ public interface KnowledgeCorrectionRepository extends JpaRepository<KnowledgeCo
                                                                                   Pageable pageable);
 
     long countByKnowledgeBaseIdAndStatus(String knowledgeBaseId, String status);
+
+    long countByAgentIdAndStatus(String agentId, String status);
+
+    List<KnowledgeCorrection> findByMessageIdIn(Collection<String> messageIds);
 }

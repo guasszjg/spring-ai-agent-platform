@@ -308,6 +308,9 @@ public class OpenChatService {
             chatReq.setNavigationBinding(new com.shimeta.mcp.NavigationTurn.Binding(device, session));
         }
         chatReq.setAccount(endUser);
+        String managedBy = ctx != null && ctx.getKey() != null ? ctx.getKey().getManagedBy() : null;
+        chatReq.setChannel(OpenApiKeyService.MANAGED_BY_SHARE_LINK.equals(managedBy) ? "share"
+                : OpenApiKeyService.MANAGED_BY_PUBLISH_CHANNEL.equals(managedBy) ? "im" : "api");
         // 上下文记忆：同一调用方带回 conversation_id 时，从已保存的对话里取最近 N 轮。
         // 轮数取智能体设置，且不超过该开发者护栏策略的「最大历史轮数」
         int memoryTurns = agent.resolveMemoryTurns();

@@ -223,9 +223,31 @@ public class AiChatService {
                 : null;
 
         String prepareStepId = traceCtx != null ? traceCtx.startStep("PREPARE", "权限与上下文准备", null, null) : null;
+        // 运营看板：记下首段文字推送的时间
+        long[] firstDelta = {0L};
+        StreamSink timedSink = sink == null ? null : new StreamSink() {
+            @Override
+            public void onDelta(String text) {
+                if (firstDelta[0] == 0L && text != null && !text.isEmpty()) {
+                    firstDelta[0] = System.currentTimeMillis();
+                }
+                sink.onDelta(text);
+            }
+
+            @Override
+            public boolean cancelled() {
+                return sink.cancelled();
+            }
+        };
         try {
             try (var navigation = new com.shimeta.mcp.NavigationTurn(request.getNavigationBinding())) {
-                ChatResponse result = executeChat(request, sink, startTime, traceCtx, prepareStepId);
+                ChatResponse result;
+                try {
+                    result = executeChat(request, timedSink, startTime, traceCtx, prepareStepId);
+                } catch (RuntimeException e) {
+                    recordOps(request, null, e, startTime, firstDelta[0]);
+                    throw e;
+                }
                 result.setNavigation(navigation.card());
                 try {
                     conversationService.saveReplyAttachments(result.getConversationId(), result.getImages(),
@@ -233,6 +255,7 @@ public class AiChatService {
                 } catch (RuntimeException e) {
                     log.warn("保存回答附件失败: {}", e.getMessage());
                 }
+                recordOps(request, result, null, startTime, firstDelta[0]);
                 return result;
             }
         } finally {
@@ -241,6 +264,21 @@ public class AiChatService {
                 ChatTraceContext.clear();
             }
         }
+    }
+
+    private KnowledgeOpsService knowledgeOpsService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setKnowledgeOpsService(KnowledgeOpsService knowledgeOpsService) {
+        this.knowledgeOpsService = knowledgeOpsService;
+    }
+
+    /** 每轮写一条运营事件；评测不写，写失败不影响回答 */
+    private void recordOps(ChatRequest request, ChatResponse response, RuntimeException error, long startTime, long firstDeltaAt) {
+        if (knowledgeOpsService == null || request.isEvaluation()) {
+            return;
+        }
+        knowledgeOpsService.record(request, response, error, startTime, firstDeltaAt);
     }
 
     private ChatResponse executeChat(ChatRequest request, StreamSink sink, long startTime,
@@ -280,6 +318,7 @@ public class AiChatService {
                 resourceAuthorizationService.checkAgentKnowledgeBaseDependencies(agent);
                 knowledgeBaseIds = agent.getKnowledgeBaseIds();
             }
+            request.setEffectiveKnowledgeBaseIds(knowledgeBaseIds);
             if (traceCtx != null) {
                 traceCtx.setKnowledgeBases(knowledgeBaseIds, request.getKnowledgeBaseOverride() != null ? "override"
                         : request.getKnowledgeBaseIdsDraft() != null ? "draft" : "agent");
@@ -637,12 +676,21 @@ public class AiChatService {
         // 调试页带了草稿用草稿，线上用已发布的设置
         com.shimeta.model.FaqDirectSettings.Effective settings =
                 com.shimeta.model.FaqDirectSettings.resolve(agent, request.getFaqDirectDraft());
-        if (faqDirectAnswerService == null || !settings.enabled()
-                || knowledgeBaseIds == null || knowledgeBaseIds.isEmpty()
+        com.shimeta.model.FaqDecision decision = new com.shimeta.model.FaqDecision();
+        decision.setThreshold(settings.threshold());
+        request.setFaqDecision(decision);
+        if (faqDirectAnswerService == null || !settings.enabled()) {
+            return null;
+        }
+        if (knowledgeBaseIds == null || knowledgeBaseIds.isEmpty()
                 || request.getMessage() == null || request.getMessage().isBlank()) {
+            decision.setOutcome(com.shimeta.model.FaqDecision.SKIPPED);
+            decision.setReason("本轮不查知识库");
             return null;
         }
         if (request.isPromptOverridden() && settings.skipOnPrompt()) {
+            decision.setOutcome(com.shimeta.model.FaqDecision.SKIPPED);
+            decision.setReason("传了提示词，按设置不直答");
             return null;
         }
         String stepId = traceCtx != null
@@ -652,6 +700,8 @@ public class AiChatService {
             outcome = faqDirectAnswerService.match(knowledgeBaseIds, request.getMessage(), settings.threshold());
         } catch (RuntimeException e) {
             log.warn("FAQ 直答匹配出错，改走正常流程: {}", e.getMessage());
+            decision.setOutcome(com.shimeta.model.FaqDecision.TECHNICAL);
+            decision.setReason(e.getMessage());
             if (stepId != null) {
                 traceCtx.failStep(stepId, e.getMessage(), null);
             }
@@ -673,7 +723,11 @@ public class AiChatService {
         if (outcome.diagnostics() != null && !outcome.diagnostics().isEmpty()) {
             detail.put("diagnostics", outcome.diagnostics());
         }
+        decision.setTopScore(outcome.topSimilarity());
+        decision.setTopQuestion(outcome.topQuestion());
+        decision.setReason(outcome.reason());
         if (!outcome.hit()) {
+            decision.setOutcome(outcome.technical() ? com.shimeta.model.FaqDecision.TECHNICAL : com.shimeta.model.FaqDecision.MISS);
             boolean fixed = settings.missFixed() && !outcome.technical();
             if (stepId != null) {
                 traceCtx.finishStep(stepId, "未命中：" + outcome.reason()
@@ -691,6 +745,12 @@ public class AiChatService {
             return response;
         }
         FaqDirectAnswerService.Match m = outcome.match();
+        decision.setOutcome(com.shimeta.model.FaqDecision.HIT);
+        decision.setFaqId(m.faq().getId());
+        decision.setKnowledgeBaseId(m.faq().getKnowledgeBaseId());
+        decision.setMethod(m.method());
+        decision.setTopScore(m.similarity());
+        decision.setTopQuestion(m.faq().getQuestion());
         detail.put("faqId", m.faq().getId());
         detail.put("method", m.method());
         if (m.viaAlias()) {

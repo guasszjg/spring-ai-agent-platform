@@ -118,6 +118,36 @@ public class ChatRequest {
     private transient boolean promptOverridden;
     /** 智能体问答评测（v2.2 F）：不写会话、不计调用统计、不触发记忆压缩，回答只交给评测记录 */
     private transient boolean evaluation;
+    /** 运营看板用的渠道：api（开放接口）、share（分享链接）、im（第三方机器人）、debug（管理端调试，默认） */
+    private transient String channel;
+    /** 本轮 FAQ 直答的决策，由对话服务填写 */
+    private transient FaqDecision faqDecision;
+    /** 本轮实际使用的知识库，由对话服务填写 */
+    private transient List<String> effectiveKnowledgeBaseIds;
+
+    public String getChannel() {
+        return channel;
+    }
+
+    public void setChannel(String channel) {
+        this.channel = channel;
+    }
+
+    public FaqDecision getFaqDecision() {
+        return faqDecision;
+    }
+
+    public void setFaqDecision(FaqDecision faqDecision) {
+        this.faqDecision = faqDecision;
+    }
+
+    public List<String> getEffectiveKnowledgeBaseIds() {
+        return effectiveKnowledgeBaseIds;
+    }
+
+    public void setEffectiveKnowledgeBaseIds(List<String> effectiveKnowledgeBaseIds) {
+        this.effectiveKnowledgeBaseIds = effectiveKnowledgeBaseIds;
+    }
 
     public boolean isEvaluation() {
         return evaluation;

@@ -8161,5 +8161,47 @@
         "通过率"
       ]
     }
+  },
+  {
+    "id": "cap-s-kbops-1",
+    "category": "模式与边界",
+    "capabilityId": "kb.ops.dashboard",
+    "variant": "standard",
+    "role": "DEVELOPER",
+    "question": "请问在哪看知识库的 FAQ 直答率和未命中的问题？",
+    "expect": {
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "运营分析",
+        "知识运营",
+        "直答率",
+        "未命中",
+        "看板"
+      ]
+    }
+  },
+  {
+    "id": "cap-p-kbops-2",
+    "category": "模式与边界",
+    "capabilityId": "kb.ops.dashboard",
+    "variant": "paraphrase",
+    "role": "DEVELOPER",
+    "question": "想知道最近顾客问什么问题机器人答不上来，有统计吗？",
+    "expect": {
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "运营分析",
+        "知识运营",
+        "直答率",
+        "未命中",
+        "看板"
+      ]
+    }
   }
 ]
