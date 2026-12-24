@@ -524,13 +524,13 @@ public class AiChatService {
             }
         } catch (StreamInterruptedException ex) {
             // 输出到一半中断：拿不到用量，按文本长度估算后计入，算一次失败调用
-            agentService.recordInvocation(agent.getId(), System.currentTimeMillis() - startTime,
+            if (!request.isEvaluation()) agentService.recordInvocation(agent.getId(), System.currentTimeMillis() - startTime,
                     trace.estimatedPromptTokens, estimateTokens(streamedText.toString()), false, trace.failoverFrom != null, 0);
             throw ex;
         } catch (Exception ex) {
             log.warn("模型调用失败: {}", ex.getMessage());
             // 下面直接抛错，走不到末尾的统计，这里先记一次失败调用
-            agentService.recordInvocation(agent.getId(), System.currentTimeMillis() - startTime,
+            if (!request.isEvaluation()) agentService.recordInvocation(agent.getId(), System.currentTimeMillis() - startTime,
                     0, 0, false, trace.failoverFrom != null, 0);
             throw modelFailure(ex);
         } finally {
@@ -551,11 +551,11 @@ public class AiChatService {
 
         long latencyMs = System.currentTimeMillis() - startTime;
         int tokens = promptTokens + completionTokens;
-        agentService.recordInvocation(agent.getId(), latencyMs, promptTokens, completionTokens, realModelReply,
+        if (!request.isEvaluation()) agentService.recordInvocation(agent.getId(), latencyMs, promptTokens, completionTokens, realModelReply,
                 trace.failoverFrom != null, cachedPromptTokens);
         // 备用通道只是临时顶替，不能把智能体自己的模型设置改成备用模型；
         // 调试草稿和智能体自选的通道都由用户明确指定了模型，不能被这里改写
-        if (realModelReply && trace.failoverFrom == null && !draftRoute && !routeChoice.isCustom()) {
+        if (realModelReply && trace.failoverFrom == null && !draftRoute && !routeChoice.isCustom() && !request.isEvaluation()) {
             agentService.recordExecutedModel(agent.getId(), executionModel);
         }
 
@@ -592,6 +592,9 @@ public class AiChatService {
             );
             response.setTrace(chatTrace);
             traceCtx.setSerializedTrace(serializeTrace(chatTrace));
+        }
+        if (request.isEvaluation()) {
+            return response;
         }
         AgentConversation conversation = conversationService.appendTurn(
                 agent.getId(),
@@ -726,7 +729,9 @@ public class AiChatService {
             sink.onDelta(reply);
         }
         long latencyMs = System.currentTimeMillis() - startTime;
-        agentService.recordInvocation(agent.getId(), latencyMs, 0, 0, true, false, 0);
+        if (!request.isEvaluation()) {
+            agentService.recordInvocation(agent.getId(), latencyMs, 0, 0, true, false, 0);
+        }
         ChatResponse response = new ChatResponse(agent.getId(), agent.getName(), reply, latencyMs, model, 0);
         response.setImages(images);
         response.setVideos(videos);
@@ -738,6 +743,9 @@ public class AiChatService {
             ChatTrace chatTrace = traceCtx.snapshotOk(model, null, null, null, 0, 0, 0);
             response.setTrace(chatTrace);
             traceCtx.setSerializedTrace(serializeTrace(chatTrace));
+        }
+        if (request.isEvaluation()) {
+            return response;
         }
         AgentConversation conversation = conversationService.appendTurn(
                 agent.getId(), request.getConversationId(), request.getAccount(), request.getMessage(), reply,

@@ -8119,5 +8119,47 @@
         "相似问法"
       ]
     }
+  },
+  {
+    "id": "cap-s-qaeval-1",
+    "category": "模式与边界",
+    "capabilityId": "agent.qa.eval",
+    "variant": "standard",
+    "role": "DEVELOPER",
+    "question": "请问怎么批量测试智能体的回答对不对？",
+    "expect": {
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "问答评测",
+        "评测",
+        "题目",
+        "直答",
+        "通过率"
+      ]
+    }
+  },
+  {
+    "id": "cap-p-qaeval-2",
+    "category": "模式与边界",
+    "capabilityId": "agent.qa.eval",
+    "variant": "paraphrase",
+    "role": "DEVELOPER",
+    "question": "我改了 FAQ 门槛，想用一批题看看有没有答错变多，在哪测？",
+    "expect": {
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "问答评测",
+        "评测",
+        "题目",
+        "直答",
+        "通过率"
+      ]
+    }
   }
 ]

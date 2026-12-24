@@ -116,6 +116,16 @@ public class ChatRequest {
     /** 本轮提示词由开放接口 system_prompt 传入（只在服务端设置），用于「传入提示词时不直答」 */
     @JsonIgnore
     private transient boolean promptOverridden;
+    /** 智能体问答评测（v2.2 F）：不写会话、不计调用统计、不触发记忆压缩，回答只交给评测记录 */
+    private transient boolean evaluation;
+
+    public boolean isEvaluation() {
+        return evaluation;
+    }
+
+    public void setEvaluation(boolean evaluation) {
+        this.evaluation = evaluation;
+    }
 
     @JsonIgnore
     public boolean isPromptOverridden() {

@@ -25,7 +25,7 @@
           "summary": "编排提示词/版本/变量/主备通道路由/记忆/思考/知识库/技能/工具，卡片与列表视图",
           "superAdminOnly": false,
           "roles": ["SUPER_ADMIN", "DEVELOPER", "VIEWER"],
-          "subpages": ["编排", "编排与调试", "调试", "调试预览", "对话预览", "调用链路", "版本", "模型设置", "访问入口", "访问 API", "日志", "监控"]
+          "subpages": ["编排", "编排与调试", "调试", "调试预览", "对话预览", "调用链路", "版本", "模型设置", "访问入口", "访问 API", "日志", "监控", "问答评测"]
         },
         {
           "id": "templates",
@@ -190,6 +190,7 @@
     { "id": "agent.publish", "menu": "工作台 › 智能体 › 编排", "tabId": "agents", "action": "将调试页提示词草稿发布上线", "handling": "DOC", "roles": ["SUPER_ADMIN", "DEVELOPER"], "docAnchor": "智能体/编排与调试" },
     { "id": "agent.logs.view", "menu": "工作台 › 智能体 › 日志", "tabId": "agents", "action": "查看智能体历史对话、失败调用日志与调用链路耗时摘要", "handling": "READ", "tool": "get_agent_logs", "roles": ["SUPER_ADMIN", "DEVELOPER", "VIEWER"], "docAnchor": "智能体/日志与监控" },
     { "id": "agent.logs.correct", "menu": "工作台 › 智能体 › 日志", "tabId": "agents", "action": "在会话日志里给答错的回答纠错：关联已有 FAQ、新建 FAQ、修正答案或标记无需处理，在知识库「知识审核 → 日志纠错」审核、复测和撤销", "handling": "GUIDE", "roles": ["SUPER_ADMIN", "DEVELOPER"], "docAnchor": "智能体/日志与监控" },
+    { "id": "agent.qa.eval", "menu": "工作台 › 智能体 › 问答评测", "tabId": "agents", "action": "给智能体建评测题（手动、Excel、从 FAQ 生成、从日志纠错加入），只测匹配或完整问答，看通过率、误直答、拒答、事实遗漏并和上次运行比较新增失败", "handling": "GUIDE", "roles": ["SUPER_ADMIN", "DEVELOPER"], "docAnchor": "智能体/日志与监控" },
     { "id": "agent.trace.view", "menu": "工作台 › 智能体 › 调用链路", "tabId": "agents", "action": "使用调试页调用链路瀑布图与实时节点排查卡点与高延迟", "handling": "DOC", "roles": ["SUPER_ADMIN", "DEVELOPER", "VIEWER"], "docAnchor": "智能体/编排与调试" },
     { "id": "agent.monitor.view", "menu": "工作台 › 智能体 › 监控", "tabId": "agents", "action": "查看单个智能体调用量、成功率与耗时趋势", "handling": "DOC", "roles": ["SUPER_ADMIN", "DEVELOPER", "VIEWER"], "docAnchor": "智能体/日志与监控" },
     { "id": "agent.slow_reply.troubleshoot", "menu": "工作台 › 智能体 › 编排", "tabId": "agents", "action": "排查智能体回复慢的原因与优化方法", "handling": "DOC", "roles": ["SUPER_ADMIN", "DEVELOPER", "VIEWER"], "docAnchor": "常见问题/回复很慢" },
