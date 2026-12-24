@@ -299,7 +299,7 @@ public class KnowledgeOpsService {
                   percentile_disc(0.95) WITHIN GROUP (ORDER BY e.first_token_ms) FILTER (WHERE e.success AND e.reply_path = 'MODEL') AS model_p95,
                   COALESCE(SUM(e.prompt_tokens), 0) AS prompt_tokens,
                   COALESCE(SUM(e.completion_tokens), 0) AS completion_tokens
-                FROM knowledge_ops_events e WHERE """ + where, args.toArray());
+                FROM knowledge_ops_events e WHERE """ + " " + where, args.toArray());
         return rates(row);
     }
 
@@ -343,7 +343,7 @@ public class KnowledgeOpsService {
                   COUNT(*) FILTER (WHERE e.faq_outcome = 'MISS') AS misses,
                   COUNT(*) FILTER (WHERE e.faq_outcome = 'TECHNICAL') AS technical,
                   COUNT(*) FILTER (WHERE NOT e.success) AS failed
-                FROM knowledge_ops_events e WHERE """ + where + " GROUP BY 1 ORDER BY 1", args.toArray());
+                FROM knowledge_ops_events e WHERE """ + " " + where + " GROUP BY 1 ORDER BY 1", args.toArray());
         Map<String, Map<String, Object>> byDay = new HashMap<>();
         for (Map<String, Object> r : rows) {
             byDay.put(String.valueOf(r.get("day")), r);
@@ -382,7 +382,7 @@ public class KnowledgeOpsService {
                   (array_agg(e.message_id ORDER BY e.created_at DESC))[1] AS message_id,
                   MAX(e.created_at) AS last
                 FROM knowledge_ops_events e JOIN agent_conversation_messages m ON m.id = e.user_message_id
-                WHERE """ + where + " GROUP BY m.content ORDER BY " + order + " LIMIT " + LIST_LIMIT, args.toArray());
+                WHERE """ + " " + where + " GROUP BY m.content ORDER BY " + order + " LIMIT " + LIST_LIMIT, args.toArray());
     }
 
     /** 给列表补上智能体名和这轮最新的纠错状态 */

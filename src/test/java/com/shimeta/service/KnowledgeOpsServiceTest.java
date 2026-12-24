@@ -126,6 +126,21 @@ class KnowledgeOpsServiceTest {
     }
 
     @Test
+    @DisplayName("看板 SQL：WHERE 和条件之间有空格（文本块会去掉行尾空格）")
+    void dashboardSqlIsWellFormed() {
+        Agent a1 = new Agent();
+        a1.setId("a1");
+        when(agentService.getById("a1")).thenReturn(Optional.of(a1));
+        when(auth.canViewAgent(any(), any())).thenReturn(true);
+        when(jdbc.queryForMap(anyString(), any(Object[].class))).thenReturn(new HashMap<>());
+        service.dashboard(new KnowledgeOpsService.Query("a1", null, null, 7, null), dev);
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).queryForMap(sql.capture(), any(Object[].class));
+        verify(jdbc, org.mockito.Mockito.times(4)).queryForList(sql.capture(), any(Object[].class));
+        assertThat(sql.getAllValues()).hasSize(5).allSatisfy(s -> assertThat(s).contains("WHERE e.created_at >= ?"));
+    }
+
+    @Test
     @DisplayName("按知识库：命中算在 FAQ 所在库，未命中算在用到的库；只统计自己能看的智能体")
     void kbScope() {
         List<Object> args = new ArrayList<>();
