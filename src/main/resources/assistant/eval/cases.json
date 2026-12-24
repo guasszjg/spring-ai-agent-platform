@@ -7993,5 +7993,47 @@
         "模型网关"
       ]
     }
+  },
+  {
+    "id": "cap-s-aliasgen-1",
+    "category": "模式与边界",
+    "capabilityId": "kb.faq.alias.generate",
+    "variant": "standard",
+    "role": "DEVELOPER",
+    "question": "请问怎么让 AI 给知识库里的 FAQ 批量生成相似问法？",
+    "expect": {
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "相似问法",
+        "审核",
+        "FAQ",
+        "知识库",
+        "生成"
+      ]
+    }
+  },
+  {
+    "id": "cap-p-aliasgen-2",
+    "category": "模式与边界",
+    "capabilityId": "kb.faq.alias.generate",
+    "variant": "paraphrase",
+    "role": "DEVELOPER",
+    "question": "FAQ 太多了一条条加别的问法太累，能不能自动生成，生成完要不要审核？",
+    "expect": {
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "相似问法",
+        "审核",
+        "FAQ",
+        "知识库",
+        "生成"
+      ]
+    }
   }
 ]
