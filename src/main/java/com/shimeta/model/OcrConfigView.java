@@ -12,6 +12,7 @@ public class OcrConfigView {
     private String modelName;
     private Integer timeoutSeconds;
     private Boolean isActive;
+    private Boolean isFallback;
     private Boolean enabled;
     private String lastProbeStatus;
     private String lastProbeMessage;
@@ -28,6 +29,7 @@ public class OcrConfigView {
         view.setModelName(entity.getModelName());
         view.setTimeoutSeconds(entity.getTimeoutSeconds());
         view.setIsActive(Boolean.TRUE.equals(entity.getIsActive()));
+        view.setIsFallback(Boolean.TRUE.equals(entity.getIsFallback()));
         view.setEnabled(Boolean.TRUE.equals(entity.getEnabled()));
         view.setLastProbeStatus(entity.getLastProbeStatus());
         view.setLastProbeMessage(entity.getLastProbeMessage());
@@ -65,6 +67,8 @@ public class OcrConfigView {
     public Integer getTimeoutSeconds() { return timeoutSeconds; }
     public void setTimeoutSeconds(Integer timeoutSeconds) { this.timeoutSeconds = timeoutSeconds; }
     public Boolean getIsActive() { return isActive; }
+    public Boolean getIsFallback() { return isFallback; }
+    public void setIsFallback(Boolean isFallback) { this.isFallback = isFallback; }
     public void setIsActive(Boolean isActive) { this.isActive = isActive; }
     public Boolean getEnabled() { return enabled; }
     public void setEnabled(Boolean enabled) { this.enabled = enabled; }

@@ -128,8 +128,45 @@ public class RerankConfigService {
         RerankConfig entity = find(id);
         repository.deactivateOthers(id);
         entity.setIsActive(true);
+        // 备用升为生效后就不再是备用
+        entity.setIsFallback(false);
         repository.save(entity);
         clearRetrievalCache();
+    }
+
+    /** 生效的 Rerank 调用失败时改用的备用（不是生效的那一个） */
+    public Optional<RerankConfig> getFallbackConfig() {
+        return repository.findFirstByIsFallbackTrue().filter(c -> !Boolean.TRUE.equals(c.getIsActive()));
+    }
+
+    /** 设为备用：只能是连通测试通过、且不是当前生效的配置；同时只有一个备用 */
+    @Transactional
+    public void setFallback(String id) {
+        RerankConfig entity = find(id);
+        if (Boolean.TRUE.equals(entity.getIsActive())) {
+            throw new IllegalArgumentException("当前生效的模型不能同时作为备用");
+        }
+        if (!"SUCCESS".equals(entity.getLastProbeStatus())) {
+            throw new IllegalArgumentException("连通测试通过后才能设为备用");
+        }
+        for (RerankConfig c : repository.findAllByOrderByCreatedAtDesc()) {
+            if (Boolean.TRUE.equals(c.getIsFallback()) && !c.getId().equals(id)) {
+                c.setIsFallback(false);
+                repository.save(c);
+            }
+        }
+        entity.setIsFallback(true);
+        repository.save(entity);
+    }
+
+    @Transactional
+    public void clearFallback() {
+        for (RerankConfig c : repository.findAllByOrderByCreatedAtDesc()) {
+            if (Boolean.TRUE.equals(c.getIsFallback())) {
+                c.setIsFallback(false);
+                repository.save(c);
+            }
+        }
     }
 
     /** 删除生效中的配置后不自动启用其他配置：Rerank 按量计费，换模型应由管理员决定 */

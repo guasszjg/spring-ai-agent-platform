@@ -61,6 +61,19 @@ public class RoutingOcrService implements OcrService {
     public OcrResult parseImage(byte[] imageBytes, String filename) {
         OcrService active = getActiveService();
         log.info("执行 OCR 图像解析: provider={}, filename={}", active.getProviderName(), filename);
-        return active.parseImage(imageBytes, filename);
+        OcrResult result = active.parseImage(imageBytes, filename);
+        if (result != null && result.success()) {
+            return result;
+        }
+        // 生效的 OCR 失败：有备用时改用备用
+        ResolvedOcrSettings fallback = ocrConfigService == null ? null : ocrConfigService.resolveFallback();
+        if (fallback == null || imageBytes == null || imageBytes.length == 0) {
+            return result;
+        }
+        log.warn("OCR 识别失败（{}），改用备用 OCR: provider={}", result == null ? "无结果" : result.errorMessage(), fallback.provider());
+        OcrResult second = fallback.online()
+                ? onlineCloudOcrService.parseImage(imageBytes, filename, fallback)
+                : localPaddleOcrService.parseImage(imageBytes, filename, fallback);
+        return second != null && second.success() ? second : result;
     }
 }

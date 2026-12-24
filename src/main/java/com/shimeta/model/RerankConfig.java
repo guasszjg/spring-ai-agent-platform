@@ -42,6 +42,10 @@ public class RerankConfig {
 
     private Boolean isActive = false;
 
+    /** 备用：生效的 Rerank 调用失败时改用它（同时只有一个） */
+    @jakarta.persistence.Column(nullable = false)
+    private Boolean isFallback = false;
+
     @Column(length = 32)
     private String lastProbeStatus = "UNTESTED";
 
@@ -61,6 +65,7 @@ public class RerankConfig {
         createdAt = LocalDateTime.now();
         updatedAt = LocalDateTime.now();
         if (isActive == null) isActive = false;
+        if (isFallback == null) isFallback = false;
         if (lastProbeStatus == null) lastProbeStatus = "UNTESTED";
     }
 
@@ -88,6 +93,8 @@ public class RerankConfig {
     public void setModelName(String modelName) { this.modelName = modelName; }
 
     public Boolean getIsActive() { return isActive; }
+    public Boolean getIsFallback() { return isFallback; }
+    public void setIsFallback(Boolean isFallback) { this.isFallback = isFallback; }
     public void setIsActive(Boolean isActive) { this.isActive = isActive; }
 
     public String getLastProbeStatus() { return lastProbeStatus; }

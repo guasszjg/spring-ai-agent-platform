@@ -39,6 +39,10 @@ public class OcrConfig {
 
     private Boolean isActive = false;
 
+    /** 备用：生效的 OCR 识别失败时改用它（同时只有一个） */
+    @jakarta.persistence.Column(nullable = false)
+    private Boolean isFallback = false;
+
     private Boolean enabled = true;
 
     @Column(length = 32)
@@ -61,6 +65,7 @@ public class OcrConfig {
         updatedAt = createdAt;
         if (enabled == null) enabled = true;
         if (isActive == null) isActive = false;
+        if (isFallback == null) isFallback = false;
         if (timeoutSeconds == null || timeoutSeconds <= 0) timeoutSeconds = 30;
         if (lastProbeStatus == null) lastProbeStatus = "UNTESTED";
         if (provider == null || provider.isBlank()) provider = "LOCAL_PADDLE_OCR";
@@ -86,6 +91,8 @@ public class OcrConfig {
     public Integer getTimeoutSeconds() { return timeoutSeconds; }
     public void setTimeoutSeconds(Integer timeoutSeconds) { this.timeoutSeconds = timeoutSeconds; }
     public Boolean getIsActive() { return isActive; }
+    public Boolean getIsFallback() { return isFallback; }
+    public void setIsFallback(Boolean isFallback) { this.isFallback = isFallback; }
     public void setIsActive(Boolean isActive) { this.isActive = isActive; }
     public Boolean getEnabled() { return enabled; }
     public void setEnabled(Boolean enabled) { this.enabled = enabled; }

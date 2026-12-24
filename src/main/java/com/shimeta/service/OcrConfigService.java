@@ -141,7 +141,55 @@ public class OcrConfigService {
         repository.deactivateOthers(id);
         entity.setIsActive(true);
         entity.setEnabled(true);
+        entity.setIsFallback(false);
         repository.save(entity);
+    }
+
+    /** 备用 OCR 的设置：没有备用、备用就是生效的那个或已停用时返回 null */
+    public ResolvedOcrSettings resolveFallback() {
+        Optional<OcrConfig> fb = repository.findFirstByIsFallbackTrue()
+                .filter(c -> !Boolean.TRUE.equals(c.getIsActive()) && Boolean.TRUE.equals(c.getEnabled()));
+        if (fb.isEmpty()) {
+            return null;
+        }
+        OcrConfig cfg = fb.get();
+        String provider = normalizeProvider(cfg.getProvider());
+        int timeout = cfg.getTimeoutSeconds() != null && cfg.getTimeoutSeconds() > 0
+                ? cfg.getTimeoutSeconds() : (ResolvedOcrSettings.isOnlineProvider(provider) ? 60 : 30);
+        return new ResolvedOcrSettings(provider, true, cfg.getEndpoint(), decryptKey(cfg.getApiKeyEncrypted()),
+                cfg.getModelName(), timeout);
+    }
+
+    /** 设为备用：只能是连通测试通过、且不是当前生效的引擎；同时只有一个备用 */
+    @Transactional
+    public void setFallback(String id) {
+        OcrConfig entity = repository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("未找到对应的 OCR 配置: " + id));
+        if (Boolean.TRUE.equals(entity.getIsActive())) {
+            throw new IllegalArgumentException("当前生效的引擎不能同时作为备用");
+        }
+        if (!"SUCCESS".equals(entity.getLastProbeStatus())) {
+            throw new IllegalArgumentException("连通测试通过后才能设为备用");
+        }
+        for (OcrConfig c : repository.findAllByOrderByCreatedAtDesc()) {
+            if (Boolean.TRUE.equals(c.getIsFallback()) && !c.getId().equals(id)) {
+                c.setIsFallback(false);
+                repository.save(c);
+            }
+        }
+        entity.setIsFallback(true);
+        entity.setEnabled(true);
+        repository.save(entity);
+    }
+
+    @Transactional
+    public void clearFallback() {
+        for (OcrConfig c : repository.findAllByOrderByCreatedAtDesc()) {
+            if (Boolean.TRUE.equals(c.getIsFallback())) {
+                c.setIsFallback(false);
+                repository.save(c);
+            }
+        }
     }
 
     @Transactional

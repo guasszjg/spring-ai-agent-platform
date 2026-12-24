@@ -58,7 +58,11 @@ public class LocalPaddleOcrService implements OcrService {
 
     @Override
     public OcrResult parseImage(byte[] imageBytes, String filename) {
-        ResolvedOcrSettings s = settings();
+        return parseImage(imageBytes, filename, settings());
+    }
+
+    /** 按指定的设置识别（备用 OCR 用） */
+    public OcrResult parseImage(byte[] imageBytes, String filename, ResolvedOcrSettings s) {
         if (!s.enabled()) {
             return OcrResult.ofFailure("OCR 服务未启用");
         }

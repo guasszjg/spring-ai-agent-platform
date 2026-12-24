@@ -12,6 +12,7 @@ public class RerankConfigView {
     private String apiKeyMasked;
     private String modelName;
     private Boolean isActive;
+    private Boolean isFallback;
     private String lastProbeStatus;
     private String lastProbeMessage;
     private LocalDateTime lastProbeAt;
@@ -25,6 +26,7 @@ public class RerankConfigView {
         view.baseUrl = entity.getBaseUrl();
         view.modelName = entity.getModelName();
         view.isActive = Boolean.TRUE.equals(entity.getIsActive());
+        view.isFallback = Boolean.TRUE.equals(entity.getIsFallback());
         view.lastProbeStatus = entity.getLastProbeStatus();
         view.lastProbeMessage = entity.getLastProbeMessage();
         view.lastProbeAt = entity.getLastProbeAt();
@@ -45,6 +47,7 @@ public class RerankConfigView {
     public String getApiKeyMasked() { return apiKeyMasked; }
     public String getModelName() { return modelName; }
     public Boolean getIsActive() { return isActive; }
+    public Boolean getIsFallback() { return isFallback; }
     public String getLastProbeStatus() { return lastProbeStatus; }
     public String getLastProbeMessage() { return lastProbeMessage; }
     public LocalDateTime getLastProbeAt() { return lastProbeAt; }

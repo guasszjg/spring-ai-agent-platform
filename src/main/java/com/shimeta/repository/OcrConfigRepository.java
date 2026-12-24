@@ -14,6 +14,8 @@ public interface OcrConfigRepository extends JpaRepository<OcrConfig, String> {
 
     Optional<OcrConfig> findFirstByIsActiveTrue();
 
+    Optional<OcrConfig> findFirstByIsFallbackTrue();
+
     List<OcrConfig> findAllByOrderByCreatedAtDesc();
 
     @Modifying

@@ -14,6 +14,8 @@ public interface RerankConfigRepository extends JpaRepository<RerankConfig, Stri
 
     Optional<RerankConfig> findFirstByIsActiveTrue();
 
+    Optional<RerankConfig> findFirstByIsFallbackTrue();
+
     List<RerankConfig> findAllByOrderByCreatedAtDesc();
 
     @Modifying

@@ -1094,7 +1094,19 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
             documents.add(text.length() > RERANK_MAX_DOCUMENT_CHARS ? text.substring(0, RERANK_MAX_DOCUMENT_CHARS) : text);
         }
         try {
-            RerankConfigService.Result result = rerankConfigService.rerank(config.get(), query, documents);
+            RerankConfigService.Result result;
+            try {
+                result = rerankConfigService.rerank(config.get(), query, documents);
+            } catch (Exception primaryError) {
+                // 生效的 Rerank 失败：有备用时改用备用，都失败再退回融合排序
+                var fallback = rerankConfigService.getFallbackConfig();
+                if (fallback.isEmpty()) {
+                    throw primaryError;
+                }
+                log.warn("Rerank 模型 {} 调用失败（{}），改用备用 {}", config.get().getModelName(), primaryError.getMessage(),
+                        fallback.get().getModelName());
+                result = rerankConfigService.rerank(fallback.get(), query, documents);
+            }
             List<ScoredChunk> ranked = new ArrayList<>(result.hits().size());
             for (RerankConfigService.Hit hit : result.hits()) {
                 ScoredChunk sc = inputs.get(hit.index());

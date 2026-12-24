@@ -485,6 +485,28 @@ public class ModelGatewayController {
         }
     }
 
+    @PostMapping("/reranks/{id}/fallback")
+    public ResponseEntity<ApiResponse<Void>> reranksSetFallback(@PathVariable String id) {
+        if (!checkAdmin()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error("权限不足：仅超级管理员可设置备用Rerank 模型"));
+        }
+        try {
+            rerankConfigService.setFallback(id);
+            return ResponseEntity.ok(ApiResponse.ok("已设为备用", null));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
+        }
+    }
+
+    @DeleteMapping("/reranks/fallback")
+    public ResponseEntity<ApiResponse<Void>> reranksClearFallback() {
+        if (!checkAdmin()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error("权限不足：仅超级管理员可设置备用Rerank 模型"));
+        }
+        rerankConfigService.clearFallback();
+        return ResponseEntity.ok(ApiResponse.ok("已取消备用", null));
+    }
+
     @PostMapping("/reranks/{id}/activate")
     public ResponseEntity<ApiResponse<Void>> activateRerank(@PathVariable String id) {
         if (!checkAdmin()) {
@@ -646,6 +668,28 @@ public class ModelGatewayController {
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
         }
+    }
+
+    @PostMapping("/ocr/{id}/fallback")
+    public ResponseEntity<ApiResponse<Void>> ocrSetFallback(@PathVariable String id) {
+        if (!checkAdmin()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error("权限不足：仅超级管理员可设置备用OCR 引擎"));
+        }
+        try {
+            ocrConfigService.setFallback(id);
+            return ResponseEntity.ok(ApiResponse.ok("已设为备用", null));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
+        }
+    }
+
+    @DeleteMapping("/ocr/fallback")
+    public ResponseEntity<ApiResponse<Void>> ocrClearFallback() {
+        if (!checkAdmin()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error("权限不足：仅超级管理员可设置备用OCR 引擎"));
+        }
+        ocrConfigService.clearFallback();
+        return ResponseEntity.ok(ApiResponse.ok("已取消备用", null));
     }
 
     @PostMapping("/ocr/{id}/activate")
