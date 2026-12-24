@@ -1188,7 +1188,8 @@ public class LlmGatewayService {
                 : providerRepository.findById(row.get().getFallbackProviderId()).orElse(null);
         String fbModel = fb == null ? null : pickModel(fb, row.get().getFallbackModel());
         boolean primaryOk = p != null && isSelectable(p) && supportsVision(p, model);
-        boolean fallbackOk = fb != null && isSelectable(fb) && supportsVision(fb, fbModel);
+        boolean fallbackOk = fb != null && isSelectable(fb) && supportsVision(fb, fbModel)
+                && !(fb.getId().equals(p == null ? null : p.getId()) && fbModel != null && fbModel.equalsIgnoreCase(model));
         if (primaryOk) {
             return Optional.of(new VisionRoute(p, model, fallbackOk ? fb : null, fallbackOk ? fbModel : null));
         }
@@ -1527,8 +1528,10 @@ public class LlmGatewayService {
         String fallbackId = req == null ? null : blankToNull(req.fallbackProviderId());
         String model = req == null ? null : blankToNull(req.model());
         String fallbackModel = req == null ? null : blankToNull(req.fallbackModel());
-        if (providerId != null && providerId.equals(fallbackId)) {
-            throw new IllegalArgumentException("备用通道不能和主通道相同");
+        // 图片识别的备用可以是同一通道里的另一个模型；其他用途的备用要换通道
+        if (providerId != null && providerId.equals(fallbackId)
+                && !(USAGE_VISION.equals(u) && model != null && fallbackModel != null && !model.equalsIgnoreCase(fallbackModel))) {
+            throw new IllegalArgumentException(USAGE_VISION.equals(u) ? "备用模型不能和默认模型相同" : "备用通道不能和主通道相同");
         }
         if (USAGE_CHAT.equals(u)) {
             if (providerId == null) {
@@ -1586,7 +1589,14 @@ public class LlmGatewayService {
         }
         if (USAGE_VISION.equals(usage) && !supportsVision(p, model)) {
             throw new IllegalArgumentException("通道「" + p.getName() + "」的模型「"
-                    + (model == null ? p.getDefaultModel() : model) + "」没有标记「支持图片输入」，请先在通道设置里勾选");
+                    + (model == null ? p.getDefaultModel() : model) + "」还不是图片理解模型，请先在「图片理解」页添加");
+        }
+        if (USAGE_VISION.equals(usage)) {
+            String m = model == null ? p.getDefaultModel() : model;
+            Map<String, Object> probe = m == null ? null : visionProbes(p).get(m.toLowerCase(Locale.ROOT));
+            if (probe == null || !"SUCCESS".equals(probe.get("status"))) {
+                throw new IllegalArgumentException("「" + m + "」的看图测试还没通过，通过后才能设为默认或备用");
+            }
         }
         return model;
     }

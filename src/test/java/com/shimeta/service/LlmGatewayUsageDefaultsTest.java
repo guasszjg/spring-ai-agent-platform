@@ -175,7 +175,11 @@ class LlmGatewayUsageDefaultsTest {
         assertThat(gateway.resolveVisionRoute()).isEmpty();
         assertThatThrownBy(() -> gateway.saveUsageDefault("VISION",
                 new LlmGatewayService.UsageDefaultRequest("p-vl", "p-vl-model", null, null), "u1"))
-                .hasMessageContaining("支持图片输入");
+                .hasMessageContaining("还不是图片理解模型");
+        assertThatThrownBy(() -> gateway.saveUsageDefault("VISION",
+                new LlmGatewayService.UsageDefaultRequest("p-vl", "qwen-vl-max", null, null), "u1"))
+                .hasMessageContaining("看图测试还没通过");
+        providers.get(5).setVisionProbe("{\"qwen-vl-max\":{\"status\":\"SUCCESS\"}}");
         gateway.saveUsageDefault("VISION", new LlmGatewayService.UsageDefaultRequest("p-vl", "qwen-vl-max", null, null), "u1");
         var r = gateway.resolveVisionRoute().orElseThrow();
         assertThat(r.provider().getId()).isEqualTo("p-vl");
@@ -249,6 +253,20 @@ class LlmGatewayUsageDefaultsTest {
         when(openAi.chatWithTools(eq("http://192.168.46.253:8000/v1"), any(), eq("qwen2.5-vl-7b"), any(), anyBoolean(), any(), any(),
                 any(), any(), anyInt(), anyInt())).thenReturn(new OpenAiCompatibleClient.ChatResult("一个蓝色方块", 50, 4, 54));
         assertThat(gateway.testVisionModel("p-bg", "qwen2.5-vl-7b").probeStatus()).isEqualTo("WRONG");
+        assertThatThrownBy(() -> gateway.saveUsageDefault("VISION",
+                new LlmGatewayService.UsageDefaultRequest("p-bg", "qwen2.5-vl-7b", null, null), "u1")).hasMessageContaining("看图测试还没通过");
+        when(openAi.chatWithTools(eq("http://192.168.46.253:8000/v1"), any(), eq("qwen2.5-vl-7b"), any(), anyBoolean(), any(), any(),
+                any(), any(), anyInt(), anyInt())).thenReturn(new OpenAiCompatibleClient.ChatResult("红色圆形", 50, 4, 54));
+        gateway.testVisionModel("p-bg", "qwen2.5-vl-7b");
+        // 同一通道里的另一个看图模型可以做备用
+        gateway.addVisionModel("p-bg", "qwen2.5-vl-3b");
+        when(openAi.chatWithTools(eq("http://192.168.46.253:8000/v1"), any(), eq("qwen2.5-vl-3b"), any(), anyBoolean(), any(), any(),
+                any(), any(), anyInt(), anyInt())).thenReturn(new OpenAiCompatibleClient.ChatResult("红圆", 50, 4, 54));
+        gateway.testVisionModel("p-bg", "qwen2.5-vl-3b");
+        gateway.saveUsageDefault("VISION", new LlmGatewayService.UsageDefaultRequest("p-bg", "qwen2.5-vl-7b", "p-bg", "qwen2.5-vl-3b"), "u1");
+        assertThat(gateway.resolveVisionRoute().orElseThrow().fallbackModel()).isEqualTo("qwen2.5-vl-3b");
+        assertThatThrownBy(() -> gateway.saveUsageDefault("VISION",
+                new LlmGatewayService.UsageDefaultRequest("p-bg", "qwen2.5-vl-7b", "p-bg", "qwen2.5-vl-7b"), "u1")).hasMessageContaining("不能和默认模型相同");
 
         gateway.saveUsageDefault("VISION", new LlmGatewayService.UsageDefaultRequest("p-bg", "qwen2.5-vl-7b", null, null), "u1");
         assertThat(gateway.visionModelViews().stream().filter(v -> v.model().equals("qwen2.5-vl-7b")).findFirst().orElseThrow().isDefault()).isTrue();
