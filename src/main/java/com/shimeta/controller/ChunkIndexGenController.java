@@ -49,7 +49,7 @@ public class ChunkIndexGenController {
     @PostMapping
     public ResponseEntity<ApiResponse<KnowledgeGenJob>> start(@PathVariable String id,
                                                               @RequestBody ChunkIndexGenService.StartRequest body) {
-        return wrap(() -> service.start(id, body, CurrentActor.get()), "已开始生成，完成后到「AI 生成审核 → 文档补充索引」确认");
+        return wrap(() -> service.start(id, body, CurrentActor.get()), "已开始生成，完成后到「知识审核 → 文档补充索引」确认");
     }
 
     @GetMapping("/jobs")

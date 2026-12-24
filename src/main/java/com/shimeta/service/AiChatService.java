@@ -280,6 +280,10 @@ public class AiChatService {
                 resourceAuthorizationService.checkAgentKnowledgeBaseDependencies(agent);
                 knowledgeBaseIds = agent.getKnowledgeBaseIds();
             }
+            if (traceCtx != null) {
+                traceCtx.setKnowledgeBases(knowledgeBaseIds, request.getKnowledgeBaseOverride() != null ? "override"
+                        : request.getKnowledgeBaseIdsDraft() != null ? "draft" : "agent");
+            }
 
             // 调试页技能草稿：仅在草稿与已发布列表不同时校验新增技能的可用权限
             if (request.getSkillIdsDraft() != null) {

@@ -397,6 +397,61 @@ public class FaqDirectAnswerService {
         }
     }
 
+    /** 日志纠错推荐：和问题最接近的几条 FAQ（每条 FAQ 只出现一次，按它最接近的问法打分） */
+    public record Suggestion(KnowledgeFaq faq, double score, String matchedQuestion) {
+    }
+
+    /**
+     * 按向量相似度推荐 FAQ，不判断门槛、数字和冲突（只给人工挑选用）。没有向量模型、向量还没算好
+     * （缺的超过同步计算上限）或出错时返回空列表，调用方改用关键词搜索。
+     */
+    public List<Suggestion> suggest(List<String> knowledgeBaseIds, String message, int limit) {
+        if (message == null || message.isBlank() || knowledgeBaseIds == null || knowledgeBaseIds.isEmpty() || limit <= 0) {
+            return List.of();
+        }
+        try {
+            List<String> kbIds = activeKnowledgeBases(knowledgeBaseIds);
+            if (kbIds.isEmpty()) {
+                return List.of();
+            }
+            List<KnowledgeFaq> faqs = enabledFaqs(kbIds);
+            if (faqs.isEmpty()) {
+                return List.of();
+            }
+            List<Variant> variants = variants(faqs, kbIds);
+            if (variants.size() > maxVectorQuestions) {
+                return List.of();
+            }
+            String modelKey = embedder.modelKey();
+            if (modelKey == null) {
+                return List.of();
+            }
+            String fp = fingerprint(modelKey);
+            prepareCache(kbIds, fp);
+            List<Variant> missing = missing(variants, fp);
+            if (missing.size() > SYNC_EMBED_LIMIT) {
+                warmUpAsync(missing, fp, null);
+                return List.of();
+            }
+            embedInto(missing, fp);
+            float[] q = normalize(embedder.embed(List.of(message.strip())).get(0));
+            List<Suggestion> out = new ArrayList<>();
+            java.util.Set<String> seen = new java.util.HashSet<>();
+            for (Scored s : scoreAll(variants, q, fp)) {
+                if (seen.add(s.faq().getId())) {
+                    out.add(new Suggestion(s.faq(), round(s.score()), s.v().text()));
+                    if (out.size() >= limit) {
+                        break;
+                    }
+                }
+            }
+            return out;
+        } catch (RuntimeException e) {
+            log.warn("FAQ 推荐失败: {}", e.getMessage());
+            return List.of();
+        }
+    }
+
     private List<KnowledgeFaq> enabledFaqs(List<String> kbIds) {
         return faqRepository.findEnabledByKnowledgeBaseIds(kbIds).stream()
                 .filter(f -> f.getQuestion() != null && !f.getQuestion().isBlank()

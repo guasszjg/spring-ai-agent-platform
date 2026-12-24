@@ -8077,5 +8077,47 @@
         "索引"
       ]
     }
+  },
+  {
+    "id": "cap-s-logcorrect-1",
+    "category": "模式与边界",
+    "capabilityId": "agent.logs.correct",
+    "variant": "standard",
+    "role": "DEVELOPER",
+    "question": "请问怎么从智能体的对话日志里纠正答错的问题？",
+    "expect": {
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "纠错",
+        "日志",
+        "FAQ",
+        "审核",
+        "相似问法"
+      ]
+    }
+  },
+  {
+    "id": "cap-p-logcorrect-2",
+    "category": "模式与边界",
+    "capabilityId": "agent.logs.correct",
+    "variant": "paraphrase",
+    "role": "DEVELOPER",
+    "question": "看日志发现机器人答错了，能不能直接在日志里改成正确答案？",
+    "expect": {
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "纠错",
+        "日志",
+        "FAQ",
+        "审核",
+        "相似问法"
+      ]
+    }
   }
 ]

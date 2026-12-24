@@ -36,6 +36,8 @@ public class ChatTraceContext {
     private String activeLlmStepId;
     private Long activeLlmStartMs;
     private String serializedTrace;
+    private List<String> knowledgeBaseIds;
+    private String knowledgeBaseSource;
 
     private ChatTraceContext(String agentId, String agentName, Consumer<ChatTraceStep> listener) {
         this.agentId = agentId;
@@ -76,6 +78,13 @@ public class ChatTraceContext {
         if (agentName != null && !agentName.isBlank()) {
             this.agentName = agentName;
         }
+    }
+
+    /** 记下本轮实际使用的知识库和来源（agent / override / draft），随链路写进会话日志 */
+    public synchronized void setKnowledgeBases(List<String> ids, String source) {
+        this.knowledgeBaseIds = ids == null ? List.of()
+                : ids.stream().filter(id -> id != null && !id.isBlank()).map(String::trim).distinct().toList();
+        this.knowledgeBaseSource = source;
     }
 
     public void setRouteMeta(String channel, String model, String failoverFrom, String routeNotice) {
@@ -239,6 +248,8 @@ public class ChatTraceContext {
             trace.setTotalTokens(promptTokens + completionTokens);
         }
         trace.setError(error);
+        trace.setKnowledgeBaseIds(knowledgeBaseIds);
+        trace.setKnowledgeBaseSource(knowledgeBaseSource);
         List<ChatTraceStep> copied = new ArrayList<>(steps.size());
         for (ChatTraceStep s : steps) {
             copied.add(s.copy());

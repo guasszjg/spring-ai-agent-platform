@@ -48,7 +48,7 @@ public class AliasGenController {
     @PostMapping
     public ResponseEntity<ApiResponse<KnowledgeGenJob>> start(@PathVariable String id,
                                                               @RequestBody(required = false) AliasGenService.Selection body) {
-        return wrap(() -> service.start(id, body, CurrentActor.get()), "已开始生成，完成后到「AI 生成审核 → FAQ 相似问法」确认");
+        return wrap(() -> service.start(id, body, CurrentActor.get()), "已开始生成，完成后到「知识审核 → FAQ 相似问法」确认");
     }
 
     @PostMapping("/suggest")

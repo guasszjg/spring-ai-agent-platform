@@ -28,6 +28,10 @@ public class ChatTrace {
     private Integer totalTokens;
     private String error;
     private List<ChatTraceStep> steps = new ArrayList<>();
+    /** 本轮实际使用的知识库（日志纠错用来确定能写哪个库）；旧记录没有这个字段 */
+    private List<String> knowledgeBaseIds;
+    /** 知识库来源：agent（智能体绑定）、override（本次请求指定）、draft（调试草稿） */
+    private String knowledgeBaseSource;
 
     public String getTraceId() {
         return traceId;
@@ -163,5 +167,21 @@ public class ChatTrace {
 
     public void setSteps(List<ChatTraceStep> steps) {
         this.steps = steps == null ? new ArrayList<>() : steps;
+    }
+
+    public List<String> getKnowledgeBaseIds() {
+        return knowledgeBaseIds;
+    }
+
+    public void setKnowledgeBaseIds(List<String> knowledgeBaseIds) {
+        this.knowledgeBaseIds = knowledgeBaseIds;
+    }
+
+    public String getKnowledgeBaseSource() {
+        return knowledgeBaseSource;
+    }
+
+    public void setKnowledgeBaseSource(String knowledgeBaseSource) {
+        this.knowledgeBaseSource = knowledgeBaseSource;
     }
 }
