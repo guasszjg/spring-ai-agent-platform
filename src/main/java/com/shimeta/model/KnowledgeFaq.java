@@ -8,8 +8,10 @@ import jakarta.persistence.Index;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
+import jakarta.persistence.Transient;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.UUID;
 
 @Entity
@@ -75,6 +77,26 @@ public class KnowledgeFaq {
 
     private Long hitCount = 0L;
 
+    /** 仅按审核问法直答：只有标准问和已生效别名的严格匹配能直答，向量和文字匹配不会选它（资格、期限、否定等敏感条目） */
+    @Column(nullable = false)
+    private Boolean directStrict = false;
+
+    /** 已生效的相似问法，列表和详情接口返回时填充，不入库（入库在 knowledge_faq_aliases） */
+    @Transient
+    private List<String> aliases;
+
+    /** 保存相似问法时不拦截的风险提示（只在新建、修改接口返回） */
+    @Transient
+    private List<String> aliasWarnings;
+
+    public List<String> getAliasWarnings() {
+        return aliasWarnings;
+    }
+
+    public void setAliasWarnings(List<String> aliasWarnings) {
+        this.aliasWarnings = aliasWarnings;
+    }
+
     private LocalDateTime createdAt;
 
     private LocalDateTime updatedAt;
@@ -95,6 +117,9 @@ public class KnowledgeFaq {
         }
         if (this.hitCount == null) {
             this.hitCount = 0L;
+        }
+        if (this.directStrict == null) {
+            this.directStrict = false;
         }
         if (this.indexStatus == null || this.indexStatus.isBlank()) {
             this.indexStatus = INDEX_INDEXED;
@@ -235,6 +260,27 @@ public class KnowledgeFaq {
 
     public void setHitCount(Long hitCount) {
         this.hitCount = hitCount;
+    }
+
+    public Boolean getDirectStrict() {
+        return directStrict;
+    }
+
+    public void setDirectStrict(Boolean directStrict) {
+        this.directStrict = directStrict;
+    }
+
+    /** 是否仅按审核问法直答 */
+    public boolean strictOnly() {
+        return Boolean.TRUE.equals(directStrict);
+    }
+
+    public List<String> getAliases() {
+        return aliases;
+    }
+
+    public void setAliases(List<String> aliases) {
+        this.aliases = aliases;
     }
 
     public LocalDateTime getCreatedAt() {

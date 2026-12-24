@@ -73,9 +73,12 @@ public final class FaqSearch {
     static int score(KnowledgeFaq f, List<String> terms, String phrase, Scope scope) {
         String q = norm(f.getQuestion());
         String a = norm(f.getAnswer());
+        // 相似问法按问题算（命中时列表仍显示标准问），完全相同的加分只看标准问
+        String qa = f.getAliases() == null || f.getAliases().isEmpty() ? q
+                : q + "\n" + String.join("\n", f.getAliases().stream().map(FaqSearch::norm).toList());
         int score = 0;
         for (String t : terms) {
-            boolean inQ = scope != Scope.ANSWER && q.contains(t);
+            boolean inQ = scope != Scope.ANSWER && qa.contains(t);
             boolean inA = scope != Scope.QUESTION && a.contains(t);
             if (!inQ && !inA) {
                 return -1;

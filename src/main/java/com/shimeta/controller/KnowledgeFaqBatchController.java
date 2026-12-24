@@ -37,7 +37,8 @@ public class KnowledgeFaqBatchController {
         this.faqImportService = faqImportService;
     }
 
-    public record CommitRequest(String mode) {
+    /** mode：重复问题怎么处理；aliasMode：相似问法 MERGE 并入（默认）或 REPLACE 替换 */
+    public record CommitRequest(String mode, String aliasMode) {
     }
 
     public record ReindexRequest(List<String> ids) {
@@ -65,7 +66,8 @@ public class KnowledgeFaqBatchController {
     @PostMapping("/{id}/faqs/import/{previewId}/commit")
     public ResponseEntity<ApiResponse<Map<String, Object>>> commit(@PathVariable String id, @PathVariable String previewId,
                                                                    @RequestBody(required = false) CommitRequest body) {
-        Map<String, Object> result = faqImportService.commit(id, previewId, body == null ? null : body.mode(), CurrentActor.get());
+        Map<String, Object> result = faqImportService.commit(id, previewId, body == null ? null : body.mode(),
+                body == null ? null : body.aliasMode(), CurrentActor.get());
         return ResponseEntity.ok(ApiResponse.ok("已导入，正在后台建索引", result));
     }
 

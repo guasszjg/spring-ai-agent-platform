@@ -71,8 +71,14 @@ public class FaqImportService {
     static final String COL_IMAGES = "图片地址";
     static final String COL_VIDEOS = "视频地址";
     static final String COL_ENABLED = "启用";
+    /** v2.1.0 多问一答：可选，一行一个问法；没有这一列或单元格为空时不改已有问法 */
+    static final String COL_ALIASES = "相似问法";
     static final String COL_ERROR = "失败原因";
-    static final List<String> COLUMNS = List.of(COL_QUESTION, COL_ANSWER, COL_CATEGORY, COL_IMAGES, COL_VIDEOS, COL_ENABLED);
+    static final List<String> COLUMNS = List.of(COL_QUESTION, COL_ANSWER, COL_CATEGORY, COL_IMAGES, COL_VIDEOS, COL_ENABLED,
+            COL_ALIASES);
+    /** 相似问法的处理方式：MERGE 并入已有问法（默认）；REPLACE 用文件里的替换（需要明确选择） */
+    public static final String ALIAS_MERGE = "MERGE";
+    public static final String ALIAS_REPLACE = "REPLACE";
     /** 表头别名：AI 生成或别处导出的表常用这些叫法 */
     private static final Map<String, String> HEADER_ALIASES = Map.ofEntries(
             Map.entry("问题", COL_QUESTION), Map.entry("标准问题", COL_QUESTION), Map.entry("问", COL_QUESTION), Map.entry("question", COL_QUESTION),
@@ -81,6 +87,8 @@ public class FaqImportService {
             Map.entry("图片地址", COL_IMAGES), Map.entry("图片", COL_IMAGES), Map.entry("images", COL_IMAGES),
             Map.entry("视频地址", COL_VIDEOS), Map.entry("视频", COL_VIDEOS), Map.entry("videos", COL_VIDEOS),
             Map.entry("启用", COL_ENABLED), Map.entry("是否启用", COL_ENABLED), Map.entry("enabled", COL_ENABLED),
+            Map.entry("相似问法", COL_ALIASES), Map.entry("相似问题", COL_ALIASES), Map.entry("别名", COL_ALIASES),
+            Map.entry("similar_questions", COL_ALIASES), Map.entry("aliases", COL_ALIASES),
             Map.entry("失败原因", COL_ERROR));
 
     public static final String MODE_SKIP = "SKIP";
@@ -104,6 +112,19 @@ public class FaqImportService {
     private final ObjectProvider<SemanticCacheService> semanticCache;
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final Map<String, Preview> previews = new ConcurrentHashMap<>();
+    private FaqAliasService faqAliasService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setFaqAliasService(FaqAliasService faqAliasService) {
+        this.faqAliasService = faqAliasService;
+    }
+
+    private FaqDirectPrewarmer faqDirectPrewarmer;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setFaqDirectPrewarmer(FaqDirectPrewarmer faqDirectPrewarmer) {
+        this.faqDirectPrewarmer = faqDirectPrewarmer;
+    }
 
     public FaqImportService(KnowledgeBaseService knowledgeBaseService,
                             KnowledgeBaseRepository knowledgeBaseRepository,
@@ -125,7 +146,11 @@ public class FaqImportService {
 
     /** 解析出的一行（已校验通过） */
     record ImportRow(int rowNo, String question, String answer, String category,
-                     List<String> imageUrls, List<String> videoUrls, boolean enabled) {
+                     List<String> imageUrls, List<String> videoUrls, boolean enabled, List<String> aliases) {
+        ImportRow(int rowNo, String question, String answer, String category,
+                  List<String> imageUrls, List<String> videoUrls, boolean enabled) {
+            this(rowNo, question, answer, category, imageUrls, videoUrls, enabled, null);
+        }
     }
 
     /** 预览里每一行的结果，返回给页面 */
@@ -137,7 +162,8 @@ public class FaqImportService {
     /** rejectedCells：没有导入的行（错误、文件内重复）按模板六列保存的原始内容，用于下载失败行后修改再导入 */
     private record Preview(String id, String kbId, String userId, long createdAt, String fileName,
                            List<ImportRow> rows, Map<Integer, String> duplicateOf, List<RowResult> results,
-                           List<String> warnings, Map<Integer, List<String>> rejectedCells) {
+                           List<String> warnings, Map<Integer, List<String>> rejectedCells,
+                           Map<Integer, Integer> aliasCounts) {
         boolean expired(long now) {
             return now - createdAt > PREVIEW_TTL_MILLIS;
         }
@@ -156,6 +182,7 @@ public class FaqImportService {
             data.setColumnWidth(3, 40 * 256);
             data.setColumnWidth(4, 40 * 256);
             data.setColumnWidth(5, 8 * 256);
+            data.setColumnWidth(6, 40 * 256);
             Sheet help = wb.createSheet("填写说明");
             String[][] lines = {
                     {"列", "必填", "说明"},
@@ -165,6 +192,8 @@ public class FaqImportService {
                     {COL_IMAGES, "否", "图片地址，多个用换行或分号隔开，最多 " + KnowledgeBaseService.MAX_FAQ_IMAGES + " 个；只接受本平台上传地址（/uploads/…）或 https 外网地址"},
                     {COL_VIDEOS, "否", "视频地址，规则同上，最多 " + KnowledgeBaseService.MAX_FAQ_VIDEOS + " 个"},
                     {COL_ENABLED, "否", "是 / 否，为空时为启用"},
+                    {COL_ALIASES, "否", "同一答案的其他问法，单元格里一行一个，每条最多 " + maxAliases() + " 个；"
+                            + "为空时不改已有问法。同一个问法不能挂在两条 FAQ 上；数字、型号要和标准问一致"},
                     {"", "", ""},
                     {"限制", "", "只读第一个工作表；第一行是表头，从第二行起每行一条；单次最多 " + MAX_ROWS + " 行，文件不超过 5 MB；也可以用 UTF-8 编码的 CSV"},
                     {"示例", "", "问题：会员积分多久过期？ 答案：会员积分自获得之日起 24 个月有效，到期次日自动清零。 分类：会员体系"},
@@ -220,6 +249,19 @@ public class FaqImportService {
         Map<Integer, String> duplicateOf = new HashMap<>();
         List<RowResult> results = new ArrayList<>();
         Map<Integer, List<String>> rejectedCells = new HashMap<>();
+        Map<Integer, Integer> aliasCounts = new HashMap<>();
+        boolean hasAliasColumn = columns.containsKey(COL_ALIASES);
+        AliasIndex aliasIndex = hasAliasColumn ? aliasIndex(kb.getId()) : null;
+        // 文件内：严格键 → 第几行用了它（标准问或相似问法）
+        Map<String, Integer> keysInFile = new HashMap<>();
+        if (hasAliasColumn) {
+            for (Table.DataRow raw : table.rows()) {
+                String q = cell(raw.cells(), columns.get(COL_QUESTION)).strip();
+                if (!q.isEmpty()) {
+                    keysInFile.putIfAbsent(FaqDirectAnswerService.strictKey(q), raw.rowNo());
+                }
+            }
+        }
         for (Table.DataRow raw : table.rows()) {
             List<String> original = COLUMNS.stream().map(c -> cell(raw.cells(), columns.get(c))).toList();
             String question = cell(raw.cells(), columns.get(COL_QUESTION)).strip();
@@ -249,6 +291,18 @@ public class FaqImportService {
                     error = e.getMessage();
                 }
             }
+            List<String> aliases = null;
+            if (error == null && hasAliasColumn) {
+                try {
+                    aliases = parseAliases(cell(raw.cells(), columns.get(COL_ALIASES)), question);
+                    if (aliases != null) {
+                        error = aliasConflict(aliases, question, raw.rowNo(), keysInFile, aliasIndex,
+                                existing.get(questionKey(question)), warnings);
+                    }
+                } catch (IllegalArgumentException e) {
+                    error = e.getMessage();
+                }
+            }
             String cat = category.isEmpty() ? "通用问答" : category;
             if (error != null) {
                 rejectedCells.put(raw.rowNo(), original);
@@ -264,8 +318,11 @@ public class FaqImportService {
                         limit(question, 120), limit(answer, 60), cat, images.size(), videos.size(), null, null, null));
                 continue;
             }
-            ImportRow row = new ImportRow(raw.rowNo(), question, answer, cat, images, videos, enabled);
+            ImportRow row = new ImportRow(raw.rowNo(), question, answer, cat, images, videos, enabled, aliases);
             rows.add(row);
+            if (aliases != null) {
+                aliasCounts.put(raw.rowNo(), aliases.size());
+            }
             KnowledgeFaq dup = existing.get(key);
             if (dup != null) {
                 duplicateOf.put(raw.rowNo(), dup.getId());
@@ -280,7 +337,7 @@ public class FaqImportService {
         purgeExpired();
         String id = UUID.randomUUID().toString().replace("-", "");
         previews.put(id, new Preview(id, kb.getId(), actor.getUserId(), System.currentTimeMillis(),
-                file.getOriginalFilename(), rows, duplicateOf, results, warnings, rejectedCells));
+                file.getOriginalFilename(), rows, duplicateOf, results, warnings, rejectedCells, aliasCounts));
 
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("previewId", id);
@@ -292,6 +349,9 @@ public class FaqImportService {
         view.put("errorCount", count(results, ROW_ERROR));
         view.put("warnings", warnings);
         view.put("rows", results);
+        view.put("hasAliasColumn", hasAliasColumn);
+        view.put("aliasCounts", aliasCounts);
+        view.put("aliasTotal", aliasCounts.values().stream().mapToInt(Integer::intValue).sum());
         view.put("expiresInMinutes", PREVIEW_TTL_MILLIS / 60000);
         return view;
     }
@@ -304,7 +364,8 @@ public class FaqImportService {
         for (RowResult r : p.results()) {
             if (ROW_ERROR.equals(r.status()) || ROW_DUPLICATE_IN_FILE.equals(r.status())) {
                 // 原样写回六列，只追加失败原因：改完这一处就能直接再导入
-                List<String> line = new ArrayList<>(p.rejectedCells().getOrDefault(r.rowNo(), List.of("", "", "", "", "", "")));
+                List<String> line = new ArrayList<>(p.rejectedCells().getOrDefault(r.rowNo(),
+                        java.util.Collections.nCopies(COLUMNS.size(), "")));
                 line.add("第 " + r.rowNo() + " 行：" + r.message());
                 lines.add(line);
             }
@@ -318,10 +379,19 @@ public class FaqImportService {
 
     @Transactional
     public Map<String, Object> commit(String kbId, String previewId, String mode, CurrentActor actor) {
+        return commit(kbId, previewId, mode, null, actor);
+    }
+
+    @Transactional
+    public Map<String, Object> commit(String kbId, String previewId, String mode, String aliasMode, CurrentActor actor) {
         KnowledgeBase kb = requireSpringAi(knowledgeBaseService.requireManageable(kbId, actor));
         String m = mode == null || mode.isBlank() ? MODE_SKIP : mode.trim().toUpperCase(Locale.ROOT);
         if (!Set.of(MODE_SKIP, MODE_OVERWRITE, MODE_ADD).contains(m)) {
             throw new IllegalArgumentException("重复处理方式只能是 SKIP、OVERWRITE 或 ADD");
+        }
+        String am = aliasMode == null || aliasMode.isBlank() ? ALIAS_MERGE : aliasMode.trim().toUpperCase(Locale.ROOT);
+        if (!Set.of(ALIAS_MERGE, ALIAS_REPLACE).contains(am)) {
+            throw new IllegalArgumentException("相似问法处理方式只能是 MERGE 或 REPLACE");
         }
         Preview p = requirePreview(kbId, previewId, actor);
         // 原子认领：同一份预览只能被一个请求确认；事务回滚时放回去，可以用原预览重试
@@ -336,6 +406,7 @@ public class FaqImportService {
         int added = 0;
         int overwritten = 0;
         int skipped = 0;
+        int aliasesSaved = 0;
         boolean staleChunksDisabled = false;
         for (ImportRow row : p.rows()) {
             KnowledgeFaq dup = existing.get(questionKey(row.question()));
@@ -367,6 +438,21 @@ public class FaqImportService {
             faq.setIndexStatus(KnowledgeFaq.INDEX_PENDING);
             faq.setIndexError(null);
             faqRepository.save(faq);
+            if (row.aliases() != null && faqAliasService != null) {
+                List<String> wanted = row.aliases();
+                if (ALIAS_MERGE.equals(am) && dup != null && faq == dup) {
+                    List<String> merged = new ArrayList<>(knowledgeBaseService.activeFaqAliases(faq.getId()));
+                    merged.addAll(wanted);
+                    wanted = merged;
+                }
+                try {
+                    faqAliasService.replace(faq, wanted, actor == null ? null : actor.getUserId(),
+                            com.shimeta.model.KnowledgeFaqAlias.SOURCE_IMPORT);
+                } catch (IllegalArgumentException e) {
+                    throw new IllegalArgumentException("第 " + row.rowNo() + " 行的相似问法：" + e.getMessage());
+                }
+                aliasesSaved += wanted.size();
+            }
             // 本次新增的问题也参与后面行的查重（文件内重复已在预览时去掉，这里防御 ADD 以外的情况）
             existing.putIfAbsent(questionKey(row.question()), faq);
         }
@@ -375,8 +461,19 @@ public class FaqImportService {
         int errors = (int) (count(p.results(), ROW_ERROR) + count(p.results(), ROW_DUPLICATE_IN_FILE));
         auditRecorder.record("faq.import", "KNOWLEDGE_BASE", kb.getId(), "SUCCESS", null, "MEDIUM",
                 "file=" + limit(p.fileName(), 80) + " mode=" + m + " added=" + added + " overwritten=" + overwritten
-                        + " skipped=" + skipped + " rejected=" + errors);
+                        + " skipped=" + skipped + " rejected=" + errors + " aliases=" + aliasesSaved + " aliasMode=" + am);
         scheduleAfterCommit(kb.getId(), staleChunksDisabled);
+        if (faqDirectPrewarmer != null && (added > 0 || aliasesSaved > 0)) {
+            String kbIdForWarm = kb.getId();
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        faqDirectPrewarmer.prewarmIfUsed(kbIdForWarm);
+                    }
+                });
+            }
+        }
 
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("added", added);
@@ -384,6 +481,8 @@ public class FaqImportService {
         view.put("skipped", skipped);
         view.put("rejected", errors);
         view.put("pending", added + overwritten);
+        view.put("aliasMode", am);
+        view.put("aliases", aliasesSaved);
         return view;
     }
 
@@ -431,6 +530,9 @@ public class FaqImportService {
             // 覆盖即整条替换：没传图片 / 视频视为清空，与页面导入的「覆盖」一致
             update.setImageUrls(req.getImageUrls() != null ? req.getImageUrls() : List.of());
             update.setVideoUrls(req.getVideoUrls() != null ? req.getVideoUrls() : List.of());
+            // 相似问法：没传时保留已有的，传了（包括空列表）就替换
+            update.setAliases(req.getAliases());
+            update.setDirectStrict(req.getDirectStrict());
             KnowledgeFaq updated = knowledgeBaseService.updateFaq(kbId, existingId, update);
             // 答案变了：清掉语义缓存，避免继续答出旧内容
             scheduleAfterCommit(kbId, true);
@@ -518,11 +620,13 @@ public class FaqImportService {
             header.add(COL_ERROR);
         }
         List<List<String>> lines = new ArrayList<>();
+        Map<String, List<String>> aliasMap = faqAliasService == null ? Map.of() : faqAliasService.activeAliasesOf(kb.getId());
         for (KnowledgeFaq f : faqs) {
             List<String> line = new ArrayList<>(List.of(
                     nz(f.getQuestion()), nz(f.getAnswer()), nz(f.getCategory()),
                     String.join("\n", parseJsonList(f.getImageUrls())), String.join("\n", parseJsonList(f.getVideoUrls())),
-                    Boolean.FALSE.equals(f.getEnabled()) ? "否" : "是"));
+                    Boolean.FALSE.equals(f.getEnabled()) ? "否" : "是",
+                    String.join("\n", aliasMap.getOrDefault(f.getId(), List.of()))));
             if (withError) {
                 line.add(nz(f.getIndexError()));
             }
@@ -809,6 +913,101 @@ public class FaqImportService {
             return Boolean.FALSE;
         }
         throw new IllegalArgumentException("「启用」只能填 是 / 否：" + limit(raw, 20));
+    }
+
+    // ==================== 相似问法 ====================
+
+    int maxAliases() {
+        return faqAliasService == null ? 5 : faqAliasService.maxAliases();
+    }
+
+    /**
+     * 单元格里的相似问法：一行一个，去空白和重复，与本行标准问相同的去掉。
+     * 单元格为空返回 null（不改已有问法）。
+     */
+    List<String> parseAliases(String raw, String question) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String own = FaqDirectAnswerService.strictKey(question);
+        Map<String, String> out = new LinkedHashMap<>();
+        for (String line : raw.split("\\r?\\n")) {
+            String q = FaqAliasService.clean(unguard(line));
+            if (q.isEmpty()) {
+                continue;
+            }
+            if (q.length() > FaqAliasService.MAX_ALIAS_LENGTH) {
+                throw new IllegalArgumentException("相似问法超过 " + FaqAliasService.MAX_ALIAS_LENGTH + " 字");
+            }
+            String key = FaqDirectAnswerService.strictKey(q);
+            if (!key.isEmpty() && !key.equals(own)) {
+                out.putIfAbsent(key, q);
+            }
+        }
+        if (out.size() > maxAliases()) {
+            throw new IllegalArgumentException("相似问法有 " + out.size() + " 个，每条最多 " + maxAliases() + " 个");
+        }
+        return out.isEmpty() ? null : List.copyOf(out.values());
+    }
+
+    /** 知识库里已有的问法：严格键 → 所属 FAQ 的标准问 / ID，以及每条 FAQ 已有的别名数 */
+    private record AliasIndex(Map<String, String[]> owners, Map<String, Integer> aliasCount) {
+    }
+
+    private AliasIndex aliasIndex(String kbId) {
+        Map<String, String[]> owners = new HashMap<>();
+        Map<String, String> standard = new HashMap<>();
+        for (KnowledgeFaq f : faqRepository.findByKnowledgeBaseId(kbId)) {
+            standard.put(f.getId(), f.getQuestion());
+            owners.putIfAbsent(FaqDirectAnswerService.strictKey(f.getQuestion()), new String[]{f.getId(), f.getQuestion()});
+        }
+        Map<String, Integer> counts = new HashMap<>();
+        if (faqAliasService != null) {
+            for (Map.Entry<String, List<String>> e : faqAliasService.activeAliasesOf(kbId).entrySet()) {
+                counts.put(e.getKey(), e.getValue().size());
+                for (String a : e.getValue()) {
+                    owners.putIfAbsent(FaqDirectAnswerService.strictKey(a),
+                            new String[]{e.getKey(), standard.getOrDefault(e.getKey(), e.getKey())});
+                }
+            }
+        }
+        return new AliasIndex(owners, counts);
+    }
+
+    /** 本行相似问法的冲突：文件里别的行、知识库里别的 FAQ；合并后超过上限。没有问题返回 null */
+    private String aliasConflict(List<String> aliases, String question, int rowNo, Map<String, Integer> keysInFile,
+                                 AliasIndex index, KnowledgeFaq dup, List<String> warnings) {
+        for (String a : aliases) {
+            String key = FaqDirectAnswerService.strictKey(a);
+            Integer other = keysInFile.putIfAbsent(key, rowNo);
+            if (other != null && other != rowNo) {
+                return "相似问法「" + limit(a, 40) + "」和第 " + other + " 行重复，同一个问法不能对应两条 FAQ";
+            }
+            String[] owner = index.owners().get(key);
+            if (owner != null && (dup == null || !owner[0].equals(dup.getId()))) {
+                return "相似问法「" + limit(a, 40) + "」已属于知识库里的「" + limit(owner[1], 40) + "」";
+            }
+        }
+        if (dup != null) {
+            int existingCount = index.aliasCount().getOrDefault(dup.getId(), 0);
+            if (existingCount > 0 && existingCount + aliases.size() > maxAliases()) {
+                // 合并时可能超；去重后的真实数量在确认时再算一次
+                Set<String> keys = new java.util.HashSet<>();
+                for (String a : aliases) {
+                    keys.add(FaqDirectAnswerService.strictKey(a));
+                }
+                if (faqAliasService != null) {
+                    for (String a : faqAliasService.activeAliasesOf(dup.getKnowledgeBaseId()).getOrDefault(dup.getId(), List.of())) {
+                        keys.add(FaqDirectAnswerService.strictKey(a));
+                    }
+                }
+                if (keys.size() > maxAliases()) {
+                    warnings.add("第 " + rowNo + " 行：已有 " + existingCount + " 个相似问法，合并后有 " + keys.size()
+                            + " 个，超过每条 " + maxAliases() + " 个；覆盖导入时请选择「替换相似问法」，否则确认导入会失败");
+                }
+            }
+        }
+        return null;
     }
 
     // ==================== 工具 ====================

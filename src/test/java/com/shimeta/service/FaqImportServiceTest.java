@@ -167,7 +167,7 @@ class FaqImportServiceTest {
         assertThat(back.rows()).hasSize(1);
         List<String> cells = back.rows().get(0).cells();
         assertThat(cells.subList(0, 6)).containsExactly("积分怎么用", "积分可兑换礼品，\n在服务台领取", "会员", "/uploads/knowledge/a.png", "", "也许");
-        assertThat(cells.get(6)).contains("第 2 行").contains("是 / 否");
+        assertThat(cells.get(7)).contains("第 2 行").contains("是 / 否");
 
         // 只改「启用」这一列就能再导入；「失败原因」列被忽略
         org.apache.poi.xssf.usermodel.XSSFWorkbook wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook(new java.io.ByteArrayInputStream(errors));
@@ -190,8 +190,8 @@ class FaqImportServiceTest {
         String answer = back.rows().get(0).cells().get(1);
         assertThat(answer.length()).isLessThanOrEqualTo(FaqImportService.EXCEL_CELL_MAX);
         assertThat(answer).endsWith("原文共 40000 字]");
-        assertThat(back.rows().get(0).cells().get(6)).contains("答案超过");
-        assertThat(back.rows().get(1).cells().get(6)).contains("答案为空");
+        assertThat(back.rows().get(0).cells().get(7)).contains("答案超过");
+        assertThat(back.rows().get(1).cells().get(7)).contains("答案为空");
     }
 
     @Test
@@ -235,6 +235,58 @@ class FaqImportServiceTest {
             syncs.forEach(org.springframework.transaction.support.TransactionSynchronization::afterCommit);
         }
         syncs.forEach(s -> s.afterCompletion(status));
+    }
+
+    @Test
+    void similarQuestionsColumnIsParsedCheckedAndSavedOnCommit() {
+        FaqAliasService aliasService = mock(FaqAliasService.class);
+        when(aliasService.maxAliases()).thenReturn(3);
+        Map<String, List<String>> existingAliases = new java.util.HashMap<>();
+        existingAliases.put("f-park", List.of("停车费多少"));
+        when(aliasService.activeAliasesOf("kb1")).thenReturn(existingAliases);
+        service.setFaqAliasService(aliasService);
+        stored.add(faq("f-park", "停车怎么收费", "首小时免费"));
+        String content = String.join("\n",
+                "问题,答案,相似问法",
+                "消费1元积几分,积1分,\"消费一元积几分\n 一块钱积几分 \n消费1元，积几分\"",  // 和标准问相同的去掉
+                "积分多久过期,24 个月,",                                                  // 空单元格：不改
+                "会员怎么注册,扫码,一块钱积几分",                                          // 和第 2 行重复
+                "怎么开发票,服务台,停车费多少",                                            // 已属于别的 FAQ
+                "几点开门,10 点,\"a\nb\nc\nd\"");                                           // 超过 3 个
+        Map<String, Object> view = service.preview("kb1", csv(content), dev);
+        List<FaqImportService.RowResult> rs = rows(view);
+        assertThat(view).containsEntry("hasAliasColumn", true).containsEntry("aliasTotal", 2);
+        assertThat(rs.get(0).status()).isEqualTo("NEW");
+        assertThat(rs.get(1).status()).isEqualTo("NEW");
+        assertThat(rs.get(2).message()).contains("和第 2 行重复");
+        assertThat(rs.get(3).message()).contains("已属于").contains("停车怎么收费");
+        assertThat(rs.get(4).message()).contains("最多 3 个");
+
+        service.commit("kb1", (String) view.get("previewId"), "SKIP", dev);
+        KnowledgeFaq points = stored.stream().filter(f -> f.getQuestion().equals("消费1元积几分")).findFirst().orElseThrow();
+        verify(aliasService).replace(eq(points), eq(List.of("消费一元积几分", "一块钱积几分")), eq("u1"), eq("IMPORT"));
+        verify(aliasService, org.mockito.Mockito.times(1)).replace(any(), any(), any(), any());
+    }
+
+    @Test
+    void overwriteMergesSimilarQuestionsUnlessReplaceChosen() {
+        FaqAliasService aliasService = mock(FaqAliasService.class);
+        when(aliasService.maxAliases()).thenReturn(5);
+        when(aliasService.activeAliasesOf("kb1")).thenReturn(Map.of("f1", List.of("老问法")));
+        service.setFaqAliasService(aliasService);
+        KnowledgeFaq old = faq("f1", "退货期限", "7 天");
+        stored.add(old);
+        when(kbService.activeFaqAliases("f1")).thenReturn(List.of("老问法"));
+
+        String id = (String) service.preview("kb1", csv("问题,答案,相似问法\n退货期限,15 天,几天能退\n"), dev).get("previewId");
+        service.commit("kb1", id, "OVERWRITE", null, dev);
+        verify(aliasService).replace(eq(old), eq(List.of("老问法", "几天能退")), any(), any());
+
+        id = (String) service.preview("kb1", csv("问题,答案,相似问法\n退货期限,15 天,多久能退\n"), dev).get("previewId");
+        service.commit("kb1", id, "OVERWRITE", "REPLACE", dev);
+        verify(aliasService).replace(eq(old), eq(List.of("多久能退")), any(), any());
+
+        assertThatThrownBy(() -> service.commit("kb1", "x", "SKIP", "KEEP", dev)).hasMessageContaining("MERGE 或 REPLACE");
     }
 
     @Test

@@ -25,6 +25,21 @@ public class FaqDirectPrewarmer {
         this.faqDirectAnswerService = faqDirectAnswerService;
     }
 
+    /** 问法变了之后：只有开了「FAQ 优先直答」的智能体用到这个知识库时才在后台补算，避免占用板端向量模型 */
+    public void prewarmIfUsed(String knowledgeBaseId) {
+        try {
+            for (Agent agent : agentRepository.findAll()) {
+                if (Boolean.TRUE.equals(agent.getFaqDirectAnswer()) && agent.getKnowledgeBaseIds() != null
+                        && agent.getKnowledgeBaseIds().contains(knowledgeBaseId)) {
+                    faqDirectAnswerService.prewarm(Set.of(knowledgeBaseId));
+                    return;
+                }
+            }
+        } catch (RuntimeException e) {
+            log.warn("FAQ 直答补算跳过: {}", e.getMessage());
+        }
+    }
+
     @EventListener(ApplicationReadyEvent.class)
     public void onReady() {
         try {

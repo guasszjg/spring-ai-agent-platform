@@ -140,6 +140,91 @@ public class KnowledgeBaseService {
         this.rerankConfigService = rerankConfigService;
     }
 
+    private com.shimeta.repository.KnowledgeFaqAliasRepository faqAliasRepository;
+    private com.shimeta.repository.FaqQuestionVectorRepository faqQuestionVectorRepository;
+
+    /** v2.1.0 多问一答：FAQ 相似问法与直答问题向量（setter 注入，不改已有构造器） */
+    @Autowired(required = false)
+    public void setFaqAliasRepositories(com.shimeta.repository.KnowledgeFaqAliasRepository faqAliasRepository,
+                                        com.shimeta.repository.FaqQuestionVectorRepository faqQuestionVectorRepository) {
+        this.faqAliasRepository = faqAliasRepository;
+        this.faqQuestionVectorRepository = faqQuestionVectorRepository;
+    }
+
+    private FaqAliasService faqAliasService;
+    private FaqDirectPrewarmer faqDirectPrewarmer;
+
+    @Autowired(required = false)
+    public void setFaqAliasService(FaqAliasService faqAliasService) {
+        this.faqAliasService = faqAliasService;
+    }
+
+    @Autowired(required = false)
+    public void setFaqDirectPrewarmer(FaqDirectPrewarmer faqDirectPrewarmer) {
+        this.faqDirectPrewarmer = faqDirectPrewarmer;
+    }
+
+    /** 问法变了之后，事务提交后在后台补算这个知识库的直答问题向量（只在有智能体开了直答时），第一次提问不用等 */
+    private void prewarmDirectAfterCommit(String kbId) {
+        if (faqDirectPrewarmer == null || kbId == null) {
+            return;
+        }
+        Runnable run = () -> faqDirectPrewarmer.prewarmIfUsed(kbId);
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            run.run();
+                        }
+                    });
+        } else {
+            run.run();
+        }
+    }
+
+    /** 一条 FAQ 已生效的相似问法，按创建顺序 */
+    public List<String> activeFaqAliases(String faqId) {
+        if (faqAliasRepository == null || faqId == null) {
+            return List.of();
+        }
+        return faqAliasRepository.findByFaqIdOrderByCreatedAtAscIdAsc(faqId).stream()
+                .filter(com.shimeta.model.KnowledgeFaqAlias::active)
+                .map(com.shimeta.model.KnowledgeFaqAlias::getQuestion)
+                .toList();
+    }
+
+    /** 给 FAQ 填上已生效的相似问法（列表、详情接口返回用） */
+    private void fillAliases(List<KnowledgeFaq> faqs) {
+        if (faqAliasRepository == null || faqs == null || faqs.isEmpty()) {
+            return;
+        }
+        Map<String, List<String>> byFaq = new HashMap<>();
+        for (com.shimeta.model.KnowledgeFaqAlias a : faqAliasRepository.findByFaqIdIn(
+                faqs.stream().map(KnowledgeFaq::getId).toList())) {
+            if (a.active()) {
+                byFaq.computeIfAbsent(a.getFaqId(), k -> new ArrayList<>()).add(a.getQuestion());
+            }
+        }
+        for (KnowledgeFaq f : faqs) {
+            f.setAliases(byFaq.getOrDefault(f.getId(), List.of()));
+        }
+    }
+
+    /** 列表搜索用：整个知识库的 FAQ ID → 已生效别名 */
+    private Map<String, List<String>> aliasesOfKnowledgeBase(String kbId) {
+        if (faqAliasRepository == null) {
+            return Map.of();
+        }
+        Map<String, List<String>> byFaq = new HashMap<>();
+        for (com.shimeta.model.KnowledgeFaqAlias a : faqAliasRepository.findByKnowledgeBaseId(kbId)) {
+            if (a.active()) {
+                byFaq.computeIfAbsent(a.getFaqId(), k -> new ArrayList<>()).add(a.getQuestion());
+            }
+        }
+        return byFaq;
+    }
+
     /** 可选注入（setter 方式，避免改动已有构造器签名）：用于把真实向量维度写入索引版本。 */
     @Autowired(required = false)
     public void setEmbeddingService(LocalEmbeddingService embeddingService) {
@@ -1121,6 +1206,12 @@ public class KnowledgeBaseService {
             resourceGrantRepository.deleteByResourceTypeAndResourceId(ResourceAuthorizationService.TYPE_KNOWLEDGE_BASE, kb.getId());
         }
         documentRepository.deleteByKnowledgeBaseId(kb.getId());
+        if (faqAliasRepository != null) {
+            faqAliasRepository.deleteByKnowledgeBaseId(kb.getId());
+        }
+        if (faqQuestionVectorRepository != null) {
+            faqQuestionVectorRepository.deleteByKnowledgeBaseId(kb.getId());
+        }
         faqRepository.deleteByKnowledgeBaseId(kb.getId());
         if (evalCaseRepository != null) {
             evalCaseRepository.deleteByKnowledgeBaseId(kb.getId());
@@ -1604,9 +1695,14 @@ public class KnowledgeBaseService {
         int safeSize = Math.max(1, size);
         if (!FaqSearch.terms(keyword).isEmpty()) {
             String cat = category == null || category.isBlank() || "全部".equals(category.trim()) ? null : category.trim();
+            Map<String, List<String>> aliases = aliasesOfKnowledgeBase(knowledgeBaseId);
             List<KnowledgeFaq> all = faqRepository.findByKnowledgeBaseId(knowledgeBaseId).stream()
                     .filter(f -> cat == null || cat.equals(f.getCategory()))
                     .toList();
+            // 按问题搜索时相似问法也算：命中别名的 FAQ 照样列出（显示标准问），分页和总数仍按 FAQ 计
+            for (KnowledgeFaq f : all) {
+                f.setAliases(aliases.getOrDefault(f.getId(), List.of()));
+            }
             List<KnowledgeFaq> hits = FaqSearch.filter(all, keyword, scope == null ? FaqSearch.Scope.ALL : scope);
             int from = Math.min(hits.size(), (safePage - 1) * safeSize);
             int to = Math.min(hits.size(), from + safeSize);
@@ -1618,6 +1714,7 @@ public class KnowledgeBaseService {
                 category != null ? category.trim() : null,
                 PageRequest.of(safePage - 1, safeSize, Sort.by(Sort.Direction.DESC, "createdAt"))
         );
+        fillAliases(p.getContent());
         return new PageResult<>(p.getContent(), (int) p.getTotalElements(), safePage, safeSize);
     }
 
@@ -1628,9 +1725,11 @@ public class KnowledgeBaseService {
         if (actor == null || !resourceAuthorizationService.canViewKnowledgeBase(actor, kb)) {
             throw new IllegalStateException("权限不足：您无权查看该知识库 FAQ");
         }
-        return faqRepository.findById(faqId)
+        KnowledgeFaq found = faqRepository.findById(faqId)
                 .filter(faq -> knowledgeBaseId.equals(faq.getKnowledgeBaseId()))
                 .orElseThrow(() -> new IllegalArgumentException("FAQ 不存在"));
+        fillAliases(List.of(found));
+        return found;
     }
 
     @Transactional(readOnly = true)
@@ -1685,6 +1784,11 @@ public class KnowledgeBaseService {
         faq.setQuestion(req.getQuestion().trim());
         faq.setAnswer(req.getAnswer().trim());
         faq.setCategory((req.getCategory() != null && !req.getCategory().isBlank()) ? req.getCategory().trim() : "通用问答");
+        faq.setDirectStrict(Boolean.TRUE.equals(req.getDirectStrict()));
+        // 相似问法先校验（冲突时整条不保存），FAQ 入库后再写别名
+        FaqAliasService.Result aliasCheck = faqAliasService != null && req.getAliases() != null && !req.getAliases().isEmpty()
+                ? faqAliasService.validate(faq, req.getAliases()) : null;
+        List<String> newAliases = aliasCheck == null ? List.of() : aliasCheck.aliases();
         boolean hasMedia = !normalizedImages.isEmpty() || !normalizedVideos.isEmpty();
         String requestedType = (req.getContentType() != null && !req.getContentType().isBlank()) ? req.getContentType().trim() : "TEXT";
         faq.setContentType(hasMedia && "TEXT".equalsIgnoreCase(requestedType) ? "MIXED" : requestedType);
@@ -1708,7 +1812,10 @@ public class KnowledgeBaseService {
         if (kb.getExternalDatasetId() != null) {
             try {
                 KnowledgeBaseProvider provider = resolveProvider(kb.getProvider());
-                DifyDocumentDto difyDoc = provider.syncFaqDocument(
+                DifyDocumentDto difyDoc = provider instanceof SpringAiKnowledgeBaseProvider springAi && !newAliases.isEmpty()
+                        ? springAi.syncFaqDocument(kb.getExternalDatasetId(), null, faq.getQuestion(), faq.getAnswer(),
+                                faq.getCategory(), true, null, newAliases)
+                        : provider.syncFaqDocument(
                         kb.getExternalDatasetId(),
                         null,
                         faq.getQuestion(),
@@ -1729,6 +1836,13 @@ public class KnowledgeBaseService {
         kb.setFaqCount((int) faqRepository.countByKnowledgeBaseId(kb.getId()));
         knowledgeBaseRepository.save(kb);
 
+        if (aliasCheck != null) {
+            faqAliasService.replace(faq, newAliases, actor == null ? null : actor.getUserId(),
+                    com.shimeta.model.KnowledgeFaqAlias.SOURCE_MANUAL);
+            faq.setAliases(newAliases);
+            faq.setAliasWarnings(aliasCheck.warnings());
+            prewarmDirectAfterCommit(kb.getId());
+        }
         return faq;
     }
 
@@ -1752,9 +1866,27 @@ public class KnowledgeBaseService {
             throw new IllegalArgumentException("FAQ 不属于该知识库");
         }
 
+        boolean questionsChanged = false;
         if (req.getQuestion() != null && !req.getQuestion().trim().isEmpty()) {
-            faq.setQuestion(req.getQuestion().trim());
+            String newQuestion = req.getQuestion().trim();
+            if (!newQuestion.equals(faq.getQuestion())) {
+                if (faqAliasService != null) {
+                    faqAliasService.checkStandardQuestion(faq, newQuestion);
+                }
+                questionsChanged = true;
+            }
+            faq.setQuestion(newQuestion);
         }
+        if (req.getDirectStrict() != null) {
+            faq.setDirectStrict(req.getDirectStrict());
+        }
+        FaqAliasService.Result aliasResult = null;
+        if (req.getAliases() != null && faqAliasService != null) {
+            aliasResult = faqAliasService.replace(faq, req.getAliases(), actor == null ? null : actor.getUserId(),
+                    com.shimeta.model.KnowledgeFaqAlias.SOURCE_MANUAL);
+            questionsChanged = true;
+        }
+        List<String> currentAliases = aliasResult != null ? aliasResult.aliases() : activeFaqAliases(faq.getId());
         if (req.getAnswer() != null && !req.getAnswer().trim().isEmpty()) {
             faq.setAnswer(req.getAnswer().trim());
         }
@@ -1800,7 +1932,8 @@ public class KnowledgeBaseService {
                 // 通用知识库按 FAQ 的启用状态写切片，停用的 FAQ 不参与检索
                 DifyDocumentDto difyDoc = provider instanceof SpringAiKnowledgeBaseProvider springAi
                         ? springAi.syncFaqDocument(kb.getExternalDatasetId(), faq.getExternalDocId(), faq.getQuestion(),
-                                faq.getAnswer(), faq.getCategory(), !Boolean.FALSE.equals(faq.getEnabled()), null)
+                                faq.getAnswer(), faq.getCategory(), !Boolean.FALSE.equals(faq.getEnabled()), null,
+                                currentAliases)
                         : provider.syncFaqDocument(kb.getExternalDatasetId(), faq.getExternalDocId(), faq.getQuestion(),
                                 faq.getAnswer(), faq.getCategory());
                 if (difyDoc != null) {
@@ -1813,7 +1946,15 @@ public class KnowledgeBaseService {
             }
         }
 
-        return faqRepository.save(faq);
+        KnowledgeFaq saved = faqRepository.save(faq);
+        saved.setAliases(currentAliases);
+        if (aliasResult != null) {
+            saved.setAliasWarnings(aliasResult.warnings());
+        }
+        if (questionsChanged) {
+            prewarmDirectAfterCommit(kb.getId());
+        }
+        return saved;
     }
 
     /** 重建本地 FAQ 的索引。失败由后台任务统计，并回滚这条 FAQ 的索引写入。 */
@@ -1828,7 +1969,8 @@ public class KnowledgeBaseService {
             throw new IllegalStateException("通用知识库的索引未配置");
         }
         DifyDocumentDto indexed = provider.syncFaqDocument(kb.getExternalDatasetId(), faq.getExternalDocId(),
-                faq.getQuestion(), faq.getAnswer(), faq.getCategory(), !Boolean.FALSE.equals(faq.getEnabled()), embeddingConfig);
+                faq.getQuestion(), faq.getAnswer(), faq.getCategory(), !Boolean.FALSE.equals(faq.getEnabled()), embeddingConfig,
+                activeFaqAliases(faq.getId()));
         faq.setExternalDocId(indexed.getId());
         faq.markIndexed();
         return true;

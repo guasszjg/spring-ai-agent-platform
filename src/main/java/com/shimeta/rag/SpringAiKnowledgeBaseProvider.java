@@ -456,6 +456,18 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
     @Transactional
     public DifyDocumentDto syncFaqDocument(String externalDatasetId, String existingExternalDocId, String question,
                                           String answer, String category, boolean enabled, EmbeddingConfig embeddingConfig) {
+        return syncFaqDocument(externalDatasetId, existingExternalDocId, question, answer, category, enabled,
+                embeddingConfig, List.of());
+    }
+
+    /**
+     * FAQ 切片：检索用的正文（向量和 BM25）带上已生效的相似问法，命中后交给模型的父块只有「标准问 + 答案」，
+     * 别名文本不单独进入模型上下文。
+     */
+    @Transactional
+    public DifyDocumentDto syncFaqDocument(String externalDatasetId, String existingExternalDocId, String question,
+                                          String answer, String category, boolean enabled, EmbeddingConfig embeddingConfig,
+                                          List<String> aliases) {
         String kbId = resolveKnowledgeBaseId(externalDatasetId);
         if (kbId == null) {
             kbId = externalDatasetId;
@@ -469,22 +481,26 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
         chunkRepository.deleteByFaqId(faqDocId);
 
         String combinedText = "【业务问题】" + question + "\n【标准解答】" + answer;
-        long tokens = documentChunker.estimateTokens(combinedText);
+        List<String> similar = aliases == null ? List.of()
+                : aliases.stream().filter(a -> a != null && !a.isBlank()).map(String::strip).toList();
+        String indexText = similar.isEmpty() ? combinedText
+                : "【业务问题】" + question + "\n【相似问法】" + String.join("；", similar) + "\n【标准解答】" + answer;
+        long tokens = documentChunker.estimateTokens(indexText);
 
         KnowledgeDocumentChunk chunk = new KnowledgeDocumentChunk();
         chunk.setKnowledgeBaseId(kbId);
         chunk.setFaqId(faqDocId);
         chunk.setChunkIndex(0);
-        chunk.setContent(combinedText);
+        chunk.setContent(indexText);
         chunk.setParentContent(combinedText);
         chunk.setChunkType("STANDALONE");
-        chunk.setCharacterCount(combinedText.length());
+        chunk.setCharacterCount(indexText.length());
         chunk.setTokenCount(tokens);
         chunk.setEnabled(enabled);
 
         float[] vector = embeddingConfig == null
-                ? embeddingService.embed(combinedText)
-                : embeddingService.embed(combinedText, embeddingConfig);
+                ? embeddingService.embed(indexText)
+                : embeddingService.embed(indexText, embeddingConfig);
         applyEmbedding(chunk, vector);
 
         Map<String, Object> meta = new LinkedHashMap<>();

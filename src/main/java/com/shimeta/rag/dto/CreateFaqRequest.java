@@ -14,6 +14,28 @@ public class CreateFaqRequest {
     private List<String> imageUrls;
     @JsonAlias("video_urls")
     private List<String> videoUrls;
+    /** 相似问法（多问一答），可不填 */
+    @JsonAlias({"similar_questions", "similarQuestions"})
+    private List<String> aliases;
+    /** 仅按审核问法直答，默认否 */
+    @JsonAlias("direct_strict")
+    private Boolean directStrict;
+
+    public List<String> getAliases() {
+        return aliases;
+    }
+
+    public void setAliases(List<String> aliases) {
+        this.aliases = aliases;
+    }
+
+    public Boolean getDirectStrict() {
+        return directStrict;
+    }
+
+    public void setDirectStrict(Boolean directStrict) {
+        this.directStrict = directStrict;
+    }
 
     public String getQuestion() {
         return question;

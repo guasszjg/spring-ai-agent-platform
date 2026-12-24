@@ -662,6 +662,10 @@ public class AiChatService {
         if (outcome.topQuestion() != null) {
             detail.put("topQuestion", outcome.topQuestion());
         }
+        // 匹配诊断：精确 / 向量 / 文字各阶段结果、前两名、分差、向量状态（没跑的阶段是「未执行」）
+        if (outcome.diagnostics() != null && !outcome.diagnostics().isEmpty()) {
+            detail.put("diagnostics", outcome.diagnostics());
+        }
         if (!outcome.hit()) {
             boolean fixed = settings.missFixed() && !outcome.technical();
             if (stepId != null) {
@@ -682,6 +686,9 @@ public class AiChatService {
         FaqDirectAnswerService.Match m = outcome.match();
         detail.put("faqId", m.faq().getId());
         detail.put("method", m.method());
+        if (m.viaAlias()) {
+            detail.put("matchedQuestion", m.matchedQuestion());
+        }
         if (m.runnerUp() != null) {
             detail.put("runnerUp", m.runnerUp());
         }
@@ -694,7 +701,8 @@ public class AiChatService {
                     : FaqDirectAnswerService.METHOD_LEXICAL.equals(m.method())
                     ? String.format("命中 · 文字匹配 · 相似度 %.2f", m.similarity())
                     : String.format("命中 · 相似度 %.2f", m.similarity()))
-                    + " ·「" + m.faq().getQuestion() + "」", detail);
+                    + " ·「" + m.faq().getQuestion() + "」"
+                    + (m.viaAlias() ? "（相似问法「" + m.matchedQuestion() + "」）" : ""), detail);
         }
 
         ChatResponse response = directResponse(agent, request, m.faq().getAnswer().strip(), m.images(), m.videos(),
