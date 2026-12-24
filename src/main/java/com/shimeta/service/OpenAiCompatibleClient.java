@@ -282,6 +282,16 @@ public class OpenAiCompatibleClient {
                     throw ex;
                 }
                 JsonNode root = objectMapper.readTree(response.body());
+                // 有的服务（如 llama.cpp）出错时仍返回 HTTP 200，正文只有 error：当成失败抛出，别当成空回答
+                if (!root.path("choices").isArray() && root.has("error")) {
+                    JsonNode err = root.path("error");
+                    String msg = err.isTextual() ? err.asText() : err.path("message").asText(err.toString());
+                    IllegalStateException ex = new IllegalStateException("模型返回错误：" + truncate(msg));
+                    if (llmStepId != null) {
+                        traceCtx.failStep(llmStepId, ex.getMessage(), null);
+                    }
+                    throw ex;
+                }
                 JsonNode choice = root.path("choices").path(0);
                 JsonNode messageNode = choice.path("message");
 

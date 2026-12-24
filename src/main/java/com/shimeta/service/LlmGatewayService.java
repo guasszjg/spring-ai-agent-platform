@@ -1351,7 +1351,8 @@ public class LlmGatewayService {
             }
         } catch (RuntimeException e) {
             status = "FAILED";
-            message = "调用失败：" + truncate(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage(), 120);
+            String raw = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            message = visionErrorHint(raw) + "（" + truncate(raw, 120) + "）";
         }
         long latency = System.currentTimeMillis() - start;
         Map<String, Map<String, Object>> probes = visionProbes(p);
@@ -1364,6 +1365,20 @@ public class LlmGatewayService {
         p.setVisionProbe(writeProbes(probes));
         providerRepository.save(p);
         return visionView(p, m, usageRow(USAGE_VISION).orElse(null));
+    }
+
+    /** 常见的「不支持图片」报错翻成一句人话 */
+    static String visionErrorHint(String raw) {
+        String s = raw == null ? "" : raw.toLowerCase(Locale.ROOT);
+        if (s.contains("mmproj")) {
+            return "这个部署没有加载视觉模块（mmproj），不能看图";
+        }
+        if (s.contains("image input is not supported") || s.contains("['text']") || s.contains("[\"text\"]")
+                || s.contains("image_url") && (s.contains("not supported") || s.contains("invalid") || s.contains("非法"))
+                || s.contains("content.type")) {
+            return "这个模型只接受文字，不支持图片";
+        }
+        return "调用失败";
     }
 
     private static String truncate(String s, int max) {

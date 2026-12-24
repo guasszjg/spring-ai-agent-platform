@@ -260,6 +260,16 @@ class LlmGatewayUsageDefaultsTest {
     }
 
     @Test
+    @DisplayName("看图失败的常见报错翻成人话：没加载 mmproj、只接受文字")
+    void visionErrorHints() {
+        assertThat(LlmGatewayService.visionErrorHint("模型返回错误：image input is not supported - hint: you may need to provide the mmproj"))
+                .contains("mmproj");
+        assertThat(LlmGatewayService.visionErrorHint("HTTP 400 {\"error\":{\"message\":\"messages.content.type 参数非法，取值范围 ['text']\"}}"))
+                .contains("只接受文字");
+        assertThat(LlmGatewayService.visionErrorHint("timeout")).isEqualTo("调用失败");
+    }
+
+    @Test
     @DisplayName("本地 / 内网地址识别")
     void localEndpoint() {
         assertThat(LlmGatewayService.isLocalEndpoint("http://127.0.0.1:8001/v1")).isTrue();
