@@ -23,6 +23,9 @@ public class PlatformToolView {
     /** 单价（元/次） */
     private java.math.BigDecimal unitPrice;
     private boolean hasApiKey;
+    private boolean hasFallbackKey;
+    public boolean isHasFallbackKey() { return hasFallbackKey; }
+    public void setHasFallbackKey(boolean value) { hasFallbackKey = value; }
     private String apiKeyMasked;
     private LocalDateTime updatedAt;
 

@@ -814,6 +814,15 @@ public class AgentToolRegistry {
         return result;
     }
 
+    public boolean hasSystemBochaKey() {
+        return !configuredBochaApiKey.isBlank();
+    }
+
+    public Map<String, Object> testSystemBochaConnection() {
+        if (!hasSystemBochaKey()) throw new IllegalArgumentException("系统未配置博查 Key");
+        return testBochaConnection(configuredBochaApiKey);
+    }
+
     public Map<String, Object> testBochaConnection(String customApiKey) {
         Map<String, Object> result = new LinkedHashMap<>();
         String effectiveKey = (customApiKey != null && !customApiKey.isBlank())

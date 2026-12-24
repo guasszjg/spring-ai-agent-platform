@@ -124,7 +124,8 @@ public class PlatformToolController {
         }
         try {
             String apiKey = body != null ? body.get("apiKey") : null;
-            Map<String, Object> result = platformToolService.testConnection(id, apiKey);
+            String source = body == null ? null : body.get("keySource");
+            Map<String, Object> result = platformToolService.testConnection(id, apiKey, source);
             boolean success = Boolean.TRUE.equals(result.get("success"));
             String msg = String.valueOf(result.getOrDefault("message", success ? "测试成功" : "测试失败"));
             if (success) {

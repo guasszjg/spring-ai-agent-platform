@@ -344,13 +344,42 @@ public class PlatformToolService {
     }
 
     public Map<String, Object> testConnection(String id, String draftApiKey) {
+        return testConnection(id, draftApiKey, null);
+    }
+
+    public Map<String, Object> testConnection(String id, String draftApiKey, String source) {
         PlatformTool entity = require(id);
-        String key = draftApiKey != null && !draftApiKey.isBlank() ? draftApiKey.trim() : decrypt(entity);
-        if (isBocha(entity)) {
-            return toolRegistry.testBochaConnection(key);
-        }
         if ("hot_list".equals(entity.getCode())) {
             return toolRegistry.testHotList();
+        }
+        // 旧客户端不指定来源时保持原优先级。显式选择时不得悄悄改用其他凭证。
+        String key;
+        if (source == null || source.isBlank()) {
+            key = draftApiKey != null && !draftApiKey.isBlank() ? draftApiKey.trim() : decrypt(entity);
+        } else if ("SYSTEM".equals(source) && isBocha(entity)) {
+            return toolRegistry.testSystemBochaConnection();
+        } else {
+            key = switch (source) {
+                case "DRAFT" -> draftApiKey == null ? null : draftApiKey.trim();
+                case "SAVED" -> decrypt(entity);
+                case "GATEWAY" -> {
+                    if (!isDeepSeekSearch(entity)) throw new IllegalArgumentException("仅 DeepSeek 搜索可测试网关 Key");
+                    yield gatewayDeepSeekKey();
+                }
+                case "NONE" -> {
+                    if (!isHttp(entity) || isBocha(entity) || isDeepSeekSearch(entity)) {
+                        throw new IllegalArgumentException("该工具不支持无 Key 测试");
+                    }
+                    yield null;
+                }
+                default -> throw new IllegalArgumentException("不支持的测试凭证来源");
+            };
+            if (!"NONE".equals(source) && (key == null || key.isBlank())) {
+                throw new IllegalArgumentException("所选来源没有可用的 Key，请检查配置");
+            }
+        }
+        if (isBocha(entity)) {
+            return toolRegistry.testBochaConnection(key);
         }
         if (isDeepSeekSearch(entity)) {
             return toolRegistry.testDeepSeekSearch(key != null && !key.isBlank() ? key : gatewayDeepSeekKey());
@@ -441,6 +470,12 @@ public class PlatformToolService {
         String plain = decrypt(entity);
         boolean hasKey = plain != null && !plain.isBlank();
         view.setHasApiKey(hasKey);
+        if (isDeepSeekSearch(entity)) {
+            String gatewayKey = gatewayDeepSeekKey();
+            view.setHasFallbackKey(gatewayKey != null && !gatewayKey.isBlank());
+        } else if (isBocha(entity)) {
+            view.setHasFallbackKey(toolRegistry.hasSystemBochaKey());
+        }
         if (hasKey) {
             if (plain.length() <= 8) {
                 view.setApiKeyMasked("****");

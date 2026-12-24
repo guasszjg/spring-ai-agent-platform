@@ -27,6 +27,64 @@ import static org.mockito.Mockito.when;
 class PlatformToolServiceTest {
 
     @Test
+    void explicitSearchCredentialNeverFallsBackOrChangesTheSavedKey() {
+        PlatformToolRepository repo = mock(PlatformToolRepository.class);
+        SecretCrypto crypto = new SecretCrypto("test-only-master-secret");
+        AgentToolRegistry registry = mock(AgentToolRegistry.class);
+        LlmGatewayService gateway = mock(LlmGatewayService.class);
+        PlatformToolService service = new PlatformToolService(repo, crypto, new ObjectMapper(), registry, mock(OutboundUrlValidator.class));
+        service.setGatewayService(gateway);
+        PlatformTool tool = new PlatformTool();
+        tool.setId(PlatformToolService.DEEPSEEK_SEARCH_TOOL_ID);
+        tool.setCode(PlatformToolService.DEEPSEEK_SEARCH_TOOL_CODE);
+        tool.setApiKeyEncrypted(crypto.encrypt("saved"));
+        when(repo.findById(tool.getId())).thenReturn(Optional.of(tool));
+        when(gateway.deepSeekApiKey()).thenReturn("gateway");
+        when(registry.testDeepSeekSearch(any())).thenAnswer(call -> Map.of("used", call.getArgument(0, String.class)));
+        assertThat(service.get(tool.getId()).isHasFallbackKey()).isTrue();
+        assertThat(service.testConnection(tool.getId(), "draft", "GATEWAY")).containsEntry("used", "gateway");
+        assertThat(service.testConnection(tool.getId(), "draft", "SAVED")).containsEntry("used", "saved");
+        assertThat(service.testConnection(tool.getId(), " draft ", "DRAFT")).containsEntry("used", "draft");
+        assertThat(service.testConnection(tool.getId(), null)).containsEntry("used", "saved");
+        for (String source : List.of("DRAFT", "SYSTEM", "NONE", "unknown")) {
+            assertThatThrownBy(() -> service.testConnection(tool.getId(), " ", source))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+        when(gateway.deepSeekApiKey()).thenReturn(null);
+        assertThatThrownBy(() -> service.testConnection(tool.getId(), "draft", "GATEWAY"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(crypto.decrypt(tool.getApiKeyEncrypted())).isEqualTo("saved");
+        tool.setApiKeyEncrypted(null);
+        when(gateway.deepSeekApiKey()).thenReturn("gateway");
+        assertThatThrownBy(() -> service.testConnection(tool.getId(), null, "SAVED"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(service.testConnection(tool.getId(), null)).containsEntry("used", "gateway");
+    }
+
+    @Test
+    void restrictsSystemAndGatewayCredentialsToTheirOwnTools() {
+        PlatformToolRepository repo = mock(PlatformToolRepository.class);
+        SecretCrypto crypto = new SecretCrypto("test-only-master-secret");
+        AgentToolRegistry registry = mock(AgentToolRegistry.class);
+        PlatformToolService service = new PlatformToolService(repo, crypto, new ObjectMapper(), registry, mock(OutboundUrlValidator.class));
+        PlatformTool tool = new PlatformTool();
+        tool.setId("custom");
+        tool.setCode("custom");
+        tool.setCategory("CUSTOM");
+        tool.setApiKeyEncrypted(crypto.encrypt("saved"));
+        when(repo.findById("custom")).thenReturn(Optional.of(tool));
+        for (String source : List.of("GATEWAY", "SYSTEM")) {
+            assertThatThrownBy(() -> service.testConnection("custom", null, source))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+        service.testConnection("custom", "ignored", "NONE");
+        org.mockito.Mockito.verify(registry).testHttpTool(org.mockito.ArgumentMatchers.argThat(spec -> spec.getApiKey() == null));
+        tool.setCode(PlatformToolService.BOCHA_TOOL_CODE);
+        service.testConnection("custom", "ignored", "SYSTEM");
+        org.mockito.Mockito.verify(registry).testSystemBochaConnection();
+    }
+
+    @Test
     void updateEncryptsBochaKeyAndExposesMaskedView() {
         PlatformToolRepository repository = mock(PlatformToolRepository.class);
         SecretCrypto crypto = new SecretCrypto("test-only-master-secret");
