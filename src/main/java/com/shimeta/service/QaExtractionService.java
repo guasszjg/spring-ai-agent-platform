@@ -164,6 +164,10 @@ public class QaExtractionService {
         job.setProviderId(route.provider().getId());
         job.setProviderName(route.provider().getName());
         job.setModel(route.model());
+        if (route.notice() != null) {
+            // 设置的后台生成默认通道不可用、改用了别的通道：写进任务记录
+            job.setErrorMessage("说明：" + route.notice());
+        }
         job.setMaxPerUnit(maxPerUnit);
         job.setCreatedBy(actor.getUserId());
         job = jobRepository.save(job);
@@ -263,7 +267,9 @@ public class QaExtractionService {
 
     private void finish(KnowledgeQaJob job, String status, String error) {
         job.setStatus(status);
-        job.setErrorMessage(error);
+        // 没有错误时保留开始时写的通道说明
+        job.setErrorMessage(error != null || job.getErrorMessage() == null || !job.getErrorMessage().startsWith("说明：")
+                ? error : job.getErrorMessage());
         job.setFinishedAt(LocalDateTime.now());
         jobRepository.save(job);
     }

@@ -59,6 +59,28 @@ public class LlmGatewayService {
         this.outboundUrlValidator = outboundUrlValidator;
     }
 
+    // ==================== 按用途设置默认模型（v2.1.0 U） ====================
+
+    public static final String USAGE_CHAT = "CHAT";
+    public static final String USAGE_ASSISTANT = "ASSISTANT";
+    public static final String USAGE_BACKGROUND = "BACKGROUND";
+    public static final String USAGE_VISION = "VISION";
+    public static final List<String> USAGES = List.of(USAGE_CHAT, USAGE_ASSISTANT, USAGE_BACKGROUND, USAGE_VISION);
+
+    private com.shimeta.repository.ModelUsageDefaultRepository usageRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setUsageRepository(com.shimeta.repository.ModelUsageDefaultRepository usageRepository) {
+        this.usageRepository = usageRepository;
+    }
+
+    private Optional<com.shimeta.model.ModelUsageDefault> usageRow(String usage) {
+        if (usageRepository == null) {
+            return Optional.empty();
+        }
+        return usageRepository.findById(usage).filter(r -> r.getProviderId() != null && !r.getProviderId().isBlank());
+    }
+
     @Transactional
     public GatewayOverview overview() {
         List<LlmProviderView> providers = providerRepository.findAllByOrderByBuiltinDescCreatedAtAsc()
@@ -336,6 +358,18 @@ public class LlmGatewayService {
         }
         policy.setAssistantProviderId(assistantProviderId);
         policy.setAssistantModel(assistantProviderId != null ? assistantModel : null);
+        // 旧字段写入时同步到「按用途设置」的 AI 助手一行（备用设置保留）
+        if (usageRepository != null) {
+            com.shimeta.model.ModelUsageDefault row = usageRepository.findById(USAGE_ASSISTANT)
+                    .orElse(new com.shimeta.model.ModelUsageDefault(USAGE_ASSISTANT));
+            row.setProviderId(assistantProviderId);
+            row.setModel(policy.getAssistantModel());
+            if (assistantProviderId == null) {
+                row.setFallbackProviderId(null);
+                row.setFallbackModel(null);
+            }
+            usageRepository.save(row);
+        }
         return policyRepository.save(policy);
     }
 
@@ -346,12 +380,20 @@ public class LlmGatewayService {
     @Transactional
     public Optional<AssistantRoute> resolveAssistantRoute() {
         GatewayPolicy policy = ensurePolicy();
-        String assistantProviderId = policy.getAssistantProviderId();
+        // 「按用途设置」的 AI 助手一行优先；没有这一行时读旧字段
+        Optional<com.shimeta.model.ModelUsageDefault> row = usageRow(USAGE_ASSISTANT);
+        String assistantProviderId = row.map(com.shimeta.model.ModelUsageDefault::getProviderId)
+                .orElse(policy.getAssistantProviderId());
+        String assistantModel = row.isPresent() ? row.get().getModel() : policy.getAssistantModel();
+        String rowFallbackId = row.map(com.shimeta.model.ModelUsageDefault::getFallbackProviderId).orElse(null);
+        String rowFallbackModel = row.map(com.shimeta.model.ModelUsageDefault::getFallbackModel).orElse(null);
         if (assistantProviderId != null) {
             List<LlmProvider> all = providerRepository.findAllByOrderByBuiltinDescCreatedAtAsc();
             LlmProvider dedicated = findReady(all, assistantProviderId);
             if (dedicated != null) {
-                LlmProvider fallback = Boolean.TRUE.equals(policy.getFailoverEnabled())
+                // 这一行设了备用就用它的备用；没设时沿用网关的降级设置
+                LlmProvider fallback = rowFallbackId != null ? findReady(all, rowFallbackId)
+                        : Boolean.TRUE.equals(policy.getFailoverEnabled())
                         ? findReady(all, policy.getFallbackProviderId())
                         : null;
                 if (fallback != null && fallback.getId().equals(dedicated.getId())) {
@@ -363,7 +405,8 @@ public class LlmGatewayService {
                         : (policy.getMaxRetries() != null ? policy.getMaxRetries() : 1);
                 ResolvedRoute route = new ResolvedRoute(dedicated, fallback, timeout, retries, decryptKey(dedicated),
                         fallback != null ? decryptKey(fallback) : null);
-                return Optional.of(new AssistantRoute(route, blankToNull(policy.getAssistantModel()), true));
+                return Optional.of(new AssistantRoute(route, blankToNull(assistantModel), true,
+                        fallback != null && rowFallbackId != null ? blankToNull(rowFallbackModel) : null));
             }
             log.warn("Assistant dedicated channel [{}] is not ready, falling back to the default route", assistantProviderId);
         }
@@ -374,7 +417,10 @@ public class LlmGatewayService {
      * @param model     助手使用的模型（仅对主通道生效）；为空时用通道默认模型
      * @param dedicated 是否命中了助手专用通道
      */
-    public record AssistantRoute(ResolvedRoute route, String model, boolean dedicated) {
+    public record AssistantRoute(ResolvedRoute route, String model, boolean dedicated, String fallbackModel) {
+        public AssistantRoute(ResolvedRoute route, String model, boolean dedicated) {
+            this(route, model, dedicated, null);
+        }
     }
 
     @Transactional
@@ -552,7 +598,8 @@ public class LlmGatewayService {
                     isSelectable(provider),
                     unavailableReason(provider),
                     provider.getLastProbeStatus(),
-                    provider.getLastProbeAt()));
+                    provider.getLastProbeAt(),
+                    isLocalEndpoint(provider.getBaseUrl())));
         }
         Optional<ResolvedRoute> platform = resolveRoute(null);
         com.shimeta.model.ChatRouteOptions.PlatformRoute platformRoute = platform
@@ -628,13 +675,23 @@ public class LlmGatewayService {
     public record Completion(String content, int promptTokens, int completionTokens, String providerName, String model) {
     }
 
-    /** 后台任务用的通道：指定了就用指定的（须可选），否则用 AI 助手通道，再否则用平台默认通道 */
-    public record BackgroundRoute(LlmProvider provider, String model) {
+    /**
+     * 后台任务用的通道：指定了就用指定的（须可选），否则用「按用途设置」的后台生成默认，再否则用 AI 助手通道、平台默认通道。
+     * notice 说明设置的默认通道不可用、改用了哪个（写进任务记录）；fallback 是这一行设置的备用模型。
+     */
+    public record BackgroundRoute(LlmProvider provider, String model, LlmProvider fallbackProvider, String fallbackModel,
+                                  String notice) {
+        public BackgroundRoute(LlmProvider provider, String model) {
+            this(provider, model, null, null, null);
+        }
     }
 
     @Transactional
     public BackgroundRoute resolveBackgroundRoute(String providerId, String model) {
         LlmProvider provider;
+        LlmProvider fallbackProvider = null;
+        String fallbackModel = null;
+        String notice = null;
         String usedModel = blankToNull(model);
         if (providerId != null && !providerId.isBlank()) {
             provider = providerRepository.findById(providerId)
@@ -642,36 +699,85 @@ public class LlmGatewayService {
             if (!isSelectable(provider)) {
                 throw new IllegalArgumentException("模型通道「" + provider.getName() + "」" + unavailableReason(provider));
             }
+            // 任务记录里存的是当时解析出的通道：和「后台生成」默认通道相同时，沿用那一行的备用
+            Optional<com.shimeta.model.ModelUsageDefault> row = usageRow(USAGE_BACKGROUND);
+            if (row.isPresent() && provider.getId().equals(row.get().getProviderId()) && row.get().getFallbackProviderId() != null) {
+                LlmProvider fb = providerRepository.findById(row.get().getFallbackProviderId()).filter(this::isSelectable).orElse(null);
+                if (fb != null && !fb.getId().equals(provider.getId())) {
+                    fallbackProvider = fb;
+                    fallbackModel = pickModel(fb, row.get().getFallbackModel());
+                }
+            }
         } else {
-            var assistant = resolveAssistantRoute().orElseThrow(() -> new IllegalArgumentException("没有可用的模型通道，请先在模型网关配置"));
-            provider = assistant.route().primary();
-            if (usedModel == null) {
-                usedModel = assistant.model();
+            provider = null;
+            Optional<com.shimeta.model.ModelUsageDefault> row = usageRow(USAGE_BACKGROUND);
+            if (row.isPresent()) {
+                LlmProvider set = providerRepository.findById(row.get().getProviderId()).orElse(null);
+                if (set != null && isSelectable(set)) {
+                    provider = set;
+                    if (usedModel == null) {
+                        usedModel = row.get().getModel();
+                    }
+                    LlmProvider fb = row.get().getFallbackProviderId() == null ? null
+                            : providerRepository.findById(row.get().getFallbackProviderId()).filter(this::isSelectable).orElse(null);
+                    if (fb != null && fb.getId().equals(set.getId())) {
+                        fb = null;
+                    }
+                    fallbackProvider = fb;
+                    fallbackModel = fb == null ? null : pickModel(fb, row.get().getFallbackModel());
+                } else {
+                    notice = "后台生成默认通道「" + (set == null ? row.get().getProviderId() + "（已删除）" : set.getName()) + "」"
+                            + (set == null ? "" : unavailableReason(set)) + "，改用 AI 助手通道";
+                    log.warn("Background usage default unavailable: {}", notice);
+                }
+            }
+            if (provider == null) {
+                var assistant = resolveAssistantRoute().orElseThrow(() -> new IllegalArgumentException("没有可用的模型通道，请先在模型网关配置"));
+                provider = assistant.route().primary();
+                if (usedModel == null) {
+                    usedModel = assistant.model();
+                }
             }
         }
-        final String wanted = usedModel == null ? "" : usedModel.trim();
+        return new BackgroundRoute(provider, pickModel(provider, usedModel), fallbackProvider, fallbackModel, notice);
+    }
+
+    /** 模型在通道的模型列表里就用它，否则用通道默认模型 */
+    private String pickModel(LlmProvider provider, String model) {
+        final String wanted = model == null ? "" : model.trim();
         if (wanted.isEmpty() || parseModels(provider).stream().noneMatch(m -> m.equalsIgnoreCase(wanted))) {
-            usedModel = provider.getDefaultModel();
-        } else {
-            usedModel = wanted;
+            return provider.getDefaultModel();
         }
-        return new BackgroundRoute(provider, usedModel);
+        return wanted;
     }
 
     /** 不带工具、不流式地调用一次模型 */
     public Completion completeOnce(BackgroundRoute route, List<Map<String, Object>> messages, ChatGeneration generation,
                                    int timeoutMs) {
-        LlmProvider provider = route.provider();
+        try {
+            return completeOnce(route.provider(), route.model(), messages, generation, timeoutMs);
+        } catch (RuntimeException e) {
+            if (route.fallbackProvider() == null) {
+                throw e;
+            }
+            log.warn("Background call on [{}] failed ({}), retrying on fallback [{}]", route.provider().getName(),
+                    e.getMessage(), route.fallbackProvider().getName());
+            return completeOnce(route.fallbackProvider(), route.fallbackModel(), messages, generation, timeoutMs);
+        }
+    }
+
+    private Completion completeOnce(LlmProvider provider, String model, List<Map<String, Object>> messages,
+                                    ChatGeneration generation, int timeoutMs) {
         generation.setProviderProtocol(provider.getProtocol());
         int timeout = Math.max(5000, Math.min(firstPositive(provider.getTimeoutMs(), timeoutMs), timeoutMs));
         OpenAiCompatibleClient.ChatResult result = provider.getProtocol() == LlmProtocolType.CUSTOM_HTTP
                 ? customHttpClient.chat(provider, messages, generation, timeout)
-                : openAiClient.chatWithTools(provider.getBaseUrl(), decryptKey(provider), route.model(),
+                : openAiClient.chatWithTools(provider.getBaseUrl(), decryptKey(provider), model,
                 parseCustomHeaders(provider.getCustomConfig()), false, messages, List.of(), null, generation, timeout, 1);
         if (result == null) {
             throw new IllegalStateException("模型没有返回内容");
         }
-        return new Completion(result.content(), result.promptTokens(), result.completionTokens(), provider.getName(), route.model());
+        return new Completion(result.content(), result.promptTokens(), result.completionTokens(), provider.getName(), model);
     }
 
     public String decryptKey(LlmProvider provider) {
@@ -723,6 +829,10 @@ public class LlmGatewayService {
         }
         if (request.getContextWindow() != null) {
             provider.setContextWindow(normalizeContextWindow(request.getContextWindow()));
+        }
+        if (request.getVisionModels() != null) {
+            String vision = normalizeModelCsv(request.getVisionModels());
+            provider.setVisionModels(vision == null || vision.isBlank() ? null : vision);
         }
         if (request.getProtocol() != null) {
             provider.setProtocol(request.getProtocol());
@@ -794,6 +904,7 @@ public class LlmGatewayService {
         view.setModelSizeTier(effectiveModelSizeTier(provider));
         view.setSupportsAssistantAgentMode(supportsAssistantAgentMode(provider));
         view.setContextWindow(provider.getContextWindow());
+        view.setVisionModelList(visionModels(provider));
         view.setLastProbeStatus(provider.getLastProbeStatus());
         view.setLastProbeMessage(provider.getLastProbeMessage());
         view.setLastProbeAt(provider.getLastProbeAt());
@@ -1038,6 +1149,286 @@ public class LlmGatewayService {
      */
     public static boolean supportsAssistantAgentMode(LlmProvider provider) {
         return provider != null && supportsTools(provider) && TIER_7B_PLUS.equals(effectiveModelSizeTier(provider));
+    }
+
+    // ==================== 按用途设置默认模型：查询、保存、图片识别路由 ====================
+
+    /** 通道里支持图片输入的模型（只保留在模型列表里的） */
+    public List<String> visionModels(LlmProvider provider) {
+        if (provider == null || provider.getVisionModels() == null || provider.getVisionModels().isBlank()) {
+            return List.of();
+        }
+        List<String> all = parseModels(provider);
+        return Arrays.stream(provider.getVisionModels().split("[,，\\n]"))
+                .map(String::trim)
+                .filter(m -> !m.isEmpty())
+                .filter(m -> all.stream().anyMatch(x -> x.equalsIgnoreCase(m)))
+                .distinct()
+                .toList();
+    }
+
+    private boolean supportsVision(LlmProvider provider, String model) {
+        String m = model == null || model.isBlank() ? provider.getDefaultModel() : model;
+        return m != null && visionModels(provider).stream().anyMatch(x -> x.equalsIgnoreCase(m.trim()));
+    }
+
+    /** 图片识别用的模型；没设置或不可用时为空（调用方只用 OCR，不回退到对话通道） */
+    public record VisionRoute(LlmProvider provider, String model, LlmProvider fallbackProvider, String fallbackModel) {
+    }
+
+    @Transactional
+    public Optional<VisionRoute> resolveVisionRoute() {
+        Optional<com.shimeta.model.ModelUsageDefault> row = usageRow(USAGE_VISION);
+        if (row.isEmpty()) {
+            return Optional.empty();
+        }
+        LlmProvider p = providerRepository.findById(row.get().getProviderId()).orElse(null);
+        String model = p == null ? null : pickModel(p, row.get().getModel());
+        LlmProvider fb = row.get().getFallbackProviderId() == null ? null
+                : providerRepository.findById(row.get().getFallbackProviderId()).orElse(null);
+        String fbModel = fb == null ? null : pickModel(fb, row.get().getFallbackModel());
+        boolean primaryOk = p != null && isSelectable(p) && supportsVision(p, model);
+        boolean fallbackOk = fb != null && isSelectable(fb) && supportsVision(fb, fbModel);
+        if (primaryOk) {
+            return Optional.of(new VisionRoute(p, model, fallbackOk ? fb : null, fallbackOk ? fbModel : null));
+        }
+        if (fallbackOk) {
+            return Optional.of(new VisionRoute(fb, fbModel, null, null));
+        }
+        return Optional.empty();
+    }
+
+    /** 保存一行的请求；providerId 为空表示清空（对话用途不能清空） */
+    public record UsageDefaultRequest(String providerId, String model, String fallbackProviderId, String fallbackModel) {
+    }
+
+    /** 页面上的一行：设置、状态和实际会用的模型 */
+    public record UsageDefaultView(String usage, String label, String requirement, String whenUnset, String usedBy,
+                                   String providerId, String providerName, String model,
+                                   String fallbackProviderId, String fallbackProviderName, String fallbackModel,
+                                   String status, String statusMessage, String warning,
+                                   String effectiveProvider, String effectiveModel, String effectiveSource,
+                                   Boolean effectiveLocal, String lastProbeStatus, LocalDateTime lastProbeAt,
+                                   LocalDateTime updatedAt) {
+    }
+
+    private static final Map<String, String[]> USAGE_META = Map.of(
+            USAGE_CHAT, new String[]{"对话", "无", "必须设置（即默认通道）", "智能体未单独选通道时"},
+            USAGE_ASSISTANT, new String[]{"AI 助手", "建议支持工具调用", "跟随对话", "平台 AI 助手"},
+            USAGE_BACKGROUND, new String[]{"后台生成", "无", "跟随 AI 助手", "问答对提取、相似问法生成、文档分块补充索引"},
+            USAGE_VISION, new String[]{"图片识别", "必须支持图片输入", "不调用视觉模型，只用 OCR", "图文知识库、图片数据集"});
+
+    @Transactional
+    public List<UsageDefaultView> usageDefaults() {
+        List<UsageDefaultView> out = new ArrayList<>();
+        for (String usage : USAGES) {
+            out.add(usageView(usage));
+        }
+        return out;
+    }
+
+    private UsageDefaultView usageView(String usage) {
+        String[] meta = USAGE_META.get(usage);
+        GatewayPolicy policy = ensurePolicy();
+        String providerId;
+        String model = null;
+        String fallbackId;
+        String fallbackModel = null;
+        LocalDateTime updatedAt;
+        if (USAGE_CHAT.equals(usage)) {
+            providerId = policy.getDefaultProviderId();
+            fallbackId = Boolean.TRUE.equals(policy.getFailoverEnabled()) ? policy.getFallbackProviderId() : null;
+            updatedAt = policy.getUpdatedAt();
+        } else {
+            com.shimeta.model.ModelUsageDefault row = usageRepository == null ? null : usageRepository.findById(usage).orElse(null);
+            if (row == null && USAGE_ASSISTANT.equals(usage)) {
+                providerId = policy.getAssistantProviderId();
+                model = policy.getAssistantModel();
+                updatedAt = policy.getUpdatedAt();
+            } else {
+                providerId = row == null ? null : blankToNull(row.getProviderId());
+                model = row == null ? null : row.getModel();
+                updatedAt = row == null ? null : row.getUpdatedAt();
+            }
+            fallbackId = row == null ? null : blankToNull(row.getFallbackProviderId());
+            fallbackModel = row == null ? null : row.getFallbackModel();
+        }
+        LlmProvider p = providerId == null ? null : providerRepository.findById(providerId).orElse(null);
+        LlmProvider fb = fallbackId == null ? null : providerRepository.findById(fallbackId).orElse(null);
+        String status;
+        String message = null;
+        String warning = null;
+        if (providerId == null) {
+            status = "UNSET";
+        } else if (p == null) {
+            status = "UNAVAILABLE";
+            message = "所选通道已删除，按「" + meta[2] + "」处理";
+        } else if (unavailableReason(p) != null) {
+            status = "UNAVAILABLE";
+            message = "通道「" + p.getName() + "」" + unavailableReason(p) + "，按「" + meta[2] + "」处理";
+        } else if (USAGE_VISION.equals(usage) && !supportsVision(p, model)) {
+            status = "UNAVAILABLE";
+            message = "模型没有标记「支持图片输入」，按「" + meta[2] + "」处理";
+        } else {
+            status = "OK";
+        }
+        if (p != null && USAGE_ASSISTANT.equals(usage) && !supportsTools(p)) {
+            warning = "这个通道没有开「支持工具调用」，AI 助手只能用问答模式";
+        }
+
+        String effProvider = null;
+        String effModel = null;
+        String source;
+        Boolean local = null;
+        try {
+            switch (usage) {
+                case USAGE_CHAT -> {
+                    var r = resolveRoute(null);
+                    if (r.isPresent()) {
+                        effProvider = r.get().primary().getName();
+                        effModel = r.get().primary().getDefaultModel();
+                        local = isLocalEndpoint(r.get().primary().getBaseUrl());
+                    }
+                    source = "默认通道";
+                }
+                case USAGE_ASSISTANT -> {
+                    var r = resolveAssistantRoute();
+                    if (r.isPresent()) {
+                        effProvider = r.get().route().primary().getName();
+                        effModel = pickModel(r.get().route().primary(), r.get().model());
+                        local = isLocalEndpoint(r.get().route().primary().getBaseUrl());
+                    }
+                    source = r.isPresent() && r.get().dedicated() ? "本行设置" : "跟随对话";
+                }
+                case USAGE_BACKGROUND -> {
+                    BackgroundRoute r = resolveBackgroundRoute(null, null);
+                    effProvider = r.provider().getName();
+                    effModel = r.model();
+                    local = isLocalEndpoint(r.provider().getBaseUrl());
+                    source = "OK".equals(status) ? "本行设置" : "跟随 AI 助手";
+                }
+                default -> {
+                    var r = resolveVisionRoute();
+                    if (r.isPresent()) {
+                        effProvider = r.get().provider().getName();
+                        effModel = r.get().model();
+                        local = isLocalEndpoint(r.get().provider().getBaseUrl());
+                        source = r.get().provider().getId().equals(providerId) ? "本行设置" : "本行备用";
+                    } else {
+                        source = "不调用视觉模型，只用 OCR";
+                    }
+                }
+            }
+        } catch (RuntimeException e) {
+            source = "没有可用的模型通道";
+        }
+        return new UsageDefaultView(usage, meta[0], meta[1], meta[2], meta[3],
+                providerId, p == null ? null : p.getName(), model,
+                fallbackId, fb == null ? null : fb.getName(), fallbackModel,
+                status, message, warning, effProvider, effModel, source, local,
+                p == null ? null : p.getLastProbeStatus(), p == null ? null : p.getLastProbeAt(), updatedAt);
+    }
+
+    /** 保存一行。对话用途写回网关策略的默认 / 降级通道；AI 助手同步写旧字段。 */
+    @Transactional
+    public UsageDefaultView saveUsageDefault(String usage, UsageDefaultRequest req, String actorId) {
+        String u = usage == null ? "" : usage.trim().toUpperCase(Locale.ROOT);
+        if (!USAGES.contains(u)) {
+            throw new IllegalArgumentException("不认识的用途：" + usage);
+        }
+        String providerId = req == null ? null : blankToNull(req.providerId());
+        String fallbackId = req == null ? null : blankToNull(req.fallbackProviderId());
+        String model = req == null ? null : blankToNull(req.model());
+        String fallbackModel = req == null ? null : blankToNull(req.fallbackModel());
+        if (providerId != null && providerId.equals(fallbackId)) {
+            throw new IllegalArgumentException("备用通道不能和主通道相同");
+        }
+        if (USAGE_CHAT.equals(u)) {
+            if (providerId == null) {
+                throw new IllegalArgumentException("对话必须设置默认通道");
+            }
+            requireProvider(providerId, "默认通道");
+            if (fallbackId != null) {
+                requireProvider(fallbackId, "备用通道");
+            }
+            GatewayPolicy policy = ensurePolicy();
+            policy.setDefaultProviderId(providerId);
+            policy.setFallbackProviderId(fallbackId);
+            policyRepository.save(policy);
+            return usageView(u);
+        }
+        if (usageRepository == null) {
+            throw new IllegalStateException("按用途设置默认模型未启用");
+        }
+        com.shimeta.model.ModelUsageDefault row = usageRepository.findById(u).orElse(new com.shimeta.model.ModelUsageDefault(u));
+        if (providerId == null) {
+            row.setProviderId(null);
+            row.setModel(null);
+            row.setFallbackProviderId(null);
+            row.setFallbackModel(null);
+        } else {
+            LlmProvider p = requireProvider(providerId, "通道");
+            model = checkModel(p, model, u);
+            LlmProvider fb = fallbackId == null ? null : requireProvider(fallbackId, "备用通道");
+            fallbackModel = fb == null ? null : checkModel(fb, fallbackModel, u);
+            row.setProviderId(providerId);
+            row.setModel(model);
+            row.setFallbackProviderId(fallbackId);
+            row.setFallbackModel(fallbackModel);
+        }
+        row.setUpdatedBy(actorId);
+        usageRepository.save(row);
+        if (USAGE_ASSISTANT.equals(u)) {
+            GatewayPolicy policy = ensurePolicy();
+            policy.setAssistantProviderId(row.getProviderId());
+            policy.setAssistantModel(row.getModel());
+            policyRepository.save(policy);
+        }
+        return usageView(u);
+    }
+
+    private LlmProvider requireProvider(String id, String label) {
+        return providerRepository.findById(id).orElseThrow(() -> new IllegalArgumentException(label + "不存在"));
+    }
+
+    /** 模型要在通道的模型列表里；图片识别还要标记了「支持图片输入」 */
+    private String checkModel(LlmProvider p, String model, String usage) {
+        List<String> models = parseModels(p);
+        if (model != null && !models.isEmpty() && models.stream().noneMatch(m -> m.equalsIgnoreCase(model))) {
+            throw new IllegalArgumentException("模型「" + model + "」不在通道「" + p.getName() + "」的模型列表中");
+        }
+        if (USAGE_VISION.equals(usage) && !supportsVision(p, model)) {
+            throw new IllegalArgumentException("通道「" + p.getName() + "」的模型「"
+                    + (model == null ? p.getDefaultModel() : model) + "」没有标记「支持图片输入」，请先在通道设置里勾选");
+        }
+        return model;
+    }
+
+    /** 接口地址是不是本机或内网（用来告诉用户后台任务是否发往云端） */
+    public static boolean isLocalEndpoint(String baseUrl) {
+        if (baseUrl == null || baseUrl.isBlank()) {
+            return false;
+        }
+        String host;
+        try {
+            host = java.net.URI.create(baseUrl.strip()).getHost();
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+        if (host == null) {
+            return false;
+        }
+        host = host.toLowerCase(Locale.ROOT);
+        if (host.equals("localhost") || host.endsWith(".local") || host.equals("::1") || host.equals("[::1]")) {
+            return true;
+        }
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^(\\d+)\\.(\\d+)\\.\\d+\\.\\d+$").matcher(host);
+        if (!m.matches()) {
+            return false;
+        }
+        int a = Integer.parseInt(m.group(1));
+        int b = Integer.parseInt(m.group(2));
+        return a == 127 || a == 10 || (a == 192 && b == 168) || (a == 172 && b >= 16 && b <= 31) || (a == 169 && b == 254);
     }
 
     public record ResolvedRoute(

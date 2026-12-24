@@ -16,6 +16,8 @@ public class LlmProviderRequest {
     private Boolean supportsToolChoiceRequired;
     private String modelSizeTier;
     private Integer contextWindow;
+    /** 支持图片输入的模型，逗号或换行分隔；null 表示不改 */
+    private String visionModels;
     private String remark;
 
     public LlmProviderType getVendor() {
@@ -112,6 +114,14 @@ public class LlmProviderRequest {
 
     public void setModelSizeTier(String modelSizeTier) {
         this.modelSizeTier = modelSizeTier;
+    }
+
+    public String getVisionModels() {
+        return visionModels;
+    }
+
+    public void setVisionModels(String visionModels) {
+        this.visionModels = visionModels;
     }
 
     public Integer getContextWindow() {

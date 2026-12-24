@@ -499,10 +499,10 @@ public class AssistantService {
                                  ToolContext toolContext, Turn turn, Sink sink) {
         List<Channel> channels = new ArrayList<>();
         LlmGatewayService.ResolvedRoute route = assistantRoute.route();
-        // 助手专用模型只作用于主通道；降级通道使用它自己的默认模型
+        // 助手专用模型只作用于主通道；降级通道用「按用途设置」里的备用模型，没设时用它自己的默认模型
         channels.add(new Channel(route.primary(), route.primaryKey(), assistantRoute.model()));
         if (route.fallback() != null && gatewayService.hasKey(route.fallback())) {
-            channels.add(new Channel(route.fallback(), route.fallbackKey(), null));
+            channels.add(new Channel(route.fallback(), route.fallbackKey(), assistantRoute.fallbackModel()));
         }
         int attempts = Math.max(1, route.maxRetries() + 1);
         for (Channel channel : channels) {

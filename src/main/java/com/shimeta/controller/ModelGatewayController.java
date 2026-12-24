@@ -236,6 +236,28 @@ public class ModelGatewayController {
         }
     }
 
+    /** 按用途设置默认模型（v2.1.0 U）：每行的设置、状态和实际会用的模型；后台任务弹窗也用它显示「跟随平台默认」用的是谁 */
+    @GetMapping("/usage-defaults")
+    public ResponseEntity<ApiResponse<List<LlmGatewayService.UsageDefaultView>>> usageDefaults() {
+        return ResponseEntity.ok(ApiResponse.ok(gatewayService.usageDefaults()));
+    }
+
+    @PutMapping("/usage-defaults/{usage}")
+    public ResponseEntity<ApiResponse<LlmGatewayService.UsageDefaultView>> saveUsageDefault(
+            @PathVariable String usage, @RequestBody(required = false) LlmGatewayService.UsageDefaultRequest body) {
+        if (!checkAdmin()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(ApiResponse.error("权限不足：仅超级管理员可修改按用途设置的默认模型"));
+        }
+        try {
+            com.shimeta.security.CurrentActor actor = com.shimeta.security.CurrentActor.get();
+            return ResponseEntity.ok(ApiResponse.ok("已保存",
+                    gatewayService.saveUsageDefault(usage, body, actor == null ? null : actor.getUserId())));
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
+        }
+    }
+
     // ==========================================
     // Embedding 向量模型管理接口
     // ==========================================

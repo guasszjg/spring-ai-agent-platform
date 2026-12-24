@@ -24,6 +24,7 @@ public class LlmProviderView {
     private String modelSizeTier;
     private boolean supportsAssistantAgentMode;
     private Integer contextWindow;
+    private java.util.List<String> visionModelList = java.util.List.of();
     private String remark;
     private String lastProbeStatus;
     private String lastProbeMessage;
@@ -180,6 +181,14 @@ public class LlmProviderView {
 
     public void setSupportsAssistantAgentMode(boolean supportsAssistantAgentMode) {
         this.supportsAssistantAgentMode = supportsAssistantAgentMode;
+    }
+
+    public java.util.List<String> getVisionModelList() {
+        return visionModelList;
+    }
+
+    public void setVisionModelList(java.util.List<String> visionModelList) {
+        this.visionModelList = visionModelList;
     }
 
     public Integer getContextWindow() {

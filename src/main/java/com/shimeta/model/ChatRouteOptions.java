@@ -26,8 +26,15 @@ public record ChatRouteOptions(List<Channel> channels, PlatformRoute platform) {
             boolean selectable,
             String unavailableReason,
             String lastProbeStatus,
-            LocalDateTime lastProbeAt
+            LocalDateTime lastProbeAt,
+            boolean localEndpoint
     ) {
+        public Channel(String id, String name, LlmProviderType vendor, String defaultModel, List<String> models,
+                       boolean supportsTools, boolean nativeWebSearch, Integer contextWindow, boolean selectable,
+                       String unavailableReason, String lastProbeStatus, LocalDateTime lastProbeAt) {
+            this(id, name, vendor, defaultModel, models, supportsTools, nativeWebSearch, contextWindow, selectable,
+                    unavailableReason, lastProbeStatus, lastProbeAt, false);
+        }
     }
 
     /**

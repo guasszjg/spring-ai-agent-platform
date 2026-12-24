@@ -70,6 +70,10 @@ public class LlmProvider {
     @Column(name = "context_window")
     private Integer contextWindow;
 
+    /** 支持图片输入的模型（逗号分隔，须在模型列表里），图片识别用途只能选这些模型 */
+    @jakarta.persistence.Column(columnDefinition = "TEXT")
+    private String visionModels;
+
     @Column(length = 500)
     private String remark;
 
@@ -209,6 +213,14 @@ public class LlmProvider {
 
     public void setModelSizeTier(String modelSizeTier) {
         this.modelSizeTier = modelSizeTier;
+    }
+
+    public String getVisionModels() {
+        return visionModels;
+    }
+
+    public void setVisionModels(String visionModels) {
+        this.visionModels = visionModels;
     }
 
     public Integer getContextWindow() {
