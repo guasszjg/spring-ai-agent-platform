@@ -68,14 +68,14 @@ public class KnowledgeFigureController {
         return wrap(() -> service.recognize(id, body, CurrentActor.get()), null);
     }
 
-    public record ChunkFiguresRequest(List<KnowledgeFigureService.ChunkRef> chunks) {
+    public record ChunkFiguresRequest(List<KnowledgeFigureService.ChunkRef> chunks, String query) {
     }
 
     /** 召回测试：每条命中分块会带出的图 */
     @PostMapping("/api/knowledge-bases/{id}/figures/for-chunks")
     public ResponseEntity<ApiResponse<Map<String, List<ChatAttachment>>>> forChunks(@PathVariable String id,
                                                                                 @RequestBody ChunkFiguresRequest body) {
-        return wrap(() -> service.figuresForChunks(id, body == null ? null : body.chunks(), CurrentActor.get()), null);
+        return wrap(() -> service.figuresForChunks(id, body == null ? null : body.chunks(), body == null ? null : body.query(), CurrentActor.get()), null);
     }
 
     public record SignRequest(List<String> ids) {

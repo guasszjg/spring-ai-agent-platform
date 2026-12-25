@@ -69,6 +69,29 @@ class FigureMatcherTest {
     }
 
     @Test
+    void shortToastTextDoesNotLink() {
+        List<FigureMatcher.ChunkText> chunks = List.of(chunk("a", 0, "其他 pc 登录后台进行导入节目操作时，出现导入不成功"),
+                chunk("b", 4, "U 盘导入节目使用说明"), chunk("c", 9, "系统设置"));
+        assertEquals("NO_TEXT", FigureMatcher.matchRecognized("节目导入成功", "黑底白字的提示", chunks, 0.2, 1.2).reason());
+        assertEquals("NO_TEXT", FigureMatcher.matchRecognized("resource", "一个文件夹图标", chunks, 0.2, 1.2).reason());
+    }
+
+    @Test
+    void figureMustShareAWordWithTheQuestion() {
+        com.shimeta.model.KnowledgeFigure toast = new com.shimeta.model.KnowledgeFigure();
+        toast.setRecognizedText("节目导入成功");
+        com.shimeta.model.KnowledgeFigure login = new com.shimeta.model.KnowledgeFigure();
+        login.setRecognizedText("ShiMeta 数字标牌 欢迎登录 登录名 密码 请输入登录密码 登录");
+        var q = KnowledgeFigureService.queryTokens("如何登录后台?");
+        assertTrue(q.contains("登录"));
+        assertFalse(q.contains("如何"));
+        assertFalse(KnowledgeFigureService.relevantToQuery(toast, q));
+        assertTrue(KnowledgeFigureService.relevantToQuery(login, q));
+        // 问题里没有实词（「请问如何？」）时不过滤
+        assertTrue(KnowledgeFigureService.relevantToQuery(toast, KnowledgeFigureService.queryTokens("请问如何？")));
+    }
+
+    @Test
     void chromeTokensAreIgnored() {
         List<String> texts = List.of(
                 "控制台 素材管理 信息发布 设备管理 新增公司 公司名称 登录名",

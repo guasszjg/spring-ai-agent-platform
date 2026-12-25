@@ -686,7 +686,7 @@ public class KnowledgeBaseService {
             if (figureService != null && !allChunks.isEmpty()) {
                 try {
                     figures = figureService.attachmentsFor(allChunks, mergedIds,
-                            com.shimeta.service.figure.KnowledgeFigureService.MAX_ANSWER_FIGURES);
+                            com.shimeta.service.figure.KnowledgeFigureService.MAX_ANSWER_FIGURES, query);
                 } catch (RuntimeException e) {
                     log.warn("查询知识库配图失败: {}", e.getMessage());
                 }

@@ -554,6 +554,12 @@ public class KnowledgeFigureService {
     /** 召回测试：每条命中分块各自会带出哪些图（和回答选图的规则一样，每条最多 3 张）。chunkId → 图片 */
     @Transactional(readOnly = true)
     public Map<String, List<ChatAttachment>> figuresForChunks(String kbId, List<ChunkRef> refs, CurrentActor actor) {
+        return figuresForChunks(kbId, refs, null, actor);
+    }
+
+    /** @param query 召回测试的问题：和回答时一样，只显示和问题相关的图 */
+    @Transactional(readOnly = true)
+    public Map<String, List<ChatAttachment>> figuresForChunks(String kbId, List<ChunkRef> refs, String query, CurrentActor actor) {
         KnowledgeBase kb = requireView(kbId, actor);
         Map<String, List<ChatAttachment>> out = new LinkedHashMap<>();
         if (!kb.textImageMode() || refs == null) {
@@ -569,7 +575,7 @@ public class KnowledgeFigureService {
             }
             RetrievedChunk c = RetrievedChunk.builder().chunkId(r.chunkId()).parentChunkId(r.parentChunkId())
                     .content("").metadata(meta).build();
-            List<ChatAttachment> list = attachmentsFor(List.of(c), null, MAX_ANSWER_FIGURES).stream()
+            List<ChatAttachment> list = attachmentsFor(List.of(c), null, MAX_ANSWER_FIGURES, query).stream()
                     .filter(a -> kbId.equals(a.knowledgeBaseId())).toList();
             if (!list.isEmpty()) {
                 out.put(r.chunkId(), list);
@@ -616,9 +622,66 @@ public class KnowledgeFigureService {
      */
     @Transactional(readOnly = true)
     public List<ChatAttachment> attachmentsFor(List<RetrievedChunk> chunks, Map<String, List<String>> merged, int max) {
+        return attachmentsFor(chunks, merged, max, null);
+    }
+
+    /** 只从排名前几、分数接近第一名的切片里取图（排在后面的切片多半和问题关系不大） */
+    static final int FIGURE_TOP_CHUNKS = 3;
+    static final double FIGURE_SCORE_RATIO = 0.7;
+
+    /** 问题里这些词太泛，不用来判断图和问题是否相关 */
+    private static final Set<String> GENERIC_QUERY_WORDS = Set.of("如何", "怎么", "怎样", "什么", "哪里", "哪儿", "哪个",
+            "可以", "能否", "是否", "请问", "一下", "进行", "我们", "你们", "这个", "那个", "需要", "为什么", "多少");
+
+    static Set<String> queryTokens(String query) {
+        if (query == null || query.isBlank()) {
+            return Set.of();
+        }
+        Set<String> out = new HashSet<>(FigureMatcher.clean(com.shimeta.rag.pipeline.ChineseTokenizer.tokenize(query)));
+        out.removeAll(GENERIC_QUERY_WORDS);
+        return out;
+    }
+
+    /** 图和问题至少有一个实词相同（看图注、章节、图中文字和描述）；问题里没有实词时不判断 */
+    static boolean relevantToQuery(KnowledgeFigure f, Set<String> queryTokens) {
+        if (queryTokens.isEmpty()) {
+            return true;
+        }
+        String text = String.join(" ", java.util.Objects.toString(f.getCaption(), ""), java.util.Objects.toString(f.getSectionTitle(), ""),
+                java.util.Objects.toString(f.getRecognizedText(), ""), java.util.Objects.toString(f.getDescription(), ""));
+        if (text.isBlank()) {
+            return false;
+        }
+        Set<String> figureTokens = new HashSet<>(FigureMatcher.clean(com.shimeta.rag.pipeline.ChineseTokenizer.tokenize(text)));
+        return queryTokens.stream().anyMatch(figureTokens::contains);
+    }
+
+    /**
+     * @param query 用户问题；不为空时只带和问题有相同实词的图，并且只看排名靠前的切片
+     */
+    @Transactional(readOnly = true)
+    public List<ChatAttachment> attachmentsFor(List<RetrievedChunk> chunks, Map<String, List<String>> merged, int max,
+                                               String query) {
         if (chunks == null || chunks.isEmpty() || max <= 0) {
             return List.of();
         }
+        if (query != null) {
+            double top = chunks.stream().filter(c -> c.score() != null).mapToDouble(RetrievedChunk::score).max().orElse(0);
+            List<RetrievedChunk> kept = new ArrayList<>();
+            int textRank = 0;
+            for (RetrievedChunk c : chunks) {
+                boolean figureChunk = c.metadata() != null && c.metadata().get("figureId") != null;
+                boolean closeToTop = top <= 0 || c.score() == null || c.score() >= top * FIGURE_SCORE_RATIO;
+                if (figureChunk ? closeToTop : textRank++ < FIGURE_TOP_CHUNKS && closeToTop) {
+                    kept.add(c);
+                }
+            }
+            chunks = kept;
+            if (chunks.isEmpty()) {
+                return List.of();
+            }
+        }
+        Set<String> qTokens = queryTokens(query);
         // 每个切片（按排名）对应的候选图：派生切片直接带图，普通切片查关联表（含同一父块的其他子切片）
         List<List<String>> chunkIdGroups = new ArrayList<>();
         Set<String> parentIds = new LinkedHashSet<>();
@@ -694,7 +757,7 @@ public class KnowledgeFigureService {
                 continue;
             }
             KnowledgeFigure f = figures.get(o[0]);
-            if (f == null || Boolean.FALSE.equals(f.getEnabled())) {
+            if (f == null || Boolean.FALSE.equals(f.getEnabled()) || !relevantToQuery(f, qTokens)) {
                 continue;
             }
             KnowledgeBase kb = kbs.computeIfAbsent(f.getKnowledgeBaseId(), kbRepository::findById).orElse(null);

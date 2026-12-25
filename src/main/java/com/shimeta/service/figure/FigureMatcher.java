@@ -112,8 +112,11 @@ public final class FigureMatcher {
         return matchRecognized(text, description, chunks, minScore, minRatio, Set.of());
     }
 
-    /** 图中原样文字少于这么多个字（去掉空白和标点）时不关联：单个按钮、图标、空白图只靠描述容易配错 */
-    static final int MIN_TEXT_CHARS = 6;
+    /**
+     * 图中原样文字少于这么多个字（去掉空白和标点）时不关联：单个按钮、提示条（「节目导入成功」）、图标、空白图
+     * 字太少，靠描述凑分容易配错
+     */
+    static final int MIN_TEXT_CHARS = 10;
 
     /** 同一文档里超过这个比例的图都有的词是界面框架（导航菜单、页头），不参与比对 */
     public static final double CHROME_RATIO = 0.4;
