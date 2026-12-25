@@ -31,6 +31,25 @@ public class KnowledgeOpsController {
         return wrap(() -> service.dashboard(new KnowledgeOpsService.Query(null, id, agentId, days, channel), CurrentActor.get()));
     }
 
+    @GetMapping("/api/knowledge-bases/{id}/ops/list")
+    public ResponseEntity<ApiResponse<com.shimeta.model.PageResult<Map<String, Object>>>> kbList(
+            @PathVariable String id, @RequestParam String type,
+            @RequestParam(required = false) Integer days, @RequestParam(required = false) String channel,
+            @RequestParam(required = false) String agentId,
+            @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "10") int size) {
+        return wrap(() -> service.listPage(new KnowledgeOpsService.Query(null, id, agentId, days, channel), type, page, size,
+                CurrentActor.get()));
+    }
+
+    @GetMapping("/api/agents/{id}/ops/list")
+    public ResponseEntity<ApiResponse<com.shimeta.model.PageResult<Map<String, Object>>>> agentList(
+            @PathVariable String id, @RequestParam String type,
+            @RequestParam(required = false) Integer days, @RequestParam(required = false) String channel,
+            @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "10") int size) {
+        return wrap(() -> service.listPage(new KnowledgeOpsService.Query(id, null, null, days, channel), type, page, size,
+                CurrentActor.get()));
+    }
+
     @GetMapping("/api/agents/{id}/ops")
     public ResponseEntity<ApiResponse<Map<String, Object>>> agent(@PathVariable String id,
                                                                   @RequestParam(required = false) Integer days,

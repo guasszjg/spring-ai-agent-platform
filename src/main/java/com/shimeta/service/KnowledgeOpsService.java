@@ -44,7 +44,6 @@ public class KnowledgeOpsService {
 
     private static final Logger log = LoggerFactory.getLogger(KnowledgeOpsService.class);
     static final List<String> PROD_CHANNELS = List.of("api", "share", "im");
-    static final int LIST_LIMIT = 20;
     static final double NEAR_GAP = 0.05;
 
     private final JdbcTemplate jdbc;
@@ -192,11 +191,11 @@ public class KnowledgeOpsService {
         v.put("retentionDays", retentionDays);
         v.put("summary", summary(scope));
         v.put("trend", trend(scope));
-        v.put("topMisses", annotate(list(scope, "e.faq_outcome = 'MISS'", "n DESC, last DESC")));
-        v.put("nearThreshold", annotate(list(scope,
-                "e.faq_outcome = 'MISS' AND e.top_score IS NOT NULL AND e.threshold IS NOT NULL AND e.top_score >= e.threshold - " + NEAR_GAP,
-                "top DESC, n DESC")));
-        v.put("frequent", annotate(list(scope, null, "n DESC, last DESC")));
+        Map<String, Long> counts = new LinkedHashMap<>();
+        for (String type : LISTS.keySet()) {
+            counts.put(type, countList(scope, LISTS.get(type)[0]));
+        }
+        v.put("listCounts", counts);
         v.put("pendingCorrections", scope.kbId() != null
                 ? correctionRepository.countByKnowledgeBaseIdAndStatus(scope.kbId(), KnowledgeCorrection.PENDING)
                 : correctionRepository.countByAgentIdAndStatus(scope.agentId(), KnowledgeCorrection.PENDING));
@@ -375,8 +374,41 @@ public class KnowledgeOpsService {
         return out;
     }
 
+    /** 三个问题列表：[额外条件, 排序] */
+    static final Map<String, String[]> LISTS = new LinkedHashMap<>();
+
+    static {
+        LISTS.put("topMisses", new String[]{"e.faq_outcome = 'MISS'", "n DESC, last DESC"});
+        LISTS.put("nearThreshold", new String[]{"e.faq_outcome = 'MISS' AND e.top_score IS NOT NULL AND e.threshold IS NOT NULL"
+                + " AND e.top_score >= e.threshold - " + NEAR_GAP, "top DESC, n DESC"});
+        LISTS.put("frequent", new String[]{null, "n DESC, last DESC"});
+    }
+
+    /** 问题列表分页（按问题原文归并） */
+    public com.shimeta.model.PageResult<Map<String, Object>> listPage(Query q, String type, int page, int size, CurrentActor actor) {
+        String[] def = LISTS.get(type);
+        if (def == null) {
+            throw new IllegalArgumentException("列表类型不对：" + type);
+        }
+        Scope scope = scope(q, actor);
+        int p = Math.max(1, page);
+        int sz = Math.max(1, Math.min(50, size));
+        long total = countList(scope, def[0]);
+        List<Map<String, Object>> rows = annotate(list(scope, def[0], def[1], sz, (p - 1) * sz));
+        return new com.shimeta.model.PageResult<>(rows, (int) total, p, sz);
+    }
+
+    private long countList(Scope s, String extra) {
+        List<Object> args = new ArrayList<>();
+        String where = baseWhere(s, args) + (extra == null ? "" : " AND " + extra);
+        Long n = jdbc.queryForObject("SELECT COUNT(*) FROM (SELECT 1 FROM knowledge_ops_events e"
+                + " JOIN agent_conversation_messages m ON m.id = e.user_message_id WHERE " + where
+                + " GROUP BY m.content) t", Long.class, args.toArray());
+        return n == null ? 0 : n;
+    }
+
     /** 按问题原文分组的列表（问题从会话消息回查）；每组带最近一次的会话和消息，前端可以直接打开纠错 */
-    private List<Map<String, Object>> list(Scope s, String extra, String order) {
+    private List<Map<String, Object>> list(Scope s, String extra, String order, int limit, int offset) {
         List<Object> args = new ArrayList<>();
         String where = baseWhere(s, args) + (extra == null ? "" : " AND " + extra);
         return jdbc.queryForList("""
@@ -390,7 +422,7 @@ public class KnowledgeOpsService {
                   (array_agg(e.message_id ORDER BY e.created_at DESC))[1] AS message_id,
                   MAX(e.created_at) AS last
                 FROM knowledge_ops_events e JOIN agent_conversation_messages m ON m.id = e.user_message_id
-                WHERE """ + " " + where + " GROUP BY m.content ORDER BY " + order + " LIMIT " + LIST_LIMIT, args.toArray());
+                WHERE """ + " " + where + " GROUP BY m.content ORDER BY " + order + " LIMIT " + limit + " OFFSET " + offset, args.toArray());
     }
 
     /** 给列表补上智能体名和这轮最新的纠错状态 */

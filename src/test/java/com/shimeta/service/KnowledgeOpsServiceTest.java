@@ -136,8 +136,16 @@ class KnowledgeOpsServiceTest {
         service.dashboard(new KnowledgeOpsService.Query("a1", null, null, 7, null), dev);
         ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
         verify(jdbc).queryForMap(sql.capture(), any(Object[].class));
-        verify(jdbc, org.mockito.Mockito.times(4)).queryForList(sql.capture(), any(Object[].class));
-        assertThat(sql.getAllValues()).hasSize(5).allSatisfy(s -> assertThat(s).contains("WHERE e.created_at >= ?"));
+        verify(jdbc).queryForList(sql.capture(), any(Object[].class));
+        verify(jdbc, org.mockito.Mockito.times(4)).queryForObject(sql.capture(), eq(Long.class), any(Object[].class));
+        assertThat(sql.getAllValues()).hasSize(6).allSatisfy(s -> assertThat(s).contains("WHERE e.created_at >= ?"));
+
+        sql = ArgumentCaptor.forClass(String.class);
+        service.listPage(new KnowledgeOpsService.Query("a1", null, null, 7, null), "nearThreshold", 2, 10, dev);
+        verify(jdbc, org.mockito.Mockito.times(2)).queryForList(sql.capture(), any(Object[].class));
+        assertThat(sql.getValue()).contains("LIMIT 10 OFFSET 10").contains("WHERE e.created_at >= ?");
+        assertThatThrownBy(() -> service.listPage(new KnowledgeOpsService.Query("a1", null, null, 7, null), "xx", 1, 10, dev))
+                .hasMessageContaining("列表类型");
     }
 
     @Test
