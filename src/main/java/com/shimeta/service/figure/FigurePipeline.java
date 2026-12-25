@@ -71,12 +71,22 @@ public class FigurePipeline {
         this.defaultLimit = defaultLimit;
     }
 
+    /** 排队或正在提取图片的文档（文档列表上显示「提取图片中」） */
+    private final java.util.Set<String> extracting = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    public boolean isExtracting(String documentId) {
+        return extracting.contains(documentId);
+    }
+
     public void submit(String kbId, String documentId) {
+        extracting.add(documentId);
         executor.submit(() -> {
             try {
                 process(kbId, documentId);
             } catch (Exception e) {
                 log.warn("处理文档图片失败 kb={} doc={}: {}", kbId, documentId, e.getMessage(), e);
+            } finally {
+                extracting.remove(documentId);
             }
         });
     }

@@ -297,7 +297,15 @@ public class KnowledgeFigureService {
         requireView(kbId, actor);
         Map<String, Map<String, Long>> out = new LinkedHashMap<>();
         for (Object[] row : figureRepository.countsByDocument(kbId)) {
-            out.put((String) row[0], Map.of("total", toLong(row[1]), "linked", toLong(row[2]), "pending", toLong(row[3])));
+            String docId = (String) row[0];
+            out.put(docId, Map.of("total", toLong(row[1]), "linked", toLong(row[2]), "pending", toLong(row[3]),
+                    "extracting", pipeline.isExtracting(docId) ? 1L : 0L));
+        }
+        // 还没有图片记录、正在排队提取的文档
+        for (KnowledgeDocument d : documentRepository.findByKnowledgeBaseId(kbId)) {
+            if (!out.containsKey(d.getId()) && pipeline.isExtracting(d.getId())) {
+                out.put(d.getId(), Map.of("total", 0L, "linked", 0L, "pending", 0L, "extracting", 1L));
+            }
         }
         return out;
     }
