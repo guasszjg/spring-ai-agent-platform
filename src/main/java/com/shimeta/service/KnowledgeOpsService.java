@@ -201,6 +201,14 @@ public class KnowledgeOpsService {
                 ? correctionRepository.countByKnowledgeBaseIdAndStatus(scope.kbId(), KnowledgeCorrection.PENDING)
                 : correctionRepository.countByAgentIdAndStatus(scope.agentId(), KnowledgeCorrection.PENDING));
         v.put("writeFailures", writeFailures.get());
+        // 没选调试时，告诉前端同一范围里调试页有多少轮，方便一键切过去看
+        if (!scope.channels().contains("debug")) {
+            List<Object> args = new ArrayList<>();
+            String where = baseWhere(new Scope(scope.agentId(), scope.kbId(), scope.agentIds(), scope.from(), scope.to(),
+                    List.of("debug")), args);
+            Long n = jdbc.queryForObject("SELECT COUNT(*) FROM knowledge_ops_events e WHERE " + where, Long.class, args.toArray());
+            v.put("debugTotal", n == null ? 0 : n);
+        }
         if (scope.kbId() != null) {
             v.put("agents", agentsOf(scope));
         }
