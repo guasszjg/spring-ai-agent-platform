@@ -37,7 +37,8 @@ public class ChunkIndexGenController {
     public record IdsRequest(List<String> ids) {
     }
 
-    public record ApproveAllRequest(String documentId) {
+    /** limit 为空时一次全部通过；有 limit 时分批（after 是上一批返回的 cursor） */
+    public record ApproveAllRequest(String documentId, String after, Integer limit) {
     }
 
     @PostMapping("/estimate")
@@ -84,6 +85,9 @@ public class ChunkIndexGenController {
     @PostMapping("/approve-all")
     public ResponseEntity<ApiResponse<Map<String, Object>>> approveAll(@PathVariable String id,
                                                                        @RequestBody(required = false) ApproveAllRequest body) {
+        if (body != null && body.limit() != null) {
+            return wrap(() -> service.approveAllBatch(id, body.documentId(), body.after(), body.limit(), CurrentActor.get()), null);
+        }
         return wrap(() -> service.approveAll(id, body == null ? null : body.documentId(), CurrentActor.get()), null);
     }
 

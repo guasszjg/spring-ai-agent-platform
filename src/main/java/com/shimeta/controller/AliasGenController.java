@@ -86,8 +86,16 @@ public class AliasGenController {
                 body != null && Boolean.TRUE.equals(body.confirmChanged()), CurrentActor.get()), null);
     }
 
+    public record BatchRequest(String after, Integer limit) {
+    }
+
+    /** body 为空时一次全部通过；有 limit 时分批（after 是上一批返回的 cursor） */
     @PostMapping("/approve-all")
-    public ResponseEntity<ApiResponse<Map<String, Object>>> approveAll(@PathVariable String id) {
+    public ResponseEntity<ApiResponse<Map<String, Object>>> approveAll(@PathVariable String id,
+                                                                       @RequestBody(required = false) BatchRequest body) {
+        if (body != null && body.limit() != null) {
+            return wrap(() -> service.approveAllBatch(id, body.after(), body.limit(), CurrentActor.get()), null);
+        }
         return wrap(() -> service.approveAll(id, CurrentActor.get()), null);
     }
 

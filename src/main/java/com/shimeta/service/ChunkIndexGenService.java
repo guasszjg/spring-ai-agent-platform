@@ -484,6 +484,17 @@ public class ChunkIndexGenService {
         return applyApproval(cands, Map.of(), actor);
     }
 
+    /** 分批全部通过（每批 limit 个分块），前端显示进度 */
+    public Map<String, Object> approveAllBatch(String kbId, String documentId, String after, int limit, CurrentActor actor) {
+        manageable(kbId, actor);
+        String extDoc = documentId == null || documentId.isBlank() ? null
+                : documentRepository.findById(documentId).map(KnowledgeDocument::getExternalDocId).orElse(documentId);
+        List<KnowledgeGenCandidate> cands = candidateRepository.findByKnowledgeBaseIdAndKindAndStatus(kbId, KIND,
+                KnowledgeGenCandidate.PENDING).stream().filter(c -> extDoc == null || extDoc.equals(c.getDocumentId())).toList();
+        return AliasGenService.batchOf(cands, KnowledgeGenCandidate::getTargetId, after, limit,
+                batch -> applyApproval(batch, Map.of(), actor));
+    }
+
     private Map<String, Object> applyApproval(List<KnowledgeGenCandidate> cands, Map<String, String> edits, CurrentActor actor) {
         int approved = 0;
         List<Map<String, String>> skipped = new ArrayList<>();

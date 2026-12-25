@@ -599,6 +599,50 @@ public class AliasGenService {
         return r;
     }
 
+    /** 分批全部通过（每批 limit 条 FAQ），前端显示进度 */
+    public Map<String, Object> approveAllBatch(String kbId, String after, int limit, CurrentActor actor) {
+        manageable(kbId, actor);
+        List<KnowledgeGenCandidate> cands = candidateRepository.findByKnowledgeBaseIdAndKindAndStatus(kbId,
+                KnowledgeGenJob.KIND_FAQ_ALIAS, KnowledgeGenCandidate.PENDING).stream()
+                .filter(c -> c.getNote() == null || c.getNote().isBlank())
+                .toList();
+        return batchOf(cands, KnowledgeGenCandidate::getTargetId, after, limit,
+                batch -> applyApproval(kbId, batch, Map.of(), false, actor));
+    }
+
+    /**
+     * 分批「全部通过」：按目标 ID 排序，每次处理 after 之后的 limit 个目标（同一目标的候选一起处理），
+     * 返回 cursor（这一批最后一个目标）和 remaining（之后还有几个目标），前端循环调用并显示进度。
+     */
+    static <T> Map<String, Object> batchOf(List<T> cands, java.util.function.Function<T, String> target, String after, int limit,
+                                           java.util.function.Function<List<T>, Map<String, Object>> apply) {
+        java.util.TreeMap<String, List<T>> byTarget = new java.util.TreeMap<>();
+        for (T c : cands) {
+            String t = target.apply(c);
+            if (after == null || after.isBlank() || t.compareTo(after) > 0) {
+                byTarget.computeIfAbsent(t, k -> new ArrayList<>()).add(c);
+            }
+        }
+        int n = Math.max(1, Math.min(100, limit));
+        List<T> batch = new ArrayList<>();
+        String cursor = after;
+        int taken = 0;
+        for (Map.Entry<String, List<T>> e : byTarget.entrySet()) {
+            if (taken >= n) {
+                break;
+            }
+            batch.addAll(e.getValue());
+            cursor = e.getKey();
+            taken++;
+        }
+        Map<String, Object> r = new LinkedHashMap<>(batch.isEmpty() ? Map.of("approved", 0, "skipped", List.of()) : apply.apply(batch));
+        r.put("cursor", cursor);
+        r.put("processedTargets", taken);
+        r.put("remaining", byTarget.size() - taken);
+        r.put("done", byTarget.size() - taken <= 0);
+        return r;
+    }
+
     private Map<String, Object> applyApproval(String kbId, List<KnowledgeGenCandidate> cands, Map<String, String> edits,
                                               boolean confirmChanged, CurrentActor actor) {
         Map<String, List<KnowledgeGenCandidate>> byFaq = new LinkedHashMap<>();
