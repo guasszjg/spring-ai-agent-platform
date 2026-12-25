@@ -15,7 +15,12 @@ import java.util.Map;
  * @param childSize      父子分块的子块大小，或普通分块的块大小
  */
 public record ChunkSettings(String mode, int splitThreshold, int childSize, int childOverlap,
-                            int parentSize, int parentOverlap) {
+                            int parentSize, int parentOverlap, boolean pdfOcr) {
+
+    /** pdfOcr：PDF 不读文字层，每页转成图片后 OCR（扫描件、文字层乱码或版面复杂的 PDF 用） */
+    public ChunkSettings(String mode, int splitThreshold, int childSize, int childOverlap, int parentSize, int parentOverlap) {
+        this(mode, splitThreshold, childSize, childOverlap, parentSize, parentOverlap, false);
+    }
 
     public static final String PARENT_CHILD = "PARENT_CHILD";
     public static final String FLAT = "FLAT";
@@ -33,6 +38,11 @@ public record ChunkSettings(String mode, int splitThreshold, int childSize, int 
 
     public boolean isDefault() {
         return equals(defaults());
+    }
+
+    /** 分块参数本身是否自定义（不算强制 OCR） */
+    public boolean customChunking() {
+        return !new ChunkSettings(mode, splitThreshold, childSize, childOverlap, parentSize, parentOverlap).equals(defaults());
     }
 
     /** 读取并校验用户提交的设置；空表示默认（返回 null）。不合法时抛 IllegalArgumentException */
@@ -59,7 +69,8 @@ public record ChunkSettings(String mode, int splitThreshold, int childSize, int 
                 intOf(node, "childSize", d.childSize()),
                 intOf(node, "childOverlap", d.childOverlap()),
                 intOf(node, "parentSize", d.parentSize()),
-                intOf(node, "parentOverlap", d.parentOverlap()));
+                intOf(node, "parentOverlap", d.parentOverlap()),
+                node.path("pdfOcr").asBoolean(false));
         s.validate();
         return s.isDefault() ? null : s;
     }
@@ -97,6 +108,9 @@ public record ChunkSettings(String mode, int splitThreshold, int childSize, int 
         if (!flat()) {
             map.put("parentSize", parentSize);
             map.put("parentOverlap", parentOverlap);
+        }
+        if (pdfOcr) {
+            map.put("pdfOcr", true);
         }
         try {
             return MAPPER.writeValueAsString(map);

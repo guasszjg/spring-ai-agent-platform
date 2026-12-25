@@ -8203,5 +8203,47 @@
         "看板"
       ]
     }
+  },
+  {
+    "id": "cap-s-pdfocr-1",
+    "category": "模式与边界",
+    "capabilityId": "kb.documents.pdf_ocr",
+    "variant": "standard",
+    "role": "DEVELOPER",
+    "question": "请问扫描版的 PDF 上传后怎么让平台用 OCR 识别文字？",
+    "expect": {
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "OCR",
+        "强制",
+        "扫描件",
+        "PDF",
+        "识别"
+      ]
+    }
+  },
+  {
+    "id": "cap-p-pdfocr-2",
+    "category": "模式与边界",
+    "capabilityId": "kb.documents.pdf_ocr",
+    "variant": "paraphrase",
+    "role": "DEVELOPER",
+    "question": "我传的 PDF 复制出来全是乱码，切出来的分块看不懂，有没有办法强制识别图片里的字？",
+    "expect": {
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "OCR",
+        "强制",
+        "扫描件",
+        "PDF",
+        "识别"
+      ]
+    }
   }
 ]

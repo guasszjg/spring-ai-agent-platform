@@ -288,7 +288,8 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
             fileBytes = new byte[0];
         }
 
-        DocumentParsingService.ParseResult parseResult = documentParsingService.parse(fileBytes, fileName);
+        DocumentParsingService.ParseResult parseResult = documentParsingService.parse(fileBytes, fileName,
+                chunkSettings != null && chunkSettings.pdfOcr());
         String textContent = parseResult.text();
         if (textContent == null || textContent.isBlank()) {
             textContent = extractText(file);
@@ -340,7 +341,8 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
         if (kbId == null) {
             kbId = externalDatasetId;
         }
-        DocumentParsingService.ParseResult parseResult = documentParsingService.parse(fileBytes, fileName);
+        DocumentParsingService.ParseResult parseResult = documentParsingService.parse(fileBytes, fileName,
+                chunkSettings != null && chunkSettings.pdfOcr());
         String textContent = parseResult.text();
         if (textContent == null || textContent.isBlank()) {
             throw new IllegalStateException("文件解析后没有文字");
@@ -381,7 +383,8 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
                                 List<ChunkPreview> chunks) {}
 
     public PreviewResult previewChunks(byte[] fileBytes, String fileName, ChunkSettings chunkSettings) {
-        DocumentParsingService.ParseResult parseResult = documentParsingService.parse(fileBytes, fileName);
+        DocumentParsingService.ParseResult parseResult = documentParsingService.parse(fileBytes, fileName,
+                chunkSettings != null && chunkSettings.pdfOcr());
         String textContent = parseResult.text();
         if (textContent == null || textContent.isBlank()) {
             throw new IllegalArgumentException("文件解析后没有文字，无法预览分块");

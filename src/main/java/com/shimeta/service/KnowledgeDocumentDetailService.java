@@ -104,7 +104,7 @@ public class KnowledgeDocumentDetailService {
         v.put("avgChunkChars", rows.isEmpty() ? 0 : Math.round((double) chars / rows.size()));
         v.put("maxChunkChars", maxChars);
         v.put("chunkSettings", settings);
-        v.put("customChunking", doc.getChunkSettings() != null);
+        v.put("customChunking", doc.getChunkSettings() != null && settings.customChunking());
         v.put("originalAvailable", originalAvailable(doc));
         return v;
     }
@@ -217,7 +217,7 @@ public class KnowledgeDocumentDetailService {
         documentRepository.save(doc);
         Map<String, Object> v = new LinkedHashMap<>();
         v.put("chunkCount", count);
-        v.put("customChunking", settings != null);
+        v.put("customChunking", settings != null && settings.customChunking());
         return v;
     }
 

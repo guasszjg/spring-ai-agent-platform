@@ -23,6 +23,8 @@ import org.jsoup.select.NodeTraversor;
 import org.jsoup.select.NodeVisitor;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException;
+import org.apache.pdfbox.rendering.ImageType;
+import org.apache.pdfbox.rendering.PDFRenderer;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -95,6 +97,23 @@ public class DocumentParsingService {
      * 根据文件名后缀与内容特征智能调度解析器
      */
     public ParseResult parse(byte[] fileBytes, String filename) {
+        return parse(fileBytes, filename, false);
+    }
+
+    /** 强制 OCR 时出错（没有 OCR 服务、页数太多、每页都没识别出字）：直接报给用户，不降级成纯文本 */
+    public static class PdfOcrException extends IllegalArgumentException {
+        public PdfOcrException(String message) {
+            super(message);
+        }
+    }
+
+    /** 强制 OCR 最多处理的页数（逐页调用 OCR，页数太多上传会很慢） */
+    static final int MAX_OCR_PAGES = 100;
+    /** 渲染成图片的分辨率：150 DPI 对印刷体足够，图片也不会太大 */
+    static final float OCR_DPI = 150f;
+
+    /** @param pdfOcr PDF 每页转成图片后 OCR，不读文字层；对其他格式没有影响 */
+    public ParseResult parse(byte[] fileBytes, String filename, boolean pdfOcr) {
         if (fileBytes == null || fileBytes.length == 0) {
             return ParseResult.ofText("", "UNKNOWN", "EMPTY", Map.of());
         }
@@ -108,11 +127,13 @@ public class DocumentParsingService {
                 case "docx" -> parseDocx(fileBytes);
                 case "xlsx", "xls" -> parseSpreadsheet(fileBytes, ext);
                 case "html", "htm" -> parseHtml(fileBytes);
-                case "pdf" -> parsePdf(fileBytes, filename);
+                case "pdf" -> pdfOcr ? parsePdfByOcr(fileBytes, filename) : parsePdf(fileBytes, filename);
                 case "png", "jpg", "jpeg", "bmp", "webp" -> parseImage(fileBytes, filename, ext);
                 case "json" -> parseJson(fileBytes);
                 default -> parsePlainText(fileBytes, ext);
             };
+        } catch (PdfOcrException e) {
+            throw e;
         } catch (Exception e) {
             log.warn("专业解析失败，平滑降级至通用纯文本直读: filename={}, error={}", filename, e.getMessage());
             return parsePlainText(fileBytes, ext);
@@ -614,6 +635,89 @@ public class DocumentParsingService {
         String fallbackDesc = "【扫描件 PDF 文档】" + filename + "（共 " + pageCount + " 页）。\n"
                 + "提示：该文件为影印扫描件，无内置文本层。已自动标注为扫描件，待 OCR 服务部署就绪后即可执行全量图像字符转写。";
         return ParseResult.ofScanned(fallbackDesc, "PDF", "PDF_SCAN_PENDING_OCR", pageCount, meta);
+    }
+
+    /**
+     * 强制 OCR：每页按 {@value #OCR_DPI} DPI 渲染成 PNG，逐页交给 OCR，按页拼回全文。
+     * 某页没识别出字时跳过；全部页都失败才报错。
+     */
+    private ParseResult parsePdfByOcr(byte[] bytes, String filename) {
+        if (ocrService == null || !ocrService.isAvailable()) {
+            throw new PdfOcrException("没有可用的 OCR 服务，请先在「模型网关 › OCR 识别」里配置并启用");
+        }
+        List<String> pages = new ArrayList<>();
+        int pageCount;
+        int okPages = 0;
+        int failedPages = 0;
+        String lastError = null;
+        double confidenceSum = 0;
+        long start = System.currentTimeMillis();
+        try (PDDocument document = Loader.loadPDF(bytes)) {
+            pageCount = document.getNumberOfPages();
+            if (pageCount == 0) {
+                throw new PdfOcrException("PDF 里没有页面");
+            }
+            if (pageCount > MAX_OCR_PAGES) {
+                throw new PdfOcrException("强制 OCR 最多处理 " + MAX_OCR_PAGES + " 页，这个文件有 " + pageCount
+                        + " 页。请拆分后再上传，或取消强制 OCR");
+            }
+            PDFRenderer renderer = new PDFRenderer(document);
+            String base = filename == null ? "document" : filename.replaceAll("(?i)\\.pdf$", "");
+            for (int i = 0; i < pageCount; i++) {
+                byte[] png;
+                try {
+                    java.awt.image.BufferedImage image = renderer.renderImageWithDPI(i, OCR_DPI, ImageType.RGB);
+                    java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                    javax.imageio.ImageIO.write(image, "png", out);
+                    png = out.toByteArray();
+                } catch (Exception e) {
+                    failedPages++;
+                    lastError = "第 " + (i + 1) + " 页转图片失败：" + e.getMessage();
+                    pages.add("");
+                    continue;
+                }
+                OcrService.OcrResult r = ocrService.parseImage(png, base + "-p" + (i + 1) + ".png");
+                if (r.success() && r.text() != null && !r.text().isBlank()) {
+                    pages.add(tidyPdfText(cleanExtractedText(r.text())));
+                    okPages++;
+                    confidenceSum += r.confidence();
+                } else {
+                    failedPages++;
+                    lastError = r.errorMessage();
+                    pages.add("");
+                }
+            }
+        } catch (PdfOcrException e) {
+            throw e;
+        } catch (InvalidPasswordException e) {
+            throw new PdfOcrException("文件已设置打开密码，请解除加密后重新上传");
+        } catch (Exception e) {
+            throw new PdfOcrException("PDF 无法打开：" + e.getMessage());
+        }
+        if (okPages == 0) {
+            throw new PdfOcrException("OCR 没有从任何一页识别出文字" + (lastError == null ? "" : "（" + lastError + "）"));
+        }
+        StringBuilder text = new StringBuilder();
+        for (String pageText : DocumentStructure.stripRepeatedPageLines(pages)) {
+            if (!pageText.isEmpty()) {
+                text.append(pageText).append("\n\n");
+            }
+        }
+        String plainText = DocumentStructure.structure(text.toString().trim());
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("pageCount", pageCount);
+        meta.put("ocrPages", okPages);
+        meta.put("ocrFailedPages", failedPages);
+        meta.put("ocrForced", true);
+        meta.put("ocrProvider", ocrService.getProviderName());
+        meta.put("ocrConfidence", Math.round(confidenceSum / okPages * 100) / 100.0);
+        meta.put("ocrMs", System.currentTimeMillis() - start);
+        if (lastError != null && failedPages > 0) {
+            meta.put("ocrLastError", lastError.length() > 200 ? lastError.substring(0, 200) : lastError);
+        }
+        log.info("PDF 强制 OCR 完成: filename={}, pages={}, ok={}, failed={}, chars={}, {} ms",
+                filename, pageCount, okPages, failedPages, plainText.length(), meta.get("ocrMs"));
+        return ParseResult.ofScanned(plainText, "PDF", "PDF_FORCED_OCR", pageCount, meta);
     }
 
     private static final Pattern PDF_DOT_LEADER = Pattern.compile("[.·…]{5,}");
