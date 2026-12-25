@@ -106,7 +106,7 @@ public class OnlineCloudOcrService implements OcrService {
             int timeout = s.timeoutSeconds() > 0 ? s.timeoutSeconds() : 60;
 
             HttpRequest.Builder reqBuilder = HttpRequest.newBuilder()
-                    .uri(URI.create(s.endpoint().trim()))
+                    .uri(URI.create(chatUrl(s.endpoint())))
                     .timeout(Duration.ofSeconds(timeout))
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(jsonPayload));
@@ -133,6 +133,21 @@ public class OnlineCloudOcrService implements OcrService {
             log.warn("调用在线云端 OCR 失败: {}, 降级处理", e.getMessage());
             return OcrResult.ofFailure("在线 OCR 调用异常: " + e.getMessage());
         }
+    }
+
+    /**
+     * 只填到 /v1（OpenAI 兼容服务的常见写法，如 Ollama、vLLM）时补上 /chat/completions；
+     * 已经是完整地址或其他路径时原样使用
+     */
+    public static String chatUrl(String endpoint) {
+        String e = endpoint == null ? "" : endpoint.trim().replaceAll("/+$", "");
+        if (e.endsWith("/chat/completions")) {
+            return e;
+        }
+        if (e.matches("(?i).*/v\\d+$") || e.matches("(?i).*/compatible-mode/v\\d+$")) {
+            return e + "/chat/completions";
+        }
+        return e;
     }
 
     private String guessMimeType(String filename) {

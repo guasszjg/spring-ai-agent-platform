@@ -8,6 +8,8 @@ import com.shimeta.rag.parser.ResolvedOcrSettings;
 import com.shimeta.repository.OcrConfigRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -206,13 +208,102 @@ public class OcrConfigService {
         }
     }
 
+    // OCR 实现依赖本类读配置，用 ObjectProvider 延迟获取，避免循环依赖
+    private ObjectProvider<com.shimeta.rag.parser.LocalPaddleOcrService> localOcr;
+    private ObjectProvider<com.shimeta.rag.parser.OnlineCloudOcrService> onlineOcr;
+
+    @Autowired(required = false)
+    public void setOcrEngines(ObjectProvider<com.shimeta.rag.parser.LocalPaddleOcrService> localOcr,
+                              ObjectProvider<com.shimeta.rag.parser.OnlineCloudOcrService> onlineOcr) {
+        this.localOcr = localOcr;
+        this.onlineOcr = onlineOcr;
+    }
+
+    /** 测试图片上的文字：只用数字和英文，板子上没有中文字体也能画出来 */
+    static final String PROBE_TEXT = "OCR 2026";
+
+    static byte[] probeImage() {
+        try {
+            java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(520, 160, java.awt.image.BufferedImage.TYPE_INT_RGB);
+            java.awt.Graphics2D g = img.createGraphics();
+            g.setColor(java.awt.Color.WHITE);
+            g.fillRect(0, 0, img.getWidth(), img.getHeight());
+            g.setRenderingHint(java.awt.RenderingHints.KEY_TEXT_ANTIALIASING, java.awt.RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            g.setColor(java.awt.Color.BLACK);
+            g.setFont(new java.awt.Font(java.awt.Font.SANS_SERIF, java.awt.Font.BOLD, 72));
+            g.drawString(PROBE_TEXT, 40, 108);
+            g.dispose();
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            javax.imageio.ImageIO.write(img, "png", out);
+            return out.toByteArray();
+        } catch (Exception e) {
+            throw new IllegalStateException("生成测试图片失败: " + e.getMessage());
+        }
+    }
+
+    /** 测试结果是否认出了图片上的字（去掉空白、不分大小写，认出 2026 就算对） */
+    static boolean recognized(String text) {
+        return text != null && text.replaceAll("\\s+", "").toUpperCase().contains("2026");
+    }
+
+    /**
+     * 真正识别一张写着「OCR 2026」的图片：只看地址通不通不够（Ollama、网页等返回 404 也算可达，但并不会识字）。
+     * 拿不到 OCR 实现时退回只测地址。
+     */
+    Map<String, Object> recognize(String provider, String endpoint, String apiKey, String model, Integer timeoutSeconds) {
+        boolean online = ResolvedOcrSettings.isOnlineProvider(provider);
+        com.shimeta.rag.parser.LocalPaddleOcrService local = localOcr == null ? null : localOcr.getIfAvailable();
+        com.shimeta.rag.parser.OnlineCloudOcrService cloud = onlineOcr == null ? null : onlineOcr.getIfAvailable();
+        if ((online && cloud == null) || (!online && local == null)) {
+            return ping(endpoint, apiKey, online, timeoutSeconds);
+        }
+        if (endpoint == null || endpoint.isBlank()) {
+            throw new IllegalArgumentException("接口地址为空，无法测试");
+        }
+        if (online && (model == null || model.isBlank())) {
+            return Map.of("success", false, "message", "在线 OCR 要填模型名称（例如 glm-ocr:q8_0、qwen-vl-ocr）");
+        }
+        int timeout = timeoutSeconds != null && timeoutSeconds > 0 ? Math.min(timeoutSeconds, 60) : 30;
+        ResolvedOcrSettings s = new ResolvedOcrSettings(normalizeProvider(provider), true, endpoint.trim(),
+                apiKey == null ? "" : apiKey, model == null ? "" : model.trim(), timeout);
+        long start = System.currentTimeMillis();
+        com.shimeta.rag.parser.OcrService.OcrResult r;
+        try {
+            byte[] img = probeImage();
+            r = online ? cloud.parseImage(img, "ocr-probe.png", s) : local.parseImage(img, "ocr-probe.png", s);
+        } catch (RuntimeException e) {
+            r = com.shimeta.rag.parser.OcrService.OcrResult.ofFailure(e.getMessage());
+        }
+        long cost = System.currentTimeMillis() - start;
+        if (r == null || !r.success()) {
+            String err = r == null ? "没有结果" : r.errorMessage();
+            return Map.of("success", false, "message", "识别失败：" + truncateMsg(err) + "（耗时 " + cost + "ms）", "costMs", cost);
+        }
+        String text = r.text() == null ? "" : r.text().strip();
+        if (!recognized(text)) {
+            String got = text.isEmpty() ? "没有返回文字" : "返回了「" + truncateMsg(text) + "」";
+            return Map.of("success", false, "message", "能调用，但没认出测试图片上的「" + PROBE_TEXT + "」：" + got
+                    + "（耗时 " + cost + "ms）", "costMs", cost);
+        }
+        return Map.of("success", true, "message", "识别正常：认出「" + truncateMsg(text) + "」（耗时 " + cost + "ms）", "costMs", cost);
+    }
+
+    private static String truncateMsg(String s) {
+        if (s == null) {
+            return "";
+        }
+        String one = s.replaceAll("\\s+", " ").strip();
+        return one.length() > 60 ? one.substring(0, 60) + "…" : one;
+    }
+
     public Map<String, Object> probe(String id) {
         OcrConfig entity = repository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("未找到对应的 OCR 配置: " + id));
-        Map<String, Object> result = ping(
+        Map<String, Object> result = recognize(
+                entity.getProvider(),
                 entity.getEndpoint(),
                 decryptKey(entity.getApiKeyEncrypted()),
-                ResolvedOcrSettings.isOnlineProvider(entity.getProvider()),
+                entity.getModelName(),
                 entity.getTimeoutSeconds()
         );
         boolean ok = Boolean.TRUE.equals(result.get("success"));
@@ -235,7 +326,7 @@ public class OcrConfigService {
                     .map(cfg -> decryptKey(cfg.getApiKeyEncrypted()))
                     .orElse("");
         }
-        return ping(req.getEndpoint(), apiKey, online, req.getTimeoutSeconds());
+        return recognize(provider, req.getEndpoint(), apiKey, req.getModelName(), req.getTimeoutSeconds());
     }
 
     private Map<String, Object> ping(String endpoint, String apiKey, boolean online, Integer timeoutSeconds) {
