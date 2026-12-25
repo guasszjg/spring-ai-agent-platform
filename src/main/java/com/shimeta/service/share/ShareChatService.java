@@ -123,7 +123,7 @@ public class ShareChatService {
             item.put("content", m.getContent());
             item.put("createdAt", m.getCreatedAt());
             putAttachments(item, m.getAttachmentsJson());
-            putFigures(item, m.getAttachmentsJson(), s.agent().getKnowledgeBaseIds());
+            putFigures(item, m.getAttachmentsJson(), s.agent().getKnowledgeBaseIds(), s.link().getApiKeyId());
             result.add(item);
         }
         return result;
@@ -137,7 +137,7 @@ public class ShareChatService {
     }
 
     /** 图文知识库配图：历史里只存图片 ID，这里重新签名（只签智能体当前关联的知识库里的图） */
-    private void putFigures(Map<String, Object> item, String json, List<String> kbIds) {
+    private void putFigures(Map<String, Object> item, String json, List<String> kbIds, String keyId) {
         if (figureService == null || json == null || !json.contains("figureIds")) {
             return;
         }
@@ -145,7 +145,7 @@ public class ShareChatService {
             List<String> ids = new ArrayList<>();
             ATTACHMENT_MAPPER.readTree(json).path("figureIds").forEach(n -> ids.add(n.asText()));
             List<Map<String, Object>> list = new ArrayList<>();
-            for (com.shimeta.model.ChatAttachment a : figureService.signForKnowledgeBases(ids, kbIds)) {
+            for (com.shimeta.model.ChatAttachment a : figureService.signForKnowledgeBases(ids, kbIds, keyId)) {
                 Map<String, Object> m = new LinkedHashMap<>();
                 m.put("type", a.type());
                 m.put("figure_id", a.figureId());

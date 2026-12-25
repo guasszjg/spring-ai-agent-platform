@@ -68,6 +68,16 @@ public class KnowledgeFigureController {
         return wrap(() -> service.recognize(id, body, CurrentActor.get()), null);
     }
 
+    public record ChunkFiguresRequest(List<KnowledgeFigureService.ChunkRef> chunks) {
+    }
+
+    /** 召回测试：每条命中分块会带出的图 */
+    @PostMapping("/api/knowledge-bases/{id}/figures/for-chunks")
+    public ResponseEntity<ApiResponse<Map<String, List<ChatAttachment>>>> forChunks(@PathVariable String id,
+                                                                                @RequestBody ChunkFiguresRequest body) {
+        return wrap(() -> service.figuresForChunks(id, body == null ? null : body.chunks(), CurrentActor.get()), null);
+    }
+
     public record SignRequest(List<String> ids) {
     }
 
@@ -78,18 +88,20 @@ public class KnowledgeFigureController {
 
     @GetMapping("/figures/{figureId}")
     public ResponseEntity<byte[]> content(@PathVariable String figureId, @RequestParam(required = false) Long exp,
+                                          @RequestParam(required = false) String k,
                                           @RequestParam(required = false) String sig) {
-        return image(figureId, false, exp, sig);
+        return image(figureId, false, exp, k, sig);
     }
 
     @GetMapping("/figures/{figureId}/thumb")
     public ResponseEntity<byte[]> thumbnail(@PathVariable String figureId, @RequestParam(required = false) Long exp,
+                                            @RequestParam(required = false) String k,
                                             @RequestParam(required = false) String sig) {
-        return image(figureId, true, exp, sig);
+        return image(figureId, true, exp, k, sig);
     }
 
-    private ResponseEntity<byte[]> image(String figureId, boolean thumb, Long exp, String sig) {
-        return service.content(figureId, thumb, exp, sig)
+    private ResponseEntity<byte[]> image(String figureId, boolean thumb, Long exp, String k, String sig) {
+        return service.content(figureId, thumb, exp, k, sig)
                 .map(c -> ResponseEntity.ok()
                         .contentType(MediaType.parseMediaType(c.mimeType()))
                         .cacheControl(CacheControl.maxAge(1, TimeUnit.HOURS).cachePrivate())

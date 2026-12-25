@@ -1314,6 +1314,11 @@ public class KnowledgeBaseService {
             evalSetRepository.deleteByKnowledgeBaseId(kb.getId());
         }
 
+        // 图文知识库：图片记录、关联、识别缓存之外的文件一起删（文件在事务提交后删）
+        if (figureService != null) {
+            figureService.deleteByKnowledgeBase(kb.getId());
+        }
+
         // 3. 删除知识库本体
         knowledgeBaseRepository.delete(kb);
     }

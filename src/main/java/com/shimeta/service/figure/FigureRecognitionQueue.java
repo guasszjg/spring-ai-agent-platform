@@ -60,7 +60,7 @@ public class FigureRecognitionQueue {
                                   KnowledgeDocumentRepository documentRepository,
                                   com.shimeta.storage.ObjectStorageService storage, FigureRecognizers recognizers,
                                   FigureDerivedChunks derived, @Lazy FigurePipeline pipeline, TransactionTemplate tx,
-                                  @Value("${app.figures.match-min-score:0.35}") double minScore,
+                                  @Value("${app.figures.match-min-score:0.25}") double minScore,
                                   @Value("${app.figures.match-min-ratio:1.3}") double minRatio,
                                   @Value("${app.figures.recognize-max-side:1568}") int maxSide,
                                   @Value("${app.figures.recognize-concurrency:1}") int concurrency) {
@@ -184,6 +184,7 @@ public class FigureRecognitionQueue {
         f.setErrorMessage(null);
         figureRepository.save(f);
         applyResult(figureId, chunks);
+        relinkDocument(f.getDocumentId());
     }
 
     private FigureRecognizers.Result cachedOrCall(KnowledgeBase kb, KnowledgeFigure f, FigureRecognizers.Recognizer r,
@@ -239,6 +240,34 @@ public class FigureRecognitionQueue {
      * 沿用旧结果（重建、补识别命中缓存）时也走这里。
      */
     void applyResult(String figureId, List<FigureMatcher.ChunkText> chunks) {
+        applyResult(figureId, chunks, true);
+    }
+
+    /** 本文档已识别出文字的图里反复出现的界面词（导航菜单等） */
+    private java.util.Set<String> chromeTokens(String documentId) {
+        return FigureMatcher.chromeTokens(figureRepository.findByDocumentIdOrderByFigureNoAsc(documentId).stream()
+                .filter(x -> KnowledgeFigure.REC_TEXT.equals(x.getRecognitionStatus()))
+                .map(KnowledgeFigure::getRecognizedText).toList());
+    }
+
+    /**
+     * 一个文档的图都识别完以后，用完整的界面词重新比对一遍（前面识别的图当时看到的界面词还不全）。
+     * 只改关联，不重建派生切片。
+     */
+    void relinkDocument(String documentId) {
+        List<KnowledgeFigure> figures = figureRepository.findByDocumentIdOrderByFigureNoAsc(documentId);
+        if (figures.isEmpty() || figures.stream().anyMatch(x -> KnowledgeFigure.REC_PENDING.equals(x.getRecognitionStatus()))) {
+            return;
+        }
+        List<FigureMatcher.ChunkText> chunks = pipeline.chunkTexts(figures.get(0).getChunkDocumentId());
+        for (KnowledgeFigure x : figures) {
+            if (KnowledgeFigure.REC_TEXT.equals(x.getRecognitionStatus())) {
+                applyResult(x.getId(), chunks, false);
+            }
+        }
+    }
+
+    private void applyResult(String figureId, List<FigureMatcher.ChunkText> chunks, boolean syncDerived) {
         tx.executeWithoutResult(s -> {
             KnowledgeFigure f = figureRepository.findById(figureId).orElse(null);
             if (f == null) {
@@ -251,7 +280,7 @@ public class FigureRecognitionQueue {
                 linkRepository.deleteAutoLinks(figureId);
                 if (KnowledgeFigure.REC_TEXT.equals(f.getRecognitionStatus())) {
                     FigureMatcher.MatchResult m = FigureMatcher.matchRecognized(f.getRecognizedText(), f.getDescription(),
-                            chunks, minScore, minRatio);
+                            chunks, minScore, minRatio, chromeTokens(f.getDocumentId()));
                     if (m.matched()) {
                         String type = FigureRecognizers.OCR.equals(f.getRecognizer()) ? KnowledgeChunkFigure.OCR : KnowledgeChunkFigure.VLM;
                         for (FigureMatcher.Scored sc : m.linked()) {
@@ -265,6 +294,9 @@ public class FigureRecognitionQueue {
                     f.setLinkStatus(KnowledgeFigure.LINK_NO_TEXT);
                 }
                 figureRepository.save(f);
+            }
+            if (!syncDerived) {
+                return;
             }
             KnowledgeBase kb = kbRepository.findById(f.getKnowledgeBaseId()).orElse(null);
             KnowledgeDocument doc = documentRepository.findById(f.getDocumentId()).orElse(null);

@@ -62,6 +62,33 @@ class FigureMatcherTest {
     }
 
     @Test
+    void shortButtonTextDoesNotLink() {
+        List<FigureMatcher.ChunkText> chunks = List.of(chunk("a", 0, "点击保存按钮保存节目"), chunk("b", 4, "上传文件到素材库"), chunk("c", 9, "系统设置"));
+        assertEquals("NO_TEXT", FigureMatcher.matchRecognized("保存", "一个灰色的保存按钮", chunks, 0.25, 1.3).reason());
+        assertEquals("NO_TEXT", FigureMatcher.matchRecognized("", "商场门头照片", chunks, 0.25, 1.3).reason());
+    }
+
+    @Test
+    void chromeTokensAreIgnored() {
+        List<String> texts = List.of(
+                "控制台 素材管理 信息发布 设备管理 新增公司 公司名称 登录名",
+                "控制台 素材管理 信息发布 设备管理 用户名 所属分组 角色类型",
+                "控制台 素材管理 信息发布 设备管理 下载设置 带宽配置",
+                "节目编辑 场景 图层");
+        var chrome = FigureMatcher.chromeTokens(texts);
+        assertTrue(chrome.contains("控制台"));
+        assertTrue(chrome.contains("素材"));
+        assertFalse(chrome.contains("公司名称"));
+        List<FigureMatcher.ChunkText> chunks = List.of(
+                chunk("menu", 0, "左侧菜单：控制台、素材管理、信息发布、设备管理"),
+                chunk("company", 6, "企业管理：新增公司时填写公司名称、登录名和密码"),
+                chunk("x", 12, "播放统计：按设备名称查询"));
+        FigureMatcher.MatchResult m = FigureMatcher.matchRecognized(texts.get(0), null, chunks, 0.25, 1.3, chrome);
+        assertTrue(m.matched());
+        assertEquals("company", m.bestChunkId());
+    }
+
+    @Test
     void adjacentChunksCountAsSamePlace() {
         List<FigureMatcher.ChunkText> chunks = List.of(
                 chunk("a", 0, "以太网设置 静态 IP 子网掩码"),

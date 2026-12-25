@@ -16,6 +16,9 @@ public interface AgentShareLinkRepository extends JpaRepository<AgentShareLink, 
 
     Optional<AgentShareLink> findByCode(String code);
 
+    /** 图文知识库：图片地址绑定的凭证属于哪个分享链接 */
+    Optional<AgentShareLink> findFirstByApiKeyId(String apiKeyId);
+
     List<AgentShareLink> findByAgentIdOrderByCreatedAtDesc(String agentId);
 
     List<AgentShareLink> findByAgentIdIn(Collection<String> agentIds);

@@ -36,7 +36,8 @@ public final class FigureMatcher {
     }
 
     /** 识别结果比对：linked 为空时 reason 说明原因（NO_TEXT / NO_MATCH） */
-    public record MatchResult(List<Scored> linked, String reason, double best, double second) {
+    /** bestChunkId：得分最高的分块（没关联时也给出，便于排查和校准阈值） */
+    public record MatchResult(List<Scored> linked, String reason, double best, double second, String bestChunkId) {
         public boolean matched() {
             return !linked.isEmpty();
         }
@@ -108,8 +109,55 @@ public final class FigureMatcher {
      */
     public static MatchResult matchRecognized(String text, String description, List<ChunkText> chunks,
                                               double minScore, double minRatio) {
+        return matchRecognized(text, description, chunks, minScore, minRatio, Set.of());
+    }
+
+    /** 图中原样文字少于这么多个字（去掉空白和标点）时不关联：单个按钮、图标、空白图只靠描述容易配错 */
+    static final int MIN_TEXT_CHARS = 6;
+
+    /** 同一文档里超过这个比例的图都有的词是界面框架（导航菜单、页头），不参与比对 */
+    public static final double CHROME_RATIO = 0.4;
+
+    /**
+     * 同一文档的识别文字里反复出现的词（软件截图的导航菜单等）：至少 3 张图、并且超过 {@value #CHROME_RATIO} 的图都有。
+     */
+    public static Set<String> chromeTokens(List<String> figureTexts) {
+        if (figureTexts == null || figureTexts.size() < 3) {
+            return Set.of();
+        }
+        Map<String, Integer> df = new HashMap<>();
+        int n = 0;
+        for (String t : figureTexts) {
+            if (t == null || t.isBlank()) {
+                continue;
+            }
+            n++;
+            for (String tok : new HashSet<>(clean(ChineseTokenizer.tokenize(t)))) {
+                df.merge(tok, 1, Integer::sum);
+            }
+        }
+        if (n < 3) {
+            return Set.of();
+        }
+        int limit = Math.max(3, (int) Math.ceil(n * CHROME_RATIO));
+        Set<String> out = new HashSet<>();
+        df.forEach((tok, c) -> {
+            if (c >= limit) {
+                out.add(tok);
+            }
+        });
+        return out;
+    }
+
+    /** @param ignore 不参与比对的词（{@link #chromeTokens}） */
+    public static MatchResult matchRecognized(String text, String description, List<ChunkText> chunks,
+                                              double minScore, double minRatio, Set<String> ignore) {
         if (chunks == null || chunks.isEmpty()) {
-            return new MatchResult(List.of(), "NO_MATCH", 0, 0);
+            return new MatchResult(List.of(), "NO_MATCH", 0, 0, null);
+        }
+        String plain = text == null ? "" : text.replaceAll("[\\s\\p{P}\\p{S}]+", "");
+        if (plain.codePointCount(0, plain.length()) < MIN_TEXT_CHARS) {
+            return new MatchResult(List.of(), "NO_TEXT", 0, 0, null);
         }
         int n = chunks.size();
         List<Set<String>> chunkTokens = new ArrayList<>(n);
@@ -128,13 +176,16 @@ public final class FigureMatcher {
         for (String t : clean(ChineseTokenizer.tokenize(description == null ? "" : description))) {
             query.merge(t, 0.5, Math::max);
         }
+        if (ignore != null && !ignore.isEmpty()) {
+            query.keySet().removeIf(ignore::contains);
+        }
         // 常见词去掉；切片太少时「大多数切片都有」不可靠，不判断
         if (n >= 5) {
             query.keySet().removeIf(t -> df.getOrDefault(t, 0) > n * COMMON_RATIO);
         }
         long strongTokens = query.entrySet().stream().filter(e -> e.getValue() >= 1.0).count();
         if (query.size() < MIN_TOKENS || strongTokens == 0 && text != null && !text.isBlank() && query.size() < MIN_TOKENS * 2) {
-            return new MatchResult(List.of(), "NO_TEXT", 0, 0);
+            return new MatchResult(List.of(), "NO_TEXT", 0, 0, null);
         }
         double total = 0;
         Map<String, Double> idf = new HashMap<>();
@@ -145,7 +196,7 @@ public final class FigureMatcher {
             total += w * e.getValue();
         }
         if (total <= 0) {
-            return new MatchResult(List.of(), "NO_TEXT", 0, 0);
+            return new MatchResult(List.of(), "NO_TEXT", 0, 0, null);
         }
         double[] scores = new double[n];
         for (int i = 0; i < n; i++) {
@@ -172,10 +223,10 @@ public final class FigureMatcher {
             }
         }
         if (bestScore < minScore || second > 0 && bestScore < second * minRatio) {
-            return new MatchResult(List.of(), "NO_MATCH", round(bestScore), round(second));
+            return new MatchResult(List.of(), "NO_MATCH", round(bestScore), round(second), chunks.get(best).id());
         }
         return new MatchResult(List.of(new Scored(chunks.get(best).id(), round(bestScore))), null,
-                round(bestScore), round(second));
+                round(bestScore), round(second), chunks.get(best).id());
     }
 
     static boolean samePlace(ChunkText a, ChunkText b) {

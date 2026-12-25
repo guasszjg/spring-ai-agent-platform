@@ -64,6 +64,15 @@ public class KnowledgeFigureService {
     private final FigureRecognizers recognizers;
     private final FigureDerivedChunks derived;
     private final FigureUrlSigner signer;
+    private com.shimeta.repository.OpenApiKeyRepository keyRepository;
+    private com.shimeta.repository.AgentShareLinkRepository shareLinkRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAccessRepositories(com.shimeta.repository.OpenApiKeyRepository keyRepository,
+                                      com.shimeta.repository.AgentShareLinkRepository shareLinkRepository) {
+        this.keyRepository = keyRepository;
+        this.shareLinkRepository = shareLinkRepository;
+    }
 
     public KnowledgeFigureService(KnowledgeBaseRepository kbRepository, KnowledgeDocumentRepository documentRepository,
                                   KnowledgeFigureRepository figureRepository, KnowledgeChunkFigureRepository linkRepository,
@@ -530,6 +539,61 @@ public class KnowledgeFigureService {
         return out;
     }
 
+    /** 召回测试里的一条命中：chunkId、父块 ID，图片切片还带 figureId */
+    public record ChunkRef(String chunkId, String parentChunkId, String figureId) {
+    }
+
+    /** 召回测试：每条命中分块各自会带出哪些图（和回答选图的规则一样，每条最多 3 张）。chunkId → 图片 */
+    @Transactional(readOnly = true)
+    public Map<String, List<ChatAttachment>> figuresForChunks(String kbId, List<ChunkRef> refs, CurrentActor actor) {
+        KnowledgeBase kb = requireView(kbId, actor);
+        Map<String, List<ChatAttachment>> out = new LinkedHashMap<>();
+        if (!kb.textImageMode() || refs == null) {
+            return out;
+        }
+        for (ChunkRef r : refs.stream().limit(50).toList()) {
+            if (r == null || r.chunkId() == null) {
+                continue;
+            }
+            Map<String, Object> meta = new HashMap<>();
+            if (r.figureId() != null && !r.figureId().isBlank()) {
+                meta.put("figureId", r.figureId());
+            }
+            RetrievedChunk c = RetrievedChunk.builder().chunkId(r.chunkId()).parentChunkId(r.parentChunkId())
+                    .content("").metadata(meta).build();
+            List<ChatAttachment> list = attachmentsFor(List.of(c), null, MAX_ANSWER_FIGURES).stream()
+                    .filter(a -> kbId.equals(a.knowledgeBaseId())).toList();
+            if (!list.isEmpty()) {
+                out.put(r.chunkId(), list);
+            }
+        }
+        return out;
+    }
+
+    /** 删除知识库：图片记录和关联在本事务里删，文件在提交后删 */
+    @Transactional
+    public void deleteByKnowledgeBase(String kbId) {
+        List<KnowledgeFigure> figures = figureRepository.findByKnowledgeBaseId(kbId);
+        if (figures.isEmpty()) {
+            return;
+        }
+        List<String> ids = figures.stream().map(KnowledgeFigure::getId).toList();
+        linkRepository.deleteByFigureIdIn(ids);
+        figureRepository.deleteAllById(ids);
+        Runnable files = () -> figures.forEach(pipeline::deleteFiles);
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            pipeline.runAsync(files);
+                        }
+                    });
+        } else {
+            pipeline.runAsync(files);
+        }
+    }
+
     // ==================== 回答配图 ====================
 
     private static int relationRank(String type) {
@@ -636,11 +700,21 @@ public class KnowledgeFigureService {
         return out;
     }
 
+    /** 开放接口 / 分享链接 / IM 调用时，图片地址绑定本次调用的凭证 */
+    private static String currentKeyId() {
+        var ctx = com.shimeta.security.OpenApiContext.get();
+        return ctx == null || ctx.getKey() == null ? null : ctx.getKey().getId();
+    }
+
     private ChatAttachment attachment(KnowledgeFigure f, KnowledgeDocument doc, String relation) {
+        return attachment(f, doc, relation, currentKeyId());
+    }
+
+    private ChatAttachment attachment(KnowledgeFigure f, KnowledgeDocument doc, String relation, String keyId) {
         return new ChatAttachment(ChatAttachment.KNOWLEDGE_FIGURE, f.getId(), f.getKnowledgeBaseId(), f.getDocumentId(),
                 doc == null ? null : doc.getName(), f.getPageIndex() == null ? null : f.getPageIndex() + 1,
-                f.getSectionTitle(), f.getCaption(), relation, signer.contentUrl(f.getId()),
-                f.getThumbnailKey() == null ? signer.contentUrl(f.getId()) : signer.thumbnailUrl(f.getId()),
+                f.getSectionTitle(), f.getCaption(), relation, signer.contentUrl(f.getId(), keyId),
+                f.getThumbnailKey() == null ? signer.contentUrl(f.getId(), keyId) : signer.thumbnailUrl(f.getId(), keyId),
                 f.getWidth(), f.getHeight());
     }
 
@@ -672,7 +746,8 @@ public class KnowledgeFigureService {
 
     /** 分享链接 / 开放接口的历史会话：只签智能体当前关联的知识库里的图 */
     @Transactional(readOnly = true)
-    public List<ChatAttachment> signForKnowledgeBases(List<String> figureIds, java.util.Collection<String> knowledgeBaseIds) {
+    public List<ChatAttachment> signForKnowledgeBases(List<String> figureIds, java.util.Collection<String> knowledgeBaseIds,
+                                                      String keyId) {
         if (figureIds == null || figureIds.isEmpty() || knowledgeBaseIds == null || knowledgeBaseIds.isEmpty()) {
             return List.of();
         }
@@ -684,7 +759,7 @@ public class KnowledgeFigureService {
             }
             boolean image = kbRepository.findById(f.getKnowledgeBaseId()).map(KnowledgeBase::textImageMode).orElse(false);
             if (image) {
-                out.add(attachment(f, documentRepository.findById(f.getDocumentId()).orElse(null), null));
+                out.add(attachment(f, documentRepository.findById(f.getDocumentId()).orElse(null), null, keyId));
             }
         }
         return out;
@@ -697,8 +772,8 @@ public class KnowledgeFigureService {
 
     /** 签名有效、图片启用、知识库仍是图文模式才返回 */
     @Transactional(readOnly = true)
-    public Optional<FigureContent> content(String figureId, boolean thumbnail, Long exp, String sig) {
-        if (!signer.verify(figureId, exp, sig)) {
+    public Optional<FigureContent> content(String figureId, boolean thumbnail, Long exp, String keyId, String sig) {
+        if (!signer.verify(figureId, exp, keyId, sig) || keyId != null && !keyId.isBlank() && !keyUsable(keyId)) {
             return Optional.empty();
         }
         KnowledgeFigure f = figureRepository.findById(figureId).orElse(null);
@@ -717,6 +792,28 @@ public class KnowledgeFigureService {
             log.debug("读取图片失败 {}: {}", key, e.getMessage());
             return Optional.empty();
         }
+    }
+
+    /** 凭证还能用：没吊销、没过期；分享链接的凭证还要链接是启用状态（停用、重置、删除后图片立即打不开） */
+    boolean keyUsable(String keyId) {
+        if (keyRepository == null) {
+            return true;
+        }
+        var key = keyRepository.findById(keyId).orElse(null);
+        if (key == null) {
+            return false;
+        }
+        java.time.LocalDateTime now = java.time.LocalDateTime.now();
+        boolean active = "ACTIVE".equalsIgnoreCase(key.getStatus()) && key.getRevokedAt() == null
+                || key.getGraceExpiresAt() != null && key.getGraceExpiresAt().isAfter(now);
+        if (!active || key.getExpiresAt() != null && key.getExpiresAt().isBefore(now)) {
+            return false;
+        }
+        if (shareLinkRepository != null && com.shimeta.service.OpenApiKeyService.MANAGED_BY_SHARE_LINK.equals(key.getManagedBy())) {
+            return shareLinkRepository.findFirstByApiKeyId(keyId)
+                    .map(l -> com.shimeta.model.AgentShareLink.STATUS_ACTIVE.equals(l.getStatus())).orElse(false);
+        }
+        return true;
     }
 
     private static String blankToNull(String s) {

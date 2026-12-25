@@ -34,30 +34,55 @@ public class FigureUrlSigner {
     }
 
     public String contentUrl(String figureId) {
-        return url(figureId, false);
+        return url(figureId, false, null);
     }
 
     public String thumbnailUrl(String figureId) {
-        return url(figureId, true);
+        return url(figureId, true, null);
     }
 
-    private String url(String figureId, boolean thumb) {
+    /**
+     * @param keyId 开放接口 / 分享链接 / IM 机器人的凭证 ID：地址绑定这个凭证，凭证吊销、分享链接停用或重置后
+     *              图片立即打不开；为空时只看有效期（管理端）
+     */
+    public String contentUrl(String figureId, String keyId) {
+        return url(figureId, false, keyId);
+    }
+
+    public String thumbnailUrl(String figureId, String keyId) {
+        return url(figureId, true, keyId);
+    }
+
+    private String url(String figureId, boolean thumb, String keyId) {
         long exp = System.currentTimeMillis() / 1000 + ttlSeconds;
-        return "/figures/" + figureId + (thumb ? "/thumb" : "") + "?exp=" + exp + "&sig=" + sign(figureId, exp);
+        String k = keyId == null || keyId.isBlank() ? null : keyId;
+        return "/figures/" + figureId + (thumb ? "/thumb" : "") + "?exp=" + exp
+                + (k == null ? "" : "&k=" + java.net.URLEncoder.encode(k, StandardCharsets.UTF_8))
+                + "&sig=" + sign(figureId, exp, k);
     }
 
     public boolean verify(String figureId, Long exp, String sig) {
+        return verify(figureId, exp, null, sig);
+    }
+
+    public boolean verify(String figureId, Long exp, String keyId, String sig) {
         if (figureId == null || exp == null || sig == null || exp < System.currentTimeMillis() / 1000) {
             return false;
         }
-        return MessageDigest.isEqual(sign(figureId, exp).getBytes(StandardCharsets.UTF_8), sig.getBytes(StandardCharsets.UTF_8));
+        String k = keyId == null || keyId.isBlank() ? null : keyId;
+        return MessageDigest.isEqual(sign(figureId, exp, k).getBytes(StandardCharsets.UTF_8), sig.getBytes(StandardCharsets.UTF_8));
     }
 
     String sign(String figureId, long exp) {
+        return sign(figureId, exp, null);
+    }
+
+    String sign(String figureId, long exp, String keyId) {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(secret, "HmacSHA256"));
-            byte[] h = mac.doFinal((figureId + "|" + exp).getBytes(StandardCharsets.UTF_8));
+            String payload = figureId + "|" + exp + (keyId == null ? "" : "|" + keyId);
+            byte[] h = mac.doFinal(payload.getBytes(StandardCharsets.UTF_8));
             return Base64.getUrlEncoder().withoutPadding().encodeToString(h).substring(0, 32);
         } catch (Exception e) {
             throw new IllegalStateException(e);
