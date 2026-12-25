@@ -69,6 +69,21 @@ class FigureMatcherTest {
     }
 
     @Test
+    void nearPageLowersTheFloorButStillNeedsAClearWinner() {
+        List<FigureMatcher.ChunkText> chunks = new java.util.ArrayList<>();
+        chunks.add(new FigureMatcher.ChunkText("login", null, 0, "系统登录：打开浏览器输入服务器地址，填写用户名和密码后点击登录", 3));
+        for (int i = 1; i <= 8; i++) {
+            chunks.add(new FigureMatcher.ChunkText("x" + i, null, i * 3, "节目列表 第 " + i + " 部分 播放 设备 素材 欢迎 使用 数字 标牌 功能说明", 10 + i));
+        }
+        String text = "ShiMeta 数字标牌 欢迎登录 登录名 密码 请输入登录密码 登录 版权所有 技术支持 帮助中心 关于我们";
+        FigureMatcher.MatchResult far = FigureMatcher.matchRecognized(text, null, chunks, 0.9, 1.2, java.util.Set.of(), 30);
+        FigureMatcher.MatchResult near = FigureMatcher.matchRecognized(text, null, chunks, 0.9, 1.2, java.util.Set.of(), 3);
+        assertFalse(far.matched());
+        assertTrue(near.matched());
+        assertEquals("login", near.bestChunkId());
+    }
+
+    @Test
     void shortToastTextDoesNotLink() {
         List<FigureMatcher.ChunkText> chunks = List.of(chunk("a", 0, "其他 pc 登录后台进行导入节目操作时，出现导入不成功"),
                 chunk("b", 4, "U 盘导入节目使用说明"), chunk("c", 9, "系统设置"));

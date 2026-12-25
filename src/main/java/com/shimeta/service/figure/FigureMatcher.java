@@ -29,8 +29,18 @@ public final class FigureMatcher {
     }
 
     /** 本文档的一个切片：比对用 上下文标题 + 正文 */
-    public record ChunkText(String id, String parentId, int index, String text) {
+    /** pageIndex：分块开头在 PDF 的第几页（0 起），Word 或找不到时为空 */
+    public record ChunkText(String id, String parentId, int index, String text, Integer pageIndex) {
+        public ChunkText(String id, String parentId, int index, String text) {
+            this(id, parentId, index, text, null);
+        }
     }
+
+    /**
+     * 第一名分块就在图片所在页或上一页时（截图一般紧跟在说明文字后面），放宽最低分：位置只作为佐证，
+     * 仍要求文字比对第一名明显高于第二名。按两本手册 80 张图核对：关联 30 → 35 张，配错仍是 1 张。
+     */
+    public static final double NEAR_PAGE_MIN_SCORE = 0.1;
 
     public record Scored(String chunkId, double score) {
     }
@@ -160,6 +170,12 @@ public final class FigureMatcher {
     /** @param ignore 不参与比对的词（{@link #chromeTokens}） */
     public static MatchResult matchRecognized(String text, String description, List<ChunkText> chunks,
                                               double minScore, double minRatio, Set<String> ignore) {
+        return matchRecognized(text, description, chunks, minScore, minRatio, ignore, null);
+    }
+
+    /** @param figurePage 图片在 PDF 的第几页（0 起）；为空时不用位置佐证 */
+    public static MatchResult matchRecognized(String text, String description, List<ChunkText> chunks,
+                                              double minScore, double minRatio, Set<String> ignore, Integer figurePage) {
         if (chunks == null || chunks.isEmpty()) {
             return new MatchResult(List.of(), "NO_MATCH", 0, 0, null);
         }
@@ -230,7 +246,10 @@ public final class FigureMatcher {
                 second = Math.max(second, scores[i]);
             }
         }
-        if (bestScore < minScore || second > 0 && bestScore < second * minRatio) {
+        Integer bestPage = chunks.get(best).pageIndex();
+        boolean nearPage = figurePage != null && bestPage != null && bestPage <= figurePage && bestPage >= figurePage - 1;
+        double floor = nearPage ? Math.min(minScore, NEAR_PAGE_MIN_SCORE) : minScore;
+        if (bestScore < floor || second > 0 && bestScore < second * minRatio) {
             return new MatchResult(List.of(), "NO_MATCH", round(bestScore), round(second), chunks.get(best).id());
         }
         return new MatchResult(List.of(new Scored(chunks.get(best).id(), round(bestScore))), null,

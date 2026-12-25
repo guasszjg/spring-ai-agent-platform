@@ -108,14 +108,67 @@ public class FigurePipeline {
         if (chunkDocumentId == null) {
             return out;
         }
-        for (var row : chunkRepository.findRowsByDocumentId(chunkDocumentId)) {
+        var rows = chunkRepository.findRowsByDocumentId(chunkDocumentId);
+        Map<String, Integer> pages = chunkPages(chunkDocumentId, rows);
+        for (var row : rows) {
             if (Boolean.FALSE.equals(row.getEnabled())) {
                 continue;
             }
             out.add(new FigureMatcher.ChunkText(row.getId(), row.getParentChunkId(),
                     row.getChunkIndex() == null ? 0 : row.getChunkIndex(),
-                    DocumentChunker.indexText(row.getContextTitle(), row.getContent())));
+                    DocumentChunker.indexText(row.getContextTitle(), row.getContent()), pages.get(row.getId())));
         }
+        return out;
+    }
+
+    /** 分块开头在 PDF 哪一页（0 起）：只做关联时的位置佐证。按文档缓存，分块变了（重建）就重算 */
+    private final Map<String, Map<String, Integer>> pageCache = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private Map<String, Integer> chunkPages(String chunkDocumentId, List<KnowledgeDocumentChunkRepository.ChunkRow> rows) {
+        Map<String, Integer> cached = pageCache.get(chunkDocumentId);
+        if (cached != null && (rows.isEmpty() || cached.containsKey(rows.get(0).getId()) || cached.isEmpty())) {
+            return cached;
+        }
+        Map<String, Integer> out = new HashMap<>();
+        try {
+            KnowledgeDocument doc = documentRepository.findByExternalDocId(chunkDocumentId).orElse(null);
+            if (doc != null && doc.getName() != null && doc.getName().toLowerCase().endsWith(".pdf")
+                    && doc.getObjectKey() != null && storage.exists(doc.getObjectKey())) {
+                byte[] bytes;
+                try (InputStream in = storage.getObject(doc.getObjectKey())) {
+                    bytes = in.readAllBytes();
+                }
+                List<String> pageTexts = new ArrayList<>();
+                try (var pdf = org.apache.pdfbox.Loader.loadPDF(bytes)) {
+                    var stripper = new org.apache.pdfbox.text.PDFTextStripper();
+                    stripper.setSortByPosition(true);
+                    for (int pg = 1; pg <= pdf.getNumberOfPages(); pg++) {
+                        stripper.setStartPage(pg);
+                        stripper.setEndPage(pg);
+                        pageTexts.add(stripper.getText(pdf).replaceAll("\\s+", ""));
+                    }
+                }
+                for (var row : rows) {
+                    String key = row.getContent() == null ? "" : row.getContent().replaceAll("\\s+", "").replaceAll("^#+", "");
+                    key = key.length() > 20 ? key.substring(0, 20) : key;
+                    if (key.length() < 6) {
+                        continue;
+                    }
+                    for (int pg = 0; pg < pageTexts.size(); pg++) {
+                        if (pageTexts.get(pg).contains(key)) {
+                            out.put(row.getId(), pg);
+                            break;
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.debug("计算分块页码失败 doc={}: {}", chunkDocumentId, e.getMessage());
+        }
+        if (pageCache.size() > 50) {
+            pageCache.clear();
+        }
+        pageCache.put(chunkDocumentId, out);
         return out;
     }
 
@@ -189,6 +242,7 @@ public class FigurePipeline {
             created.add(f);
         }
 
+        pageCache.remove(doc.getExternalDocId());
         List<FigureMatcher.ChunkText> chunks = chunkTexts(doc.getExternalDocId());
         boolean recognizerAvailable = recognizers.plan(kb).available();
         List<String> toRecognize = new ArrayList<>();

@@ -280,7 +280,7 @@ public class FigureRecognitionQueue {
                 linkRepository.deleteAutoLinks(figureId);
                 if (KnowledgeFigure.REC_TEXT.equals(f.getRecognitionStatus())) {
                     FigureMatcher.MatchResult m = FigureMatcher.matchRecognized(f.getRecognizedText(), f.getDescription(),
-                            chunks, minScore, minRatio, chromeTokens(f.getDocumentId()));
+                            chunks, minScore, minRatio, chromeTokens(f.getDocumentId()), f.getPageIndex());
                     if (m.matched()) {
                         String type = FigureRecognizers.OCR.equals(f.getRecognizer()) ? KnowledgeChunkFigure.OCR : KnowledgeChunkFigure.VLM;
                         for (FigureMatcher.Scored sc : m.linked()) {
