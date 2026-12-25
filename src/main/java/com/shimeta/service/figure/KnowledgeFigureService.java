@@ -534,9 +534,20 @@ public class KnowledgeFigureService {
                 new org.springframework.transaction.support.TransactionSynchronization() {
                     @Override
                     public void afterCommit() {
+                        // 提交之后不能再在这个线程里写库（还挂着已提交的事务），都交给后台线程
                         queue.enqueue(queueIds);
-                        for (KnowledgeFigure f : reuseList) {
-                            queue.applyResult(f.getId(), pipeline.chunkTexts(f.getChunkDocumentId()));
+                        if (!reuseList.isEmpty()) {
+                            pipeline.runAsync(() -> {
+                                Map<String, List<FigureMatcher.ChunkText>> chunksByDoc = new HashMap<>();
+                                Set<String> docs = new LinkedHashSet<>();
+                                for (KnowledgeFigure f : reuseList) {
+                                    var chunks = chunksByDoc.computeIfAbsent(String.valueOf(f.getChunkDocumentId()),
+                                            k -> pipeline.chunkTexts(f.getChunkDocumentId()));
+                                    queue.applyResult(f.getId(), chunks);
+                                    docs.add(f.getDocumentId());
+                                }
+                                docs.forEach(queue::relinkDocument);
+                            });
                         }
                         for (KnowledgeDocument d : toExtract) {
                             pipeline.submit(kbId, d.getId());
