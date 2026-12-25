@@ -87,6 +87,15 @@ class FigureMatcherTest {
         assertFalse(q.contains("如何"));
         assertFalse(KnowledgeFigureService.relevantToQuery(toast, q));
         assertTrue(KnowledgeFigureService.relevantToQuery(login, q));
+        // 导航栏里的「授权管理」不算：设备预警截图和「如何授权服务器」不相关
+        com.shimeta.model.KnowledgeFigure alarm = new com.shimeta.model.KnowledgeFigure();
+        alarm.setRecognizedText("控制台 素材管理 授权管理 运维管理 设备预警 CPU占用率 内存使用率 检测间隔");
+        com.shimeta.model.KnowledgeFigure server = new com.shimeta.model.KnowledgeFigure();
+        server.setRecognizedText("控制台 素材管理 授权管理 服务器授权管理 授权申请 授权导入");
+        var q2 = KnowledgeFigureService.queryTokens("如何授权服务器？");
+        var chrome = java.util.Set.of("控制台", "素材", "管理", "授权");
+        assertFalse(KnowledgeFigureService.relevantToQuery(alarm, q2, chrome));
+        assertTrue(KnowledgeFigureService.relevantToQuery(server, q2, chrome));
         // 问题里没有实词（「请问如何？」）时不过滤
         assertTrue(KnowledgeFigureService.relevantToQuery(toast, KnowledgeFigureService.queryTokens("请问如何？")));
     }

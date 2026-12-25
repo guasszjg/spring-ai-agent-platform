@@ -655,6 +655,16 @@ public class KnowledgeFigureService {
 
     /** 图和问题至少有一个实词相同（看图注、章节、图中文字和描述）；问题里没有实词时不判断 */
     static boolean relevantToQuery(KnowledgeFigure f, Set<String> queryTokens) {
+        return relevantToQuery(f, queryTokens, Set.of());
+    }
+
+    /**
+     * 判断相关时不看界面框架词：截图左侧导航栏里的「授权管理」不能让「设备预警」截图和「如何授权服务器」算相关。
+     * 这里的界面词比关联时更宽（同一文档 15% 以上的截图都有），只用来过滤回答配图，不影响关联。
+     */
+    static final double RELEVANCE_CHROME_RATIO = 0.15;
+
+    static boolean relevantToQuery(KnowledgeFigure f, Set<String> queryTokens, Set<String> chrome) {
         if (queryTokens.isEmpty()) {
             return true;
         }
@@ -664,6 +674,10 @@ public class KnowledgeFigureService {
             return false;
         }
         Set<String> figureTokens = new HashSet<>(FigureMatcher.clean(com.shimeta.rag.pipeline.ChineseTokenizer.tokenize(text)));
+        // 图注、章节里的词是人写的，不算界面词
+        Set<String> trusted = new HashSet<>(FigureMatcher.clean(com.shimeta.rag.pipeline.ChineseTokenizer.tokenize(
+                java.util.Objects.toString(f.getCaption(), "") + " " + java.util.Objects.toString(f.getSectionTitle(), ""))));
+        figureTokens.removeIf(t -> chrome.contains(t) && !trusted.contains(t));
         return queryTokens.stream().anyMatch(figureTokens::contains);
     }
 
@@ -763,12 +777,14 @@ public class KnowledgeFigureService {
         Map<String, Optional<KnowledgeDocument>> docs = new HashMap<>();
         List<ChatAttachment> out = new ArrayList<>();
         Set<String> used = new HashSet<>();
+        Map<String, Set<String>> chromeByDoc = new HashMap<>();
         for (String[] o : ordered) {
             if (out.size() >= max || !used.add(o[0])) {
                 continue;
             }
             KnowledgeFigure f = figures.get(o[0]);
-            if (f == null || Boolean.FALSE.equals(f.getEnabled()) || !relevantToQuery(f, qTokens)) {
+            if (f == null || Boolean.FALSE.equals(f.getEnabled())
+                    || !relevantToQuery(f, qTokens, qTokens.isEmpty() ? Set.of() : chromeByDoc.computeIfAbsent(f.getDocumentId(), this::relevanceChrome))) {
                 continue;
             }
             KnowledgeBase kb = kbs.computeIfAbsent(f.getKnowledgeBaseId(), kbRepository::findById).orElse(null);
@@ -780,6 +796,13 @@ public class KnowledgeFigureService {
             out.add(attachment(f, doc, relation));
         }
         return out;
+    }
+
+    /** 文档截图里反复出现的界面词（只用于判断回答配图是否和问题相关） */
+    private Set<String> relevanceChrome(String documentId) {
+        return FigureMatcher.chromeTokens(figureRepository.findByDocumentIdOrderByFigureNoAsc(documentId).stream()
+                .filter(x -> KnowledgeFigure.REC_TEXT.equals(x.getRecognitionStatus()))
+                .map(KnowledgeFigure::getRecognizedText).toList(), RELEVANCE_CHROME_RATIO, 4);
     }
 
     /** 开放接口 / 分享链接 / IM 调用时，图片地址绑定本次调用的凭证 */

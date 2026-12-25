@@ -125,6 +125,11 @@ public final class FigureMatcher {
      * 同一文档的识别文字里反复出现的词（软件截图的导航菜单等）：至少 3 张图、并且超过 {@value #CHROME_RATIO} 的图都有。
      */
     public static Set<String> chromeTokens(List<String> figureTexts) {
+        return chromeTokens(figureTexts, CHROME_RATIO, 3);
+    }
+
+    /** @param ratio 超过这个比例的图都有；@param minCount 且至少这么多张图都有 */
+    public static Set<String> chromeTokens(List<String> figureTexts, double ratio, int minCount) {
         if (figureTexts == null || figureTexts.size() < 3) {
             return Set.of();
         }
@@ -142,7 +147,7 @@ public final class FigureMatcher {
         if (n < 3) {
             return Set.of();
         }
-        int limit = Math.max(3, (int) Math.ceil(n * CHROME_RATIO));
+        int limit = Math.max(minCount, (int) Math.ceil(n * ratio));
         Set<String> out = new HashSet<>();
         df.forEach((tok, c) -> {
             if (c >= limit) {
