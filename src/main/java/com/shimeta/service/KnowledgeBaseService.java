@@ -2460,6 +2460,71 @@ public class KnowledgeBaseService {
         return 0;
     }
 
+    private com.shimeta.repository.KnowledgeGraphTripletRepository graphTripletRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setGraphTripletRepository(com.shimeta.repository.KnowledgeGraphTripletRepository graphTripletRepository) {
+        this.graphTripletRepository = graphTripletRepository;
+    }
+
+    private com.shimeta.repository.KnowledgeDocumentChunkRepository graphChunkRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setGraphChunkRepository(com.shimeta.repository.KnowledgeDocumentChunkRepository graphChunkRepository) {
+        this.graphChunkRepository = graphChunkRepository;
+    }
+
+    /**
+     * 知识图谱三元组分页（可按实体或关系搜索）。图谱可能有几万条，一次全部返回会让浏览器卡死。
+     * 同时返回实体数和三元组总数，附上来源分块的前 120 字。
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Object> getKnowledgeGraphPage(String kbId, String keyword, int page, int size, CurrentActor actor) {
+        KnowledgeBase kb = knowledgeBaseRepository.findById(kbId).orElseThrow(() -> new IllegalArgumentException("知识库不存在"));
+        if (actor == null || !resourceAuthorizationService.canViewKnowledgeBase(actor, kb)) {
+            throw new IllegalStateException("权限不足：您无权查看该知识库");
+        }
+        int p = Math.max(1, page);
+        int s = Math.max(1, Math.min(100, size));
+        Map<String, Object> v = new LinkedHashMap<>();
+        if (graphTripletRepository == null) {
+            v.put("records", List.of());
+            v.put("total", 0);
+            v.put("totalTriplets", 0);
+            v.put("entityCount", 0);
+            return v;
+        }
+        String kw = keyword == null || keyword.isBlank() ? "%" : "%" + keyword.strip().toLowerCase(java.util.Locale.ROOT) + "%";
+        org.springframework.data.domain.Page<com.shimeta.model.KnowledgeGraphTriplet> rows =
+                graphTripletRepository.pageByKeyword(kbId, kw, org.springframework.data.domain.PageRequest.of(p - 1, s));
+        Map<String, String> chunkText = new HashMap<>();
+        List<String> chunkIds = rows.getContent().stream().map(com.shimeta.model.KnowledgeGraphTriplet::getSourceChunkId)
+                .filter(java.util.Objects::nonNull).distinct().toList();
+        if (!chunkIds.isEmpty() && graphChunkRepository != null) {
+            for (com.shimeta.model.KnowledgeDocumentChunk c : graphChunkRepository.findAllById(chunkIds)) {
+                String t = c.getContent() == null ? "" : c.getContent().replaceAll("\\s+", " ").strip();
+                chunkText.put(c.getId(), t.length() > 120 ? t.substring(0, 120) + "…" : t);
+            }
+        }
+        List<Map<String, Object>> records = new ArrayList<>();
+        for (com.shimeta.model.KnowledgeGraphTriplet t : rows.getContent()) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("source", t.getSourceEntity());
+            m.put("predicate", t.getRelation());
+            m.put("target", t.getTargetEntity());
+            m.put("weight", t.getWeight());
+            m.put("sourceChunk", t.getSourceChunkId() == null ? null : chunkText.get(t.getSourceChunkId()));
+            records.add(m);
+        }
+        v.put("records", records);
+        v.put("total", rows.getTotalElements());
+        v.put("page", p);
+        v.put("size", s);
+        v.put("totalTriplets", graphTripletRepository.countByKnowledgeBaseId(kbId));
+        v.put("entityCount", graphTripletRepository.countEntities(kbId));
+        return v;
+    }
+
     @Transactional(readOnly = true)
     public GraphRagService.KnowledgeGraphData getKnowledgeGraph(String kbId) {
         if (graphRagService == null) {

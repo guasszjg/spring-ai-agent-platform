@@ -425,6 +425,21 @@ public class KnowledgeBaseController {
         }
     }
 
+    /** 图谱三元组分页（可搜索）；一次全部返回会让浏览器卡死 */
+    @GetMapping("/{id}/graph/triplets")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> getKnowledgeGraphPage(@PathVariable String id,
+                                                                              @RequestParam(required = false) String keyword,
+                                                                              @RequestParam(defaultValue = "1") int page,
+                                                                              @RequestParam(defaultValue = "20") int size) {
+        try {
+            return ResponseEntity.ok(ApiResponse.ok(knowledgeBaseService.getKnowledgeGraphPage(id, keyword, page, size, CurrentActor.get())));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(e.getMessage()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
+        }
+    }
+
     @GetMapping("/{id}/graph")
     public ResponseEntity<ApiResponse<GraphRagService.KnowledgeGraphData>> getKnowledgeGraph(@PathVariable String id) {
         try {
