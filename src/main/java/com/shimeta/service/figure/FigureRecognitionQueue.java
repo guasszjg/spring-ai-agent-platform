@@ -60,8 +60,8 @@ public class FigureRecognitionQueue {
                                   KnowledgeDocumentRepository documentRepository,
                                   com.shimeta.storage.ObjectStorageService storage, FigureRecognizers recognizers,
                                   FigureDerivedChunks derived, @Lazy FigurePipeline pipeline, TransactionTemplate tx,
-                                  @Value("${app.figures.match-min-score:0.25}") double minScore,
-                                  @Value("${app.figures.match-min-ratio:1.3}") double minRatio,
+                                  @Value("${app.figures.match-min-score:0.2}") double minScore,
+                                  @Value("${app.figures.match-min-ratio:1.2}") double minRatio,
                                   @Value("${app.figures.recognize-max-side:1568}") int maxSide,
                                   @Value("${app.figures.recognize-concurrency:1}") int concurrency) {
         this.figureRepository = figureRepository;

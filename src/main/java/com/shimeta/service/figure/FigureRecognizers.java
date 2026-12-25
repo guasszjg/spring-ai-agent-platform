@@ -185,8 +185,20 @@ public class FigureRecognizers {
         } catch (IllegalStateException e) {
             throw e;
         } catch (Exception e) {
+            // 小模型常把图里的引号原样写进字符串（"预览"&"设置"），JSON 不合法：按字段位置宽松取值
+            java.util.regex.Matcher m = LOOSE_JSON.matcher(s.substring(start, end + 1));
+            if (m.find()) {
+                return new Result(cap(unescape(m.group(1)).strip(), 2000), cap(unescape(m.group(2)).strip(), 300), 0);
+            }
             throw new IllegalStateException("模型返回的 JSON 无法解析");
         }
+    }
+
+    private static final java.util.regex.Pattern LOOSE_JSON = java.util.regex.Pattern.compile(
+            "\\{\\s*\"text\"\\s*:\\s*\"(.*)\"\\s*,\\s*\"description\"\\s*:\\s*\"(.*)\"\\s*}", java.util.regex.Pattern.DOTALL);
+
+    private static String unescape(String s) {
+        return s.replace("\\n", "\n").replace("\\\"", "\"").replace("\\\\", "\\");
     }
 
     private static String cap(String s, int max) {

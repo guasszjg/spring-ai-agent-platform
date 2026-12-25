@@ -24,6 +24,13 @@ class FigureRecognizersTest {
     }
 
     @Test
+    void unescapedQuotesAreReadLoosely() {
+        FigureRecognizers.Result res = r.parseVlm("```json\n{ \"text\": \"预览&设置\", \"description\": \"包含中文“预览”、英文符号\"&\"以及中文“设置”的文本界面。\" }\n```");
+        assertEquals("预览&设置", res.text());
+        assertEquals("包含中文“预览”、英文符号\"&\"以及中文“设置”的文本界面。", res.description());
+    }
+
+    @Test
     void notJsonIsFailure() {
         assertThrows(IllegalStateException.class, () -> r.parseVlm("图里写着 E102"));
         assertThrows(IllegalStateException.class, () -> r.parseVlm("{\"foo\": 1}"));
