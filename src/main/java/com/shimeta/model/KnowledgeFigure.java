@@ -35,6 +35,8 @@ public class KnowledgeFigure {
     public static final String LINK_NO_MATCH = "NO_MATCH";
     public static final String LINK_SKIPPED_LIMIT = "SKIPPED_LIMIT";
     public static final String LINK_FAILED = "FAILED";
+    /** 管理员取消了全部关联：以后不再自动关联 */
+    public static final String LINK_MANUAL_NONE = "MANUAL_NONE";
 
     @Id
     @Column(length = 64)

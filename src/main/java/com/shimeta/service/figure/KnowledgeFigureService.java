@@ -430,6 +430,56 @@ public class KnowledgeFigureService {
     }
 
     /**
+     * 取消一张图和一个分块的关联（图注、识别、手动关联都可以取消）。取消后这张图改由人工管理：
+     * 剩下的关联都记为手动，以后补处理、重新比对都不会再自动关联回来。
+     */
+    @Transactional
+    public Map<String, Object> unlink(String kbId, String figureId, String chunkId, CurrentActor actor) {
+        requireManage(kbId, actor);
+        KnowledgeFigure f = figureRepository.findById(figureId)
+                .filter(x -> kbId.equals(x.getKnowledgeBaseId()))
+                .orElseThrow(() -> new IllegalArgumentException("图片不存在"));
+        List<KnowledgeChunkFigure> links = linkRepository.findByFigureIdIn(List.of(figureId));
+        int left = 0;
+        for (KnowledgeChunkFigure l : links) {
+            if (l.getChunkId().equals(chunkId)) {
+                linkRepository.delete(l);
+            } else {
+                l.setRelationType(KnowledgeChunkFigure.MANUAL);
+                linkRepository.save(l);
+                left++;
+            }
+        }
+        f.setLinkStatus(left > 0 ? KnowledgeFigure.LINK_LINKED : KnowledgeFigure.LINK_MANUAL_NONE);
+        figureRepository.save(f);
+        return Map.of("id", f.getId(), "linkStatus", f.getLinkStatus(), "links", left);
+    }
+
+    /** 把一张图手动关联到本文档的一个分块（已关联时改为手动） */
+    @Transactional
+    public Map<String, Object> link(String kbId, String figureId, String chunkId, CurrentActor actor) {
+        requireManage(kbId, actor);
+        KnowledgeFigure f = figureRepository.findById(figureId)
+                .filter(x -> kbId.equals(x.getKnowledgeBaseId()))
+                .orElseThrow(() -> new IllegalArgumentException("图片不存在"));
+        boolean inDoc = pipeline.chunkTexts(f.getChunkDocumentId()).stream().anyMatch(c -> c.id().equals(chunkId));
+        if (!inDoc) {
+            throw new IllegalArgumentException("只能关联到同一文档里已启用的分块");
+        }
+        KnowledgeChunkFigure existing = linkRepository.findByFigureIdIn(List.of(figureId)).stream()
+                .filter(l -> l.getChunkId().equals(chunkId)).findFirst().orElse(null);
+        if (existing == null) {
+            linkRepository.save(new KnowledgeChunkFigure(chunkId, figureId, KnowledgeChunkFigure.MANUAL, 1.0));
+        } else if (!KnowledgeChunkFigure.MANUAL.equals(existing.getRelationType())) {
+            existing.setRelationType(KnowledgeChunkFigure.MANUAL);
+            linkRepository.save(existing);
+        }
+        f.setLinkStatus(KnowledgeFigure.LINK_LINKED);
+        figureRepository.save(f);
+        return Map.of("id", f.getId(), "linkStatus", f.getLinkStatus());
+    }
+
+    /**
      * 补处理 / 重新识别。scope：FIGURE（一张，强制重新识别）、DOCUMENT（一个文档）、PENDING（补处理：
      * 还没提取图片的文档先提取，没关联也没识别过的图排队识别，有结果的补关联和派生切片）、ALL（全部重新识别，复用缓存）。
      * confirm 为 false 时只估算，不执行。

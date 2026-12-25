@@ -68,6 +68,23 @@ public class KnowledgeFigureController {
         return wrap(() -> service.recognize(id, body, CurrentActor.get()), null);
     }
 
+    public record LinkRequest(String chunkId) {
+    }
+
+    /** 分块和图片双向管理：手动关联 */
+    @PostMapping("/api/knowledge-bases/{id}/figures/{figureId}/links")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> link(@PathVariable String id, @PathVariable String figureId,
+                                                                 @RequestBody LinkRequest body) {
+        return wrap(() -> service.link(id, figureId, body == null ? null : body.chunkId(), CurrentActor.get()), "已关联");
+    }
+
+    /** 取消关联（图注、识别、手动关联都可以取消，取消后不再自动关联回来） */
+    @org.springframework.web.bind.annotation.DeleteMapping("/api/knowledge-bases/{id}/figures/{figureId}/links/{chunkId}")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> unlink(@PathVariable String id, @PathVariable String figureId,
+                                                                   @PathVariable String chunkId) {
+        return wrap(() -> service.unlink(id, figureId, chunkId, CurrentActor.get()), "已取消关联");
+    }
+
     public record ChunkFiguresRequest(List<KnowledgeFigureService.ChunkRef> chunks, String query) {
     }
 

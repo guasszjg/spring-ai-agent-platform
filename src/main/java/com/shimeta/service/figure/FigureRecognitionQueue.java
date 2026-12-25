@@ -275,7 +275,8 @@ public class FigureRecognitionQueue {
             }
             List<KnowledgeChunkFigure> links = linkRepository.findByFigureIdIn(List.of(figureId));
             boolean strongLink = links.stream().anyMatch(l -> KnowledgeChunkFigure.CAPTION.equals(l.getRelationType())
-                    || KnowledgeChunkFigure.MANUAL.equals(l.getRelationType()));
+                    || KnowledgeChunkFigure.MANUAL.equals(l.getRelationType()))
+                    || KnowledgeFigure.LINK_MANUAL_NONE.equals(f.getLinkStatus());
             if (!strongLink) {
                 linkRepository.deleteAutoLinks(figureId);
                 if (KnowledgeFigure.REC_TEXT.equals(f.getRecognitionStatus())) {
