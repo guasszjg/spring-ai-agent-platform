@@ -1,0 +1,294 @@
+package com.shimeta.service.figure;
+
+import com.shimeta.model.KnowledgeBase;
+import com.shimeta.model.KnowledgeChunkFigure;
+import com.shimeta.model.KnowledgeDocument;
+import com.shimeta.model.KnowledgeFigure;
+import com.shimeta.model.KnowledgeFigureRecognition;
+import com.shimeta.rag.parser.FigureExtractor;
+import com.shimeta.repository.KnowledgeBaseRepository;
+import com.shimeta.repository.KnowledgeChunkFigureRepository;
+import com.shimeta.repository.KnowledgeDocumentRepository;
+import com.shimeta.repository.KnowledgeFigureRecognitionRepository;
+import com.shimeta.repository.KnowledgeFigureRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.annotation.Lazy;
+import org.springframework.context.event.EventListener;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.io.InputStream;
+import java.util.Collection;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * 图片识别后台队列：不占上传事务；识别结果按 sha256 + 方式 + 模型 + 提示词版本缓存，同一张图只识别一次。
+ * 限流、超时按退避重试，超过次数标记失败，可以手动重新识别。重启后继续处理还在排队（PENDING）的图。
+ */
+@Component
+public class FigureRecognitionQueue {
+
+    private static final Logger log = LoggerFactory.getLogger(FigureRecognitionQueue.class);
+    private static final int MAX_ATTEMPTS = 3;
+
+    private final KnowledgeFigureRepository figureRepository;
+    private final KnowledgeChunkFigureRepository linkRepository;
+    private final KnowledgeFigureRecognitionRepository cacheRepository;
+    private final KnowledgeBaseRepository kbRepository;
+    private final KnowledgeDocumentRepository documentRepository;
+    private final com.shimeta.storage.ObjectStorageService storage;
+    private final FigureRecognizers recognizers;
+    private final FigureDerivedChunks derived;
+    private final FigurePipeline pipeline;
+    private final TransactionTemplate tx;
+    private final double minScore;
+    private final double minRatio;
+    private final int maxSide;
+    private final ExecutorService executor;
+    private final Set<String> queued = ConcurrentHashMap.newKeySet();
+
+    public FigureRecognitionQueue(KnowledgeFigureRepository figureRepository, KnowledgeChunkFigureRepository linkRepository,
+                                  KnowledgeFigureRecognitionRepository cacheRepository, KnowledgeBaseRepository kbRepository,
+                                  KnowledgeDocumentRepository documentRepository,
+                                  com.shimeta.storage.ObjectStorageService storage, FigureRecognizers recognizers,
+                                  FigureDerivedChunks derived, @Lazy FigurePipeline pipeline, TransactionTemplate tx,
+                                  @Value("${app.figures.match-min-score:0.35}") double minScore,
+                                  @Value("${app.figures.match-min-ratio:1.3}") double minRatio,
+                                  @Value("${app.figures.recognize-max-side:1568}") int maxSide,
+                                  @Value("${app.figures.recognize-concurrency:1}") int concurrency) {
+        this.figureRepository = figureRepository;
+        this.linkRepository = linkRepository;
+        this.cacheRepository = cacheRepository;
+        this.kbRepository = kbRepository;
+        this.documentRepository = documentRepository;
+        this.storage = storage;
+        this.recognizers = recognizers;
+        this.derived = derived;
+        this.pipeline = pipeline;
+        this.tx = tx;
+        this.minScore = minScore;
+        this.minRatio = minRatio;
+        this.maxSide = maxSide;
+        this.executor = Executors.newFixedThreadPool(Math.max(1, concurrency), r -> {
+            Thread t = new Thread(r, "kb-figure-recognize");
+            t.setDaemon(true);
+            return t;
+        });
+    }
+
+    @EventListener(ApplicationReadyEvent.class)
+    public void resume() {
+        try {
+            List<String> pending = figureRepository.findByRecognitionStatus(KnowledgeFigure.REC_PENDING).stream()
+                    .map(KnowledgeFigure::getId).toList();
+            if (!pending.isEmpty()) {
+                log.info("继续识别上次未完成的图片 {} 张", pending.size());
+                enqueue(pending);
+            }
+        } catch (Exception e) {
+            log.warn("恢复图片识别队列失败: {}", e.getMessage());
+        }
+    }
+
+    public int queuedCount() {
+        return queued.size();
+    }
+
+    public void enqueue(Collection<String> figureIds) {
+        for (String id : figureIds) {
+            if (queued.add(id)) {
+                executor.submit(() -> {
+                    try {
+                        recognize(id);
+                    } catch (Exception e) {
+                        log.warn("识别图片失败 figure={}: {}", id, e.getMessage());
+                    } finally {
+                        queued.remove(id);
+                    }
+                });
+            }
+        }
+    }
+
+    private void recognize(String figureId) throws Exception {
+        KnowledgeFigure f = figureRepository.findById(figureId).orElse(null);
+        if (f == null || !KnowledgeFigure.REC_PENDING.equals(f.getRecognitionStatus())) {
+            return;
+        }
+        KnowledgeBase kb = kbRepository.findById(f.getKnowledgeBaseId()).orElse(null);
+        if (kb == null || !kb.textImageMode()) {
+            f.setRecognitionStatus(KnowledgeFigure.REC_NONE);
+            figureRepository.save(f);
+            return;
+        }
+        FigureRecognizers.Plan plan = recognizers.plan(kb);
+        if (!plan.available()) {
+            f.setRecognitionStatus(KnowledgeFigure.REC_NONE);
+            if (!KnowledgeFigure.LINK_LINKED.equals(f.getLinkStatus())) {
+                f.setLinkStatus(KnowledgeFigure.LINK_NO_RECOGNIZER);
+            }
+            f.setErrorMessage(plan.reason());
+            figureRepository.save(f);
+            return;
+        }
+        byte[] image;
+        try (InputStream in = storage.getObject(f.getObjectKey())) {
+            image = FigureExtractor.forRecognition(in.readAllBytes(), maxSide);
+        }
+        String mime = "jpg".equals(FigureExtractor.sniffFormat(image)) ? "image/jpeg" : "image/png";
+        List<FigureMatcher.ChunkText> chunks = pipeline.chunkTexts(f.getChunkDocumentId());
+        FigureRecognizers.Recognizer used = null;
+        FigureRecognizers.Result result = null;
+        String error = null;
+        for (int i = 0; i < plan.recognizers().size(); i++) {
+            FigureRecognizers.Recognizer r = plan.recognizers().get(i);
+            try {
+                result = cachedOrCall(kb, f, r, image, mime);
+                used = r;
+                boolean last = i == plan.recognizers().size() - 1;
+                // 先 OCR 再 VLM：OCR 字太少或比对没把握时再交给模型
+                if (!last && FigureRecognizers.OCR.equals(r.kind())
+                        && !FigureMatcher.matchRecognized(result.text(), null, chunks, minScore, minRatio).matched()) {
+                    continue;
+                }
+                break;
+            } catch (RuntimeException e) {
+                error = e.getMessage();
+            }
+        }
+        if (result == null) {
+            f.setRecognitionStatus(KnowledgeFigure.REC_FAILED);
+            f.setErrorMessage(truncate(error, 480));
+            if (!KnowledgeFigure.LINK_LINKED.equals(f.getLinkStatus())) {
+                f.setLinkStatus(KnowledgeFigure.LINK_FAILED);
+            }
+            figureRepository.save(f);
+            return;
+        }
+        boolean hasText = (result.text() != null && !result.text().isBlank())
+                || (result.description() != null && !result.description().isBlank());
+        f.setRecognizedText(result.text());
+        f.setDescription(result.description());
+        f.setRecognizer(used.kind());
+        f.setRecognizerModel(truncate(used.model(), 200));
+        f.setPromptVersion(used.promptVersion());
+        f.setRecognitionStatus(hasText ? KnowledgeFigure.REC_TEXT : KnowledgeFigure.REC_NO_TEXT);
+        f.setErrorMessage(null);
+        figureRepository.save(f);
+        applyResult(figureId, chunks);
+    }
+
+    private FigureRecognizers.Result cachedOrCall(KnowledgeBase kb, KnowledgeFigure f, FigureRecognizers.Recognizer r,
+                                                  byte[] image, String mime) {
+        String model = truncate(r.model(), 200);
+        var cached = cacheRepository.findBySha256AndRecognizerAndRecognizerModelAndPromptVersion(
+                f.getSha256(), r.kind(), model, r.promptVersion());
+        if (cached.isPresent()) {
+            return new FigureRecognizers.Result(cached.get().getRecognizedText(), cached.get().getDescription(), 0);
+        }
+        FigureRecognizers.Result res = null;
+        RuntimeException last = null;
+        for (int attempt = 1; attempt <= MAX_ATTEMPTS && res == null; attempt++) {
+            try {
+                res = recognizers.recognize(r, image, mime);
+            } catch (RuntimeException e) {
+                last = e;
+                if (!retryable(e) || attempt == MAX_ATTEMPTS) {
+                    break;
+                }
+                sleep(3000L * attempt * attempt);
+            }
+        }
+        if (res == null) {
+            throw last != null ? last : new IllegalStateException("识别失败");
+        }
+        FigureRecognizers.Result done = res;
+        tx.executeWithoutResult(s -> {
+            KnowledgeFigureRecognition c = new KnowledgeFigureRecognition();
+            c.setSha256(f.getSha256());
+            c.setRecognizer(r.kind());
+            c.setRecognizerModel(model);
+            c.setPromptVersion(r.promptVersion());
+            c.setRecognizedText(done.text());
+            c.setDescription(done.description());
+            c.setTokens(done.tokens());
+            try {
+                cacheRepository.save(c);
+            } catch (RuntimeException e) {
+                log.debug("识别缓存已存在: {}", e.getMessage());
+            }
+            kbRepository.findById(kb.getId()).ifPresent(k -> {
+                k.setImageRecognitionCalls((k.getImageRecognitionCalls() == null ? 0 : k.getImageRecognitionCalls()) + 1);
+                k.setImageRecognitionTokens((k.getImageRecognitionTokens() == null ? 0 : k.getImageRecognitionTokens()) + done.tokens());
+                kbRepository.save(k);
+            });
+        });
+        return res;
+    }
+
+    /**
+     * 识别结果到位后：没有图注 / 手动关联时按文字比对关联切片，再补 M2 派生切片。
+     * 沿用旧结果（重建、补识别命中缓存）时也走这里。
+     */
+    void applyResult(String figureId, List<FigureMatcher.ChunkText> chunks) {
+        tx.executeWithoutResult(s -> {
+            KnowledgeFigure f = figureRepository.findById(figureId).orElse(null);
+            if (f == null) {
+                return;
+            }
+            List<KnowledgeChunkFigure> links = linkRepository.findByFigureIdIn(List.of(figureId));
+            boolean strongLink = links.stream().anyMatch(l -> KnowledgeChunkFigure.CAPTION.equals(l.getRelationType())
+                    || KnowledgeChunkFigure.MANUAL.equals(l.getRelationType()));
+            if (!strongLink) {
+                linkRepository.deleteAutoLinks(figureId);
+                if (KnowledgeFigure.REC_TEXT.equals(f.getRecognitionStatus())) {
+                    FigureMatcher.MatchResult m = FigureMatcher.matchRecognized(f.getRecognizedText(), f.getDescription(),
+                            chunks, minScore, minRatio);
+                    if (m.matched()) {
+                        String type = FigureRecognizers.OCR.equals(f.getRecognizer()) ? KnowledgeChunkFigure.OCR : KnowledgeChunkFigure.VLM;
+                        for (FigureMatcher.Scored sc : m.linked()) {
+                            linkRepository.save(new KnowledgeChunkFigure(sc.chunkId(), figureId, type, sc.score()));
+                        }
+                        f.setLinkStatus(KnowledgeFigure.LINK_LINKED);
+                    } else {
+                        f.setLinkStatus("NO_TEXT".equals(m.reason()) ? KnowledgeFigure.LINK_NO_TEXT : KnowledgeFigure.LINK_NO_MATCH);
+                    }
+                } else if (KnowledgeFigure.REC_NO_TEXT.equals(f.getRecognitionStatus())) {
+                    f.setLinkStatus(KnowledgeFigure.LINK_NO_TEXT);
+                }
+                figureRepository.save(f);
+            }
+            KnowledgeBase kb = kbRepository.findById(f.getKnowledgeBaseId()).orElse(null);
+            KnowledgeDocument doc = documentRepository.findById(f.getDocumentId()).orElse(null);
+            if (kb != null) {
+                derived.sync(kb, doc, f);
+            }
+        });
+    }
+
+    static boolean retryable(RuntimeException e) {
+        String m = e.getMessage() == null ? "" : e.getMessage().toLowerCase(Locale.ROOT);
+        return m.contains("429") || m.contains("timeout") || m.contains("timed out") || m.contains("超时")
+                || m.contains("rate limit") || m.contains("503") || m.contains("502");
+    }
+
+    private static void sleep(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    static String truncate(String s, int max) {
+        return s == null || s.length() <= max ? s : s.substring(0, max);
+    }
+}

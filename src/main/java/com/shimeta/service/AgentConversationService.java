@@ -151,9 +151,18 @@ public class AgentConversationService {
     @Transactional
     public void saveReplyAttachments(String conversationId, java.util.List<String> images, java.util.List<String> videos,
                                      com.shimeta.mcp.NavigationTurn.MapCard navigation) {
+        saveReplyAttachments(conversationId, images, videos, navigation, null);
+    }
+
+    /** figures：图文知识库配图，只存图片 ID（地址有有效期，重新打开会话时重新签名） */
+    @Transactional
+    public void saveReplyAttachments(String conversationId, java.util.List<String> images, java.util.List<String> videos,
+                                     com.shimeta.mcp.NavigationTurn.MapCard navigation,
+                                     java.util.List<com.shimeta.model.ChatAttachment> figures) {
         boolean hasImages = images != null && !images.isEmpty();
         boolean hasVideos = videos != null && !videos.isEmpty();
-        if (conversationId == null || (!hasImages && !hasVideos && navigation == null)) {
+        boolean hasFigures = figures != null && !figures.isEmpty();
+        if (conversationId == null || (!hasImages && !hasVideos && navigation == null && !hasFigures)) {
             return;
         }
         var latest = messageRepository.findByConversationIdOrderByCreatedAtDesc(conversationId,
@@ -170,6 +179,9 @@ public class AgentConversationService {
         }
         if (navigation != null) {
             data.put("navigation", navigation);
+        }
+        if (hasFigures) {
+            data.put("figureIds", figures.stream().map(com.shimeta.model.ChatAttachment::figureId).toList());
         }
         try {
             AgentConversationMessage m = latest.get(0);

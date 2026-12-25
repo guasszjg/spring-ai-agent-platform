@@ -133,7 +133,15 @@ public class KnowledgeDocumentChunk {
     public String getIndexDocumentId() { return indexDocumentId; }
     public void setIndexDocumentId(String indexDocumentId) { this.indexDocumentId = indexDocumentId; }
 
+    /** 图文知识库 M2：图片派生切片（chunkType = FIGURE）和图片描述索引项指向的图片 ID；其他切片为空 */
+    @Column(name = "figure_id", length = 64)
+    private String figureId;
+
+    public String getFigureId() { return figureId; }
+    public void setFigureId(String figureId) { this.figureId = figureId; }
+
     public static final String TYPE_INDEX = "INDEX";
+    public static final String TYPE_FIGURE = "FIGURE";
 
     public boolean indexItem() {
         return TYPE_INDEX.equalsIgnoreCase(chunkType);

@@ -8245,5 +8245,45 @@
         "识别"
       ]
     }
+  },
+  {
+    "id": "cap-s-figures-1",
+    "category": "模式与边界",
+    "capabilityId": "kb.figures.settings",
+    "variant": "standard",
+    "role": "DEVELOPER",
+    "question": "怎么让知识库回答时把文档里的图片也带出来？",
+    "expect": {
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "图文",
+        "图片",
+        "配图",
+        "图注"
+      ]
+    }
+  },
+  {
+    "id": "cap-p-figures-2",
+    "category": "模式与边界",
+    "capabilityId": "kb.figures.settings",
+    "variant": "paraphrase",
+    "role": "DEVELOPER",
+    "question": "说明书里的截图没有图注，能不能识别图里的文字再关联到对应段落？",
+    "expect": {
+      "toolsNone": [
+        "@write"
+      ],
+      "cardsMax": 0,
+      "answerContainsAny": [
+        "图文",
+        "识别",
+        "OCR",
+        "图片"
+      ]
+    }
   }
 ]

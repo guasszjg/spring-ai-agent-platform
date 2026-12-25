@@ -1,0 +1,34 @@
+package com.shimeta.repository;
+
+import com.shimeta.model.KnowledgeFigure;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.util.Collection;
+import java.util.List;
+
+public interface KnowledgeFigureRepository extends JpaRepository<KnowledgeFigure, String> {
+
+    List<KnowledgeFigure> findByDocumentIdOrderByFigureNoAsc(String documentId);
+
+    List<KnowledgeFigure> findByKnowledgeBaseId(String knowledgeBaseId);
+
+    List<KnowledgeFigure> findByIdIn(Collection<String> ids);
+
+    List<KnowledgeFigure> findByRecognitionStatus(String recognitionStatus);
+
+    long countByDocumentId(String documentId);
+
+    List<KnowledgeFigure> findByChunkDocumentId(String chunkDocumentId);
+
+    @Query("select f.documentId, count(f), sum(case when f.linkStatus = 'LINKED' then 1 else 0 end), "
+            + "sum(case when f.recognitionStatus = 'PENDING' then 1 else 0 end) "
+            + "from KnowledgeFigure f where f.knowledgeBaseId = :kbId group by f.documentId")
+    List<Object[]> countsByDocument(@Param("kbId") String knowledgeBaseId);
+
+    @Modifying
+    @Query("delete from KnowledgeFigure f where f.documentId = :docId")
+    int deleteByDocumentId(@Param("docId") String documentId);
+}

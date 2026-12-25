@@ -123,9 +123,46 @@ public class ShareChatService {
             item.put("content", m.getContent());
             item.put("createdAt", m.getCreatedAt());
             putAttachments(item, m.getAttachmentsJson());
+            putFigures(item, m.getAttachmentsJson(), s.agent().getKnowledgeBaseIds());
             result.add(item);
         }
         return result;
+    }
+
+    private com.shimeta.service.figure.KnowledgeFigureService figureService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setFigureService(@org.springframework.context.annotation.Lazy com.shimeta.service.figure.KnowledgeFigureService figureService) {
+        this.figureService = figureService;
+    }
+
+    /** 图文知识库配图：历史里只存图片 ID，这里重新签名（只签智能体当前关联的知识库里的图） */
+    private void putFigures(Map<String, Object> item, String json, List<String> kbIds) {
+        if (figureService == null || json == null || !json.contains("figureIds")) {
+            return;
+        }
+        try {
+            List<String> ids = new ArrayList<>();
+            ATTACHMENT_MAPPER.readTree(json).path("figureIds").forEach(n -> ids.add(n.asText()));
+            List<Map<String, Object>> list = new ArrayList<>();
+            for (com.shimeta.model.ChatAttachment a : figureService.signForKnowledgeBases(ids, kbIds)) {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("type", a.type());
+                m.put("figure_id", a.figureId());
+                m.put("document_name", a.documentName());
+                m.put("page_number", a.pageNumber());
+                m.put("section_title", a.sectionTitle());
+                m.put("caption", a.caption());
+                m.put("url", a.url());
+                m.put("thumbnail_url", a.thumbnailUrl());
+                list.add(m);
+            }
+            if (!list.isEmpty()) {
+                item.put("attachments", list);
+            }
+        } catch (Exception ignored) {
+            // 配图解析失败时只显示文字
+        }
     }
 
     private static final com.fasterxml.jackson.databind.ObjectMapper ATTACHMENT_MAPPER =

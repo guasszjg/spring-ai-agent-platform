@@ -1202,6 +1202,48 @@ public class LlmGatewayService {
         return Optional.empty();
     }
 
+    /**
+     * 图文知识库识别图片用的模型：知识库单独选了通道时只用它（不可用就是没有），否则按「图片识别」默认。
+     */
+    @Transactional
+    public Optional<VisionRoute> resolveVisionRoute(String providerId, String model) {
+        if (blankToNull(providerId) == null) {
+            return resolveVisionRoute();
+        }
+        LlmProvider p = providerRepository.findById(providerId.trim()).orElse(null);
+        String m = p == null ? null : pickModel(p, model);
+        if (p != null && isSelectable(p) && supportsVision(p, m)) {
+            return Optional.of(new VisionRoute(p, m, null, null));
+        }
+        return Optional.empty();
+    }
+
+    /** 发一张图给图片识别模型：温度 0、关闭思考、限制输出长度；主模型失败时换备用 */
+    public Completion recognizeImage(VisionRoute route, String prompt, String dataUri, int maxTokens, int timeoutMs) {
+        List<Map<String, Object>> content = List.of(
+                Map.of("type", "text", "text", prompt),
+                Map.of("type", "image_url", "image_url", Map.of("url", dataUri)));
+        List<Map<String, Object>> messages = List.of(Map.of("role", "user", "content", content));
+        try {
+            return completeOnce(route.provider(), route.model(), messages, visionGeneration(maxTokens), timeoutMs);
+        } catch (RuntimeException e) {
+            if (route.fallbackProvider() == null) {
+                throw e;
+            }
+            log.warn("Image recognition on [{}] failed ({}), retrying on fallback [{}]", route.provider().getName(),
+                    e.getMessage(), route.fallbackProvider().getName());
+            return completeOnce(route.fallbackProvider(), route.fallbackModel(), messages, visionGeneration(maxTokens), timeoutMs);
+        }
+    }
+
+    private static ChatGeneration visionGeneration(int maxTokens) {
+        ChatGeneration g = new ChatGeneration();
+        g.setTemperature(0.0);
+        g.setMaxTokens(maxTokens);
+        g.setThinking(false);
+        return g;
+    }
+
     // ==================== 图片理解模型页（模型网关 › 图片理解） ====================
 
     /** 图片理解模型列表的一行：哪个通道的哪个模型、能不能用、最近一次看图测试、是不是默认 / 备用 */

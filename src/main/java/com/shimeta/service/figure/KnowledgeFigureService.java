@@ -1,0 +1,725 @@
+package com.shimeta.service.figure;
+
+import com.shimeta.model.ChatAttachment;
+import com.shimeta.model.KnowledgeBase;
+import com.shimeta.model.KnowledgeChunkFigure;
+import com.shimeta.model.KnowledgeDocument;
+import com.shimeta.model.KnowledgeFigure;
+import com.shimeta.rag.RetrievedChunk;
+import com.shimeta.rag.SpringAiKnowledgeBaseProvider;
+import com.shimeta.repository.KnowledgeBaseRepository;
+import com.shimeta.repository.KnowledgeChunkFigureRepository;
+import com.shimeta.repository.KnowledgeDocumentChunkRepository;
+import com.shimeta.repository.KnowledgeDocumentRepository;
+import com.shimeta.repository.KnowledgeFigureRecognitionRepository;
+import com.shimeta.repository.KnowledgeFigureRepository;
+import com.shimeta.security.CurrentActor;
+import com.shimeta.service.ResourceAuthorizationService;
+import com.shimeta.storage.ObjectStorageService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
+
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * 图文知识库（M1 配图 + M2 检索图片文字）对外的入口：知识库设置、文档图片列表与管理、补识别、
+ * 检索后选图（附件）、图片读取的签名校验。
+ */
+@Service
+public class KnowledgeFigureService {
+
+    private static final Logger log = LoggerFactory.getLogger(KnowledgeFigureService.class);
+
+    /** 每次回答最多带几张参考图片 */
+    public static final int MAX_ANSWER_FIGURES = 3;
+
+    /** 文档上传完成（事务提交后）提取图片 */
+    public record DocumentUploadedEvent(String knowledgeBaseId, String documentId) {
+    }
+
+    private final KnowledgeBaseRepository kbRepository;
+    private final KnowledgeDocumentRepository documentRepository;
+    private final KnowledgeFigureRepository figureRepository;
+    private final KnowledgeChunkFigureRepository linkRepository;
+    private final KnowledgeFigureRecognitionRepository cacheRepository;
+    private final KnowledgeDocumentChunkRepository chunkRepository;
+    private final ObjectStorageService storage;
+    private final ResourceAuthorizationService authorization;
+    private final FigurePipeline pipeline;
+    private final FigureRecognitionQueue queue;
+    private final FigureRecognizers recognizers;
+    private final FigureDerivedChunks derived;
+    private final FigureUrlSigner signer;
+
+    public KnowledgeFigureService(KnowledgeBaseRepository kbRepository, KnowledgeDocumentRepository documentRepository,
+                                  KnowledgeFigureRepository figureRepository, KnowledgeChunkFigureRepository linkRepository,
+                                  KnowledgeFigureRecognitionRepository cacheRepository,
+                                  KnowledgeDocumentChunkRepository chunkRepository, ObjectStorageService storage,
+                                  ResourceAuthorizationService authorization, FigurePipeline pipeline,
+                                  FigureRecognitionQueue queue, FigureRecognizers recognizers,
+                                  FigureDerivedChunks derived, FigureUrlSigner signer) {
+        this.kbRepository = kbRepository;
+        this.documentRepository = documentRepository;
+        this.figureRepository = figureRepository;
+        this.linkRepository = linkRepository;
+        this.cacheRepository = cacheRepository;
+        this.chunkRepository = chunkRepository;
+        this.storage = storage;
+        this.authorization = authorization;
+        this.pipeline = pipeline;
+        this.queue = queue;
+        this.recognizers = recognizers;
+        this.derived = derived;
+        this.signer = signer;
+    }
+
+    // ==================== 事件：上传、重建、删除 ====================
+
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+    public void onUploaded(DocumentUploadedEvent e) {
+        pipeline.submit(e.knowledgeBaseId(), e.documentId());
+    }
+
+    /** 重建文档后切片 ID 变了：重新取图、关联（识别结果沿用，不重复调用） */
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+    public void onRebuilt(SpringAiKnowledgeBaseProvider.DocumentChunksRebuiltEvent e) {
+        documentRepository.findByExternalDocId(e.documentId())
+                .ifPresent(doc -> pipeline.submit(doc.getKnowledgeBaseId(), doc.getId()));
+    }
+
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+    public void onRemoved(SpringAiKnowledgeBaseProvider.DocumentRemovedEvent e) {
+        pipeline.deleteByChunkDocument(e.knowledgeBaseId(), e.documentId());
+    }
+
+    // ==================== 知识库设置 ====================
+
+    public record FigureSettings(String contentMode, String imageRecognition, String providerId, String model,
+                                 Integer imageLimit, Boolean cloudAllowed, Boolean textRetrieval,
+                                 Boolean descriptionRetrieval) {
+    }
+
+    private KnowledgeBase requireKb(String kbId) {
+        return kbRepository.findById(kbId).orElseThrow(() -> new IllegalArgumentException("知识库不存在: " + kbId));
+    }
+
+    private KnowledgeBase requireView(String kbId, CurrentActor actor) {
+        KnowledgeBase kb = requireKb(kbId);
+        if (actor == null || !authorization.canViewKnowledgeBase(actor, kb)) {
+            throw new IllegalStateException("权限不足：您无权查看该知识库");
+        }
+        return kb;
+    }
+
+    private KnowledgeBase requireManage(String kbId, CurrentActor actor) {
+        KnowledgeBase kb = requireKb(kbId);
+        if (actor == null || !authorization.canManageKnowledgeBase(actor, kb)) {
+            throw new IllegalStateException("权限不足：您无权管理该知识库");
+        }
+        return kb;
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> settings(String kbId, CurrentActor actor) {
+        return settingsView(requireView(kbId, actor), actor);
+    }
+
+    private Map<String, Object> settingsView(KnowledgeBase kb, CurrentActor actor) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("contentMode", kb.textImageMode() ? KnowledgeBase.MODE_TEXT_IMAGE : KnowledgeBase.MODE_TEXT);
+        out.put("imageRecognition", kb.getImageRecognition() == null ? "AUTO" : kb.getImageRecognition());
+        out.put("providerId", kb.getImageRecognitionProviderId());
+        out.put("model", kb.getImageRecognitionModel());
+        out.put("imageLimit", kb.getImageLimit());
+        out.put("cloudAllowed", Boolean.TRUE.equals(kb.getCloudImageRecognitionAllowed()));
+        out.put("textRetrieval", Boolean.TRUE.equals(kb.getImageTextRetrievalEnabled()));
+        out.put("descriptionRetrieval", !Boolean.FALSE.equals(kb.getImageDescriptionRetrievalEnabled()));
+        out.put("canEditCloud", actor != null && actor.isSuperAdmin());
+        out.put("supported", "SPRING_AI".equalsIgnoreCase(kb.getProvider()));
+        FigureRecognizers.Plan plan = recognizers.plan(kb);
+        out.put("recognizerAvailable", plan.available());
+        out.put("recognizers", plan.recognizers().stream()
+                .map(r -> Map.of("kind", r.kind(), "model", r.model(), "cloud", r.cloud())).toList());
+        out.put("recognizerReason", plan.reason());
+        out.put("recognitionCalls", kb.getImageRecognitionCalls() == null ? 0 : kb.getImageRecognitionCalls());
+        out.put("recognitionTokens", kb.getImageRecognitionTokens() == null ? 0 : kb.getImageRecognitionTokens());
+        List<KnowledgeFigure> figures = figureRepository.findByKnowledgeBaseId(kb.getId());
+        out.put("figureCount", figures.size());
+        out.put("linkedCount", figures.stream().filter(f -> KnowledgeFigure.LINK_LINKED.equals(f.getLinkStatus())).count());
+        out.put("pendingCount", figures.stream().filter(f -> KnowledgeFigure.REC_PENDING.equals(f.getRecognitionStatus())).count());
+        out.put("derivedChunks", chunkRepository.countByKnowledgeBaseIdAndFigureIdIsNotNull(kb.getId()));
+        out.put("documentsToExtract", kb.textImageMode() ? countDocumentsToExtract(kb) : 0);
+        // 可选的图片识别模型（模型网关里标了「支持图片输入」的）和平台默认
+        List<Map<String, Object>> models = new ArrayList<>();
+        Map<String, Object> platformDefault = null;
+        try {
+            for (var v : recognizers.gateway().visionModelViews()) {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("providerId", v.providerId());
+                m.put("providerName", v.providerName());
+                m.put("model", v.model());
+                m.put("local", v.local());
+                m.put("ready", v.providerReady());
+                m.put("probeStatus", v.probeStatus());
+                models.add(m);
+            }
+            var route = recognizers.gateway().resolveVisionRoute();
+            if (route.isPresent()) {
+                platformDefault = Map.of("providerName", route.get().provider().getName(), "model", route.get().model(),
+                        "local", com.shimeta.service.LlmGatewayService.isLocalEndpoint(route.get().provider().getBaseUrl()));
+            }
+        } catch (RuntimeException e) {
+            log.debug("读取图片识别模型失败: {}", e.getMessage());
+        }
+        out.put("visionModels", models);
+        out.put("platformDefault", platformDefault);
+        return out;
+    }
+
+    @Transactional
+    public Map<String, Object> saveSettings(String kbId, FigureSettings req, CurrentActor actor) {
+        KnowledgeBase kb = requireManage(kbId, actor);
+        if (!"SPRING_AI".equalsIgnoreCase(kb.getProvider())) {
+            throw new IllegalArgumentException("Dify 知识库只有纯文字模式");
+        }
+        boolean wasImage = kb.textImageMode();
+        boolean oldText = Boolean.TRUE.equals(kb.getImageTextRetrievalEnabled());
+        boolean oldDesc = !Boolean.FALSE.equals(kb.getImageDescriptionRetrievalEnabled());
+        String mode = req.contentMode() == null ? (wasImage ? KnowledgeBase.MODE_TEXT_IMAGE : KnowledgeBase.MODE_TEXT)
+                : req.contentMode().trim().toUpperCase();
+        if (!KnowledgeBase.MODE_TEXT.equals(mode) && !KnowledgeBase.MODE_TEXT_IMAGE.equals(mode)) {
+            throw new IllegalArgumentException("知识库模式只能是纯文字或图文关联");
+        }
+        kb.setContentMode(mode);
+        if (req.imageRecognition() != null) {
+            String r = req.imageRecognition().trim().toUpperCase();
+            if (!Set.of("AUTO", FigureRecognizers.OCR, FigureRecognizers.VLM, FigureRecognizers.OCR_THEN_VLM).contains(r)) {
+                throw new IllegalArgumentException("不认识的图片识别方式：" + req.imageRecognition());
+            }
+            kb.setImageRecognition("AUTO".equals(r) ? null : r);
+        }
+        kb.setImageRecognitionProviderId(blankToNull(req.providerId()));
+        kb.setImageRecognitionModel(kb.getImageRecognitionProviderId() == null ? null : blankToNull(req.model()));
+        if (req.imageLimit() != null && (req.imageLimit() < 1 || req.imageLimit() > 1000)) {
+            throw new IllegalArgumentException("每个文档的图片上限在 1～1000 之间");
+        }
+        kb.setImageLimit(req.imageLimit());
+        if (req.cloudAllowed() != null && req.cloudAllowed() != Boolean.TRUE.equals(kb.getCloudImageRecognitionAllowed())) {
+            if (!actor.isSuperAdmin()) {
+                throw new IllegalStateException("权限不足：只有超级管理员能修改「允许云端识图」");
+            }
+            kb.setCloudImageRecognitionAllowed(req.cloudAllowed());
+            log.info("[审计] {} {}了知识库「{}」({}) 的云端识图", actor.getUsername(), req.cloudAllowed() ? "开启" : "关闭",
+                    kb.getName(), kb.getId());
+        }
+        if (req.textRetrieval() != null) {
+            kb.setImageTextRetrievalEnabled(req.textRetrieval());
+        }
+        if (req.descriptionRetrieval() != null) {
+            kb.setImageDescriptionRetrievalEnabled(req.descriptionRetrieval());
+        }
+        kbRepository.save(kb);
+        boolean nowText = Boolean.TRUE.equals(kb.getImageTextRetrievalEnabled());
+        boolean nowDesc = !Boolean.FALSE.equals(kb.getImageDescriptionRetrievalEnabled());
+        List<KnowledgeFigure> figures = figureRepository.findByKnowledgeBaseId(kb.getId());
+        if (!figures.isEmpty() && (wasImage != kb.textImageMode() || oldText != nowText || oldDesc != nowDesc)) {
+            // 图片多时要逐张向量化，放到后台做；关闭开关时是删除，很快
+            KnowledgeBase saved = kb;
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            pipeline.runAsync(() -> resyncDerived(saved, figures));
+                        }
+                    });
+        }
+        Map<String, Object> out = settingsView(kb, actor);
+        long docsWithoutFigures = countDocumentsToExtract(kb);
+        if (kb.textImageMode() && !wasImage && docsWithoutFigures > 0) {
+            out.put("hint", "已有 " + docsWithoutFigures + " 个文档还没有提取图片，点「补处理图片」后才有配图");
+        } else if (kb.textImageMode() && !plan(kb).available()) {
+            out.put("hint", "没有可用的图片识别方式，只有带图注的图片会配图");
+        }
+        return out;
+    }
+
+    private FigureRecognizers.Plan plan(KnowledgeBase kb) {
+        return recognizers.plan(kb);
+    }
+
+    private void resyncDerived(KnowledgeBase kb, List<KnowledgeFigure> figures) {
+        Map<String, KnowledgeDocument> docs = new HashMap<>();
+        for (KnowledgeFigure f : figures) {
+            KnowledgeDocument doc = docs.computeIfAbsent(f.getDocumentId(), id -> documentRepository.findById(id).orElse(null));
+            derived.sync(kb, doc, f);
+        }
+    }
+
+    private long countDocumentsToExtract(KnowledgeBase kb) {
+        Set<String> withFigures = new HashSet<>();
+        for (Object[] row : figureRepository.countsByDocument(kb.getId())) {
+            withFigures.add((String) row[0]);
+        }
+        return documentRepository.findByKnowledgeBaseId(kb.getId()).stream()
+                .filter(d -> com.shimeta.rag.parser.FigureExtractor.supports(d.getName()))
+                .filter(d -> !withFigures.contains(d.getId()))
+                .count();
+    }
+
+    // ==================== 文档图片列表与管理 ====================
+
+    /** 各文档的图片数、已关联数、排队识别数：documentId → 统计 */
+    @Transactional(readOnly = true)
+    public Map<String, Map<String, Long>> summary(String kbId, CurrentActor actor) {
+        requireView(kbId, actor);
+        Map<String, Map<String, Long>> out = new LinkedHashMap<>();
+        for (Object[] row : figureRepository.countsByDocument(kbId)) {
+            out.put((String) row[0], Map.of("total", toLong(row[1]), "linked", toLong(row[2]), "pending", toLong(row[3])));
+        }
+        return out;
+    }
+
+    private static long toLong(Object o) {
+        return o instanceof Number n ? n.longValue() : 0L;
+    }
+
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> listDocumentFigures(String kbId, String documentId, CurrentActor actor) {
+        requireView(kbId, actor);
+        KnowledgeDocument doc = documentRepository.findById(documentId)
+                .filter(d -> kbId.equals(d.getKnowledgeBaseId()))
+                .orElseThrow(() -> new IllegalArgumentException("文档不存在"));
+        List<KnowledgeFigure> figures = figureRepository.findByDocumentIdOrderByFigureNoAsc(doc.getId());
+        List<String> ids = figures.stream().map(KnowledgeFigure::getId).toList();
+        Map<String, List<KnowledgeChunkFigure>> linksByFigure = new HashMap<>();
+        Set<String> chunkIds = new LinkedHashSet<>();
+        if (!ids.isEmpty()) {
+            for (KnowledgeChunkFigure l : linkRepository.findByFigureIdIn(ids)) {
+                linksByFigure.computeIfAbsent(l.getFigureId(), k -> new ArrayList<>()).add(l);
+                chunkIds.add(l.getChunkId());
+            }
+        }
+        Map<String, KnowledgeDocumentChunkRepository.ChunkRow> rows = new HashMap<>();
+        if (!chunkIds.isEmpty()) {
+            for (var r : chunkRepository.findRowsByIdIn(chunkIds)) {
+                rows.put(r.getId(), r);
+            }
+        }
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (KnowledgeFigure f : figures) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", f.getId());
+            m.put("figureNo", f.getFigureNo());
+            m.put("pageNumber", f.getPageIndex() == null ? null : f.getPageIndex() + 1);
+            m.put("sectionTitle", f.getSectionTitle());
+            m.put("caption", f.getCaption());
+            m.put("captionEdited", Boolean.TRUE.equals(f.getCaptionEdited()));
+            m.put("width", f.getWidth());
+            m.put("height", f.getHeight());
+            m.put("sizeBytes", f.getSizeBytes());
+            m.put("enabled", !Boolean.FALSE.equals(f.getEnabled()));
+            m.put("recognitionStatus", f.getRecognitionStatus());
+            m.put("linkStatus", f.getLinkStatus());
+            m.put("recognizer", f.getRecognizer());
+            m.put("recognizerModel", f.getRecognizerModel());
+            m.put("recognizedText", f.getRecognizedText());
+            m.put("description", f.getDescription());
+            m.put("errorMessage", f.getErrorMessage());
+            m.put("url", signer.contentUrl(f.getId()));
+            m.put("thumbnailUrl", f.getThumbnailKey() == null ? signer.contentUrl(f.getId()) : signer.thumbnailUrl(f.getId()));
+            List<Map<String, Object>> linkViews = new ArrayList<>();
+            for (KnowledgeChunkFigure l : linksByFigure.getOrDefault(f.getId(), List.of())) {
+                var r = rows.get(l.getChunkId());
+                Map<String, Object> lv = new LinkedHashMap<>();
+                lv.put("chunkId", l.getChunkId());
+                lv.put("relationType", l.getRelationType());
+                lv.put("score", l.getMatchScore());
+                lv.put("chunkNo", r == null || r.getChunkIndex() == null ? null : r.getChunkIndex() + 1);
+                lv.put("contextTitle", r == null ? null : r.getContextTitle());
+                lv.put("snippet", r == null || r.getContent() == null ? null
+                        : r.getContent().length() > 120 ? r.getContent().substring(0, 120) + "…" : r.getContent());
+                linkViews.add(lv);
+            }
+            m.put("links", linkViews);
+            out.add(m);
+        }
+        return out;
+    }
+
+    /** enabled、caption、chunkIds（手动关联，空列表表示清除手动关联）为空时不改 */
+    public record FigurePatch(Boolean enabled, String caption, List<String> chunkIds) {
+    }
+
+    @Transactional
+    public Map<String, Object> patch(String kbId, String figureId, FigurePatch req, CurrentActor actor) {
+        KnowledgeBase kb = requireManage(kbId, actor);
+        KnowledgeFigure f = figureRepository.findById(figureId)
+                .filter(x -> kbId.equals(x.getKnowledgeBaseId()))
+                .orElseThrow(() -> new IllegalArgumentException("图片不存在"));
+        KnowledgeDocument doc = documentRepository.findById(f.getDocumentId()).orElse(null);
+        if (req.enabled() != null) {
+            f.setEnabled(req.enabled());
+        }
+        List<FigureMatcher.ChunkText> chunks = null;
+        if (req.caption() != null) {
+            String caption = req.caption().strip();
+            f.setCaption(caption.isEmpty() ? null : caption.length() > 200 ? caption.substring(0, 200) : caption);
+            f.setCaptionEdited(true);
+            linkRepository.deleteAutoLinks(figureId);
+            chunks = pipeline.chunkTexts(f.getChunkDocumentId());
+            List<String> hits = FigureMatcher.captionMatches(f.getCaption(), chunks);
+            for (String chunkId : hits) {
+                linkRepository.save(new KnowledgeChunkFigure(chunkId, figureId, KnowledgeChunkFigure.CAPTION, 1.0));
+            }
+        }
+        if (req.chunkIds() != null) {
+            Set<String> allowed = new HashSet<>();
+            if (chunks == null) {
+                chunks = pipeline.chunkTexts(f.getChunkDocumentId());
+            }
+            chunks.forEach(c -> allowed.add(c.id()));
+            linkRepository.deleteManualLinks(figureId);
+            for (String chunkId : new LinkedHashSet<>(req.chunkIds())) {
+                if (!allowed.contains(chunkId)) {
+                    throw new IllegalArgumentException("只能关联到本文档已启用的切片");
+                }
+                linkRepository.save(new KnowledgeChunkFigure(chunkId, figureId, KnowledgeChunkFigure.MANUAL, 1.0));
+            }
+        }
+        linkRepository.flush();
+        boolean linked = !linkRepository.findByFigureIdIn(List.of(figureId)).isEmpty();
+        if (linked) {
+            f.setLinkStatus(KnowledgeFigure.LINK_LINKED);
+        } else if (KnowledgeFigure.LINK_LINKED.equals(f.getLinkStatus())) {
+            f.setLinkStatus(KnowledgeFigure.LINK_NO_MATCH);
+        }
+        figureRepository.save(f);
+        derived.sync(kb, doc, f);
+        return Map.of("id", f.getId(), "linkStatus", f.getLinkStatus(), "enabled", !Boolean.FALSE.equals(f.getEnabled()));
+    }
+
+    /**
+     * 补处理 / 重新识别。scope：FIGURE（一张，强制重新识别）、DOCUMENT（一个文档）、PENDING（补处理：
+     * 还没提取图片的文档先提取，没关联也没识别过的图排队识别，有结果的补关联和派生切片）、ALL（全部重新识别，复用缓存）。
+     * confirm 为 false 时只估算，不执行。
+     */
+    public record RecognizeRequest(String scope, String figureId, String documentId, Boolean confirm) {
+    }
+
+    @Transactional
+    public Map<String, Object> recognize(String kbId, RecognizeRequest req, CurrentActor actor) {
+        KnowledgeBase kb = requireManage(kbId, actor);
+        if (!kb.textImageMode()) {
+            throw new IllegalArgumentException("知识库是纯文字模式，先在「图文设置」里切换到图文关联");
+        }
+        String scope = req.scope() == null ? "PENDING" : req.scope().trim().toUpperCase();
+        FigureRecognizers.Plan plan = recognizers.plan(kb);
+        List<KnowledgeFigure> targets = new ArrayList<>();
+        List<KnowledgeDocument> toExtract = new ArrayList<>();
+        switch (scope) {
+            case "FIGURE" -> targets.add(figureRepository.findById(req.figureId() == null ? "" : req.figureId())
+                    .filter(x -> kbId.equals(x.getKnowledgeBaseId()))
+                    .orElseThrow(() -> new IllegalArgumentException("图片不存在")));
+            case "DOCUMENT" -> targets.addAll(figureRepository.findByDocumentIdOrderByFigureNoAsc(
+                    req.documentId() == null ? "" : req.documentId()).stream()
+                    .filter(x -> kbId.equals(x.getKnowledgeBaseId())).toList());
+            case "ALL" -> targets.addAll(figureRepository.findByKnowledgeBaseId(kbId));
+            case "PENDING" -> {
+                Set<String> withFigures = new HashSet<>();
+                for (KnowledgeFigure f : figureRepository.findByKnowledgeBaseId(kbId)) {
+                    withFigures.add(f.getDocumentId());
+                    boolean done = KnowledgeFigure.REC_TEXT.equals(f.getRecognitionStatus())
+                            || KnowledgeFigure.REC_NO_TEXT.equals(f.getRecognitionStatus());
+                    boolean linked = KnowledgeFigure.LINK_LINKED.equals(f.getLinkStatus());
+                    if (!done && (!linked || Boolean.TRUE.equals(kb.getImageTextRetrievalEnabled()))
+                            && !KnowledgeFigure.REC_PENDING.equals(f.getRecognitionStatus())) {
+                        targets.add(f);
+                    } else if (done) {
+                        targets.add(f);
+                    }
+                }
+                for (KnowledgeDocument d : documentRepository.findByKnowledgeBaseId(kbId)) {
+                    if (com.shimeta.rag.parser.FigureExtractor.supports(d.getName()) && !withFigures.contains(d.getId())) {
+                        toExtract.add(d);
+                    }
+                }
+            }
+            default -> throw new IllegalArgumentException("不认识的范围：" + req.scope());
+        }
+        boolean force = "FIGURE".equals(scope);
+        FigureRecognizers.Recognizer primary = plan.primary();
+        int cached = 0;
+        int calls = 0;
+        int reuse = 0;
+        List<KnowledgeFigure> needCall = new ArrayList<>();
+        for (KnowledgeFigure f : targets) {
+            boolean done = KnowledgeFigure.REC_TEXT.equals(f.getRecognitionStatus())
+                    || KnowledgeFigure.REC_NO_TEXT.equals(f.getRecognitionStatus());
+            if ("PENDING".equals(scope) && done) {
+                reuse++;
+                continue;
+            }
+            needCall.add(f);
+            boolean hit = !force && primary != null && cacheRepository.findBySha256AndRecognizerAndRecognizerModelAndPromptVersion(
+                    f.getSha256(), primary.kind(), FigureRecognitionQueue.truncate(primary.model(), 200),
+                    primary.promptVersion()).isPresent();
+            if (hit) {
+                cached++;
+            } else {
+                calls++;
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("figures", targets.size());
+        out.put("documentsToExtract", toExtract.size());
+        out.put("cached", cached);
+        out.put("calls", primary == null ? 0 : calls);
+        out.put("reuse", reuse);
+        out.put("recognizer", primary == null ? null : Map.of("kind", primary.kind(), "model", primary.model(), "cloud", primary.cloud()));
+        out.put("recognizerReason", plan.reason());
+        if (!Boolean.TRUE.equals(req.confirm())) {
+            return out;
+        }
+        if (!plan.available() && !needCall.isEmpty() && toExtract.isEmpty() && reuse == 0) {
+            throw new IllegalArgumentException(plan.reason() == null ? "没有可用的图片识别方式" : plan.reason());
+        }
+        List<String> queueIds = new ArrayList<>();
+        for (KnowledgeFigure f : needCall) {
+            if (!plan.available()) {
+                break;
+            }
+            if (force && primary != null) {
+                cacheRepository.findBySha256AndRecognizerAndRecognizerModelAndPromptVersion(f.getSha256(), primary.kind(),
+                        FigureRecognitionQueue.truncate(primary.model(), 200), primary.promptVersion())
+                        .ifPresent(cacheRepository::delete);
+            }
+            f.setRecognitionStatus(KnowledgeFigure.REC_PENDING);
+            f.setErrorMessage(null);
+            figureRepository.save(f);
+            queueIds.add(f.getId());
+        }
+        List<KnowledgeFigure> reuseList = "PENDING".equals(scope) ? targets.stream().filter(f -> !needCall.contains(f)).toList() : List.of();
+        org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                new org.springframework.transaction.support.TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        queue.enqueue(queueIds);
+                        for (KnowledgeFigure f : reuseList) {
+                            queue.applyResult(f.getId(), pipeline.chunkTexts(f.getChunkDocumentId()));
+                        }
+                        for (KnowledgeDocument d : toExtract) {
+                            pipeline.submit(kbId, d.getId());
+                        }
+                    }
+                });
+        out.put("queued", queueIds.size());
+        return out;
+    }
+
+    // ==================== 回答配图 ====================
+
+    private static int relationRank(String type) {
+        return KnowledgeChunkFigure.CAPTION.equals(type) || KnowledgeChunkFigure.MANUAL.equals(type) ? 0 : 1;
+    }
+
+    /**
+     * 从最终交给模型的切片里取关联图片：按切片排名、关联类型（图注 / 手动优先）选图，同一张图只出现一次。
+     * 只返回启用的、所属知识库是图文模式的图。
+     *
+     * @param merged 去重时被并掉的切片：保留的切片 ID → 被并掉的切片 ID（同一文档在两个知识库里）
+     */
+    @Transactional(readOnly = true)
+    public List<ChatAttachment> attachmentsFor(List<RetrievedChunk> chunks, Map<String, List<String>> merged, int max) {
+        if (chunks == null || chunks.isEmpty() || max <= 0) {
+            return List.of();
+        }
+        // 每个切片（按排名）对应的候选图：派生切片直接带图，普通切片查关联表（含同一父块的其他子切片）
+        List<List<String>> chunkIdGroups = new ArrayList<>();
+        Set<String> parentIds = new LinkedHashSet<>();
+        for (RetrievedChunk c : chunks) {
+            List<String> group = new ArrayList<>();
+            if (c.chunkId() != null) {
+                group.add(c.chunkId());
+            }
+            if (merged != null && c.chunkId() != null) {
+                group.addAll(merged.getOrDefault(c.chunkId(), List.of()));
+            }
+            chunkIdGroups.add(group);
+            if (c.parentChunkId() != null) {
+                parentIds.add(c.parentChunkId());
+            }
+        }
+        Map<String, List<String>> siblings = new HashMap<>();
+        if (!parentIds.isEmpty()) {
+            for (var row : chunkRepository.findIdsByParentChunkIdIn(parentIds)) {
+                siblings.computeIfAbsent(row.getParentChunkId(), k -> new ArrayList<>()).add(row.getId());
+            }
+        }
+        Set<String> allChunkIds = new LinkedHashSet<>();
+        for (int i = 0; i < chunks.size(); i++) {
+            RetrievedChunk c = chunks.get(i);
+            List<String> group = chunkIdGroups.get(i);
+            if (c.parentChunkId() != null) {
+                group.addAll(siblings.getOrDefault(c.parentChunkId(), List.of()));
+            }
+            allChunkIds.addAll(group);
+        }
+        Map<String, List<KnowledgeChunkFigure>> linksByChunk = new HashMap<>();
+        if (!allChunkIds.isEmpty()) {
+            for (KnowledgeChunkFigure l : linkRepository.findByChunkIdIn(allChunkIds)) {
+                linksByChunk.computeIfAbsent(l.getChunkId(), k -> new ArrayList<>()).add(l);
+            }
+        }
+        // 候选顺序：切片排名 → 关联类型 → 匹配分
+        List<String[]> ordered = new ArrayList<>();
+        for (int i = 0; i < chunks.size(); i++) {
+            RetrievedChunk c = chunks.get(i);
+            Object figureId = c.metadata() == null ? null : c.metadata().get("figureId");
+            if (figureId != null) {
+                ordered.add(new String[]{String.valueOf(figureId), "FIGURE_TEXT"});
+            }
+            List<KnowledgeChunkFigure> links = new ArrayList<>();
+            for (String id : chunkIdGroups.get(i)) {
+                links.addAll(linksByChunk.getOrDefault(id, List.of()));
+            }
+            links.sort(Comparator.comparingInt((KnowledgeChunkFigure l) -> relationRank(l.getRelationType()))
+                    .thenComparing(l -> -(l.getMatchScore() == null ? 0 : l.getMatchScore())));
+            for (KnowledgeChunkFigure l : links) {
+                ordered.add(new String[]{l.getFigureId(), l.getRelationType()});
+            }
+        }
+        if (ordered.isEmpty()) {
+            return List.of();
+        }
+        Set<String> figureIds = new LinkedHashSet<>();
+        for (String[] o : ordered) {
+            figureIds.add(o[0]);
+        }
+        Map<String, KnowledgeFigure> figures = new HashMap<>();
+        for (KnowledgeFigure f : figureRepository.findByIdIn(figureIds)) {
+            figures.put(f.getId(), f);
+        }
+        Map<String, Optional<KnowledgeBase>> kbs = new HashMap<>();
+        Map<String, Optional<KnowledgeDocument>> docs = new HashMap<>();
+        List<ChatAttachment> out = new ArrayList<>();
+        Set<String> used = new HashSet<>();
+        for (String[] o : ordered) {
+            if (out.size() >= max || !used.add(o[0])) {
+                continue;
+            }
+            KnowledgeFigure f = figures.get(o[0]);
+            if (f == null || Boolean.FALSE.equals(f.getEnabled())) {
+                continue;
+            }
+            KnowledgeBase kb = kbs.computeIfAbsent(f.getKnowledgeBaseId(), kbRepository::findById).orElse(null);
+            KnowledgeDocument doc = docs.computeIfAbsent(f.getDocumentId(), documentRepository::findById).orElse(null);
+            if (kb == null || !kb.textImageMode() || doc == null || Boolean.FALSE.equals(doc.getEnabled())) {
+                continue;
+            }
+            String relation = "FIGURE_TEXT".equals(o[1]) ? (f.getRecognizer() == null ? "VLM" : f.getRecognizer()) : o[1];
+            out.add(attachment(f, doc, relation));
+        }
+        return out;
+    }
+
+    private ChatAttachment attachment(KnowledgeFigure f, KnowledgeDocument doc, String relation) {
+        return new ChatAttachment(ChatAttachment.KNOWLEDGE_FIGURE, f.getId(), f.getKnowledgeBaseId(), f.getDocumentId(),
+                doc == null ? null : doc.getName(), f.getPageIndex() == null ? null : f.getPageIndex() + 1,
+                f.getSectionTitle(), f.getCaption(), relation, signer.contentUrl(f.getId()),
+                f.getThumbnailKey() == null ? signer.contentUrl(f.getId()) : signer.thumbnailUrl(f.getId()),
+                f.getWidth(), f.getHeight());
+    }
+
+    /** 历史会话重新打开：按图片 ID 重新签名（重新校验查看权限；已删除或无权访问的不返回） */
+    @Transactional(readOnly = true)
+    public List<ChatAttachment> sign(List<String> figureIds, CurrentActor actor) {
+        if (figureIds == null || figureIds.isEmpty() || actor == null) {
+            return List.of();
+        }
+        List<ChatAttachment> out = new ArrayList<>();
+        Map<String, Boolean> allowed = new HashMap<>();
+        Map<String, KnowledgeFigure> byId = new HashMap<>();
+        for (KnowledgeFigure f : figureRepository.findByIdIn(new LinkedHashSet<>(figureIds))) {
+            byId.put(f.getId(), f);
+        }
+        for (String id : new LinkedHashSet<>(figureIds)) {
+            KnowledgeFigure f = byId.get(id);
+            if (f == null || Boolean.FALSE.equals(f.getEnabled())) {
+                continue;
+            }
+            boolean ok = allowed.computeIfAbsent(f.getKnowledgeBaseId(), kbId -> kbRepository.findById(kbId)
+                    .map(kb -> kb.textImageMode() && authorization.canViewKnowledgeBase(actor, kb)).orElse(false));
+            if (ok) {
+                out.add(attachment(f, documentRepository.findById(f.getDocumentId()).orElse(null), null));
+            }
+        }
+        return out;
+    }
+
+    /** 分享链接 / 开放接口的历史会话：只签智能体当前关联的知识库里的图 */
+    @Transactional(readOnly = true)
+    public List<ChatAttachment> signForKnowledgeBases(List<String> figureIds, java.util.Collection<String> knowledgeBaseIds) {
+        if (figureIds == null || figureIds.isEmpty() || knowledgeBaseIds == null || knowledgeBaseIds.isEmpty()) {
+            return List.of();
+        }
+        Set<String> allowedKbs = new HashSet<>(knowledgeBaseIds);
+        List<ChatAttachment> out = new ArrayList<>();
+        for (KnowledgeFigure f : figureRepository.findByIdIn(new LinkedHashSet<>(figureIds))) {
+            if (Boolean.FALSE.equals(f.getEnabled()) || !allowedKbs.contains(f.getKnowledgeBaseId())) {
+                continue;
+            }
+            boolean image = kbRepository.findById(f.getKnowledgeBaseId()).map(KnowledgeBase::textImageMode).orElse(false);
+            if (image) {
+                out.add(attachment(f, documentRepository.findById(f.getDocumentId()).orElse(null), null));
+            }
+        }
+        return out;
+    }
+
+    // ==================== 图片读取 ====================
+
+    public record FigureContent(byte[] bytes, String mimeType) {
+    }
+
+    /** 签名有效、图片启用、知识库仍是图文模式才返回 */
+    @Transactional(readOnly = true)
+    public Optional<FigureContent> content(String figureId, boolean thumbnail, Long exp, String sig) {
+        if (!signer.verify(figureId, exp, sig)) {
+            return Optional.empty();
+        }
+        KnowledgeFigure f = figureRepository.findById(figureId).orElse(null);
+        if (f == null || Boolean.FALSE.equals(f.getEnabled())) {
+            return Optional.empty();
+        }
+        KnowledgeBase kb = kbRepository.findById(f.getKnowledgeBaseId()).orElse(null);
+        if (kb == null || !kb.textImageMode()) {
+            return Optional.empty();
+        }
+        String key = thumbnail && f.getThumbnailKey() != null ? f.getThumbnailKey() : f.getObjectKey();
+        String mime = thumbnail && f.getThumbnailKey() != null ? "image/jpeg" : f.getMimeType();
+        try (InputStream in = storage.getObject(key)) {
+            return Optional.of(new FigureContent(in.readAllBytes(), mime == null ? "image/jpeg" : mime));
+        } catch (Exception e) {
+            log.debug("读取图片失败 {}: {}", key, e.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    private static String blankToNull(String s) {
+        return s == null || s.isBlank() ? null : s.trim();
+    }
+}

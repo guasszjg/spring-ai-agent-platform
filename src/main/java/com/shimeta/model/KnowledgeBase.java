@@ -114,6 +114,72 @@ public class KnowledgeBase {
     @Column(name = "estimated_cost")
     private Double estimatedCost = 0.0;
 
+    // ==================== 图文知识库（V75）：为空或 TEXT 是纯文字模式，和升级前一样 ====================
+
+    public static final String MODE_TEXT = "TEXT";
+    public static final String MODE_TEXT_IMAGE = "TEXT_IMAGE";
+
+    @Column(name = "content_mode", length = 16)
+    private String contentMode;
+
+    /** OCR / VLM / OCR_THEN_VLM；为空表示 VLM 优先（有图片识别模型用模型，否则用 OCR） */
+    @Column(name = "image_recognition", length = 16)
+    private String imageRecognition;
+
+    /** 知识库单独选的图片识别模型；为空跟随「按用途设置默认模型 › 图片识别」 */
+    @Column(name = "image_recognition_provider_id", length = 64)
+    private String imageRecognitionProviderId;
+
+    @Column(name = "image_recognition_model", length = 200)
+    private String imageRecognitionModel;
+
+    /** 每个文档最多识别的图片数；为空用默认值 */
+    @Column(name = "image_limit")
+    private Integer imageLimit;
+
+    /** 允许把图片发给云端模型或云端 OCR 识别（只有管理员能改） */
+    @Column(name = "cloud_image_recognition_allowed", nullable = false)
+    private Boolean cloudImageRecognitionAllowed = false;
+
+    /** M2：图中原样文字作为派生切片参与检索 */
+    @Column(name = "image_text_retrieval_enabled", nullable = false)
+    private Boolean imageTextRetrievalEnabled = false;
+
+    /** M2：模型生成的图片描述作为检索用索引项参与召回（描述本身不交给问答模型） */
+    @Column(name = "image_description_retrieval_enabled", nullable = false)
+    private Boolean imageDescriptionRetrievalEnabled = true;
+
+    @Column(name = "image_recognition_calls", nullable = false)
+    private Long imageRecognitionCalls = 0L;
+
+    @Column(name = "image_recognition_tokens", nullable = false)
+    private Long imageRecognitionTokens = 0L;
+
+    public boolean textImageMode() {
+        return MODE_TEXT_IMAGE.equalsIgnoreCase(contentMode);
+    }
+
+    public String getContentMode() { return contentMode; }
+    public void setContentMode(String contentMode) { this.contentMode = contentMode; }
+    public String getImageRecognition() { return imageRecognition; }
+    public void setImageRecognition(String imageRecognition) { this.imageRecognition = imageRecognition; }
+    public String getImageRecognitionProviderId() { return imageRecognitionProviderId; }
+    public void setImageRecognitionProviderId(String imageRecognitionProviderId) { this.imageRecognitionProviderId = imageRecognitionProviderId; }
+    public String getImageRecognitionModel() { return imageRecognitionModel; }
+    public void setImageRecognitionModel(String imageRecognitionModel) { this.imageRecognitionModel = imageRecognitionModel; }
+    public Integer getImageLimit() { return imageLimit; }
+    public void setImageLimit(Integer imageLimit) { this.imageLimit = imageLimit; }
+    public Boolean getCloudImageRecognitionAllowed() { return cloudImageRecognitionAllowed; }
+    public void setCloudImageRecognitionAllowed(Boolean cloudImageRecognitionAllowed) { this.cloudImageRecognitionAllowed = cloudImageRecognitionAllowed; }
+    public Boolean getImageTextRetrievalEnabled() { return imageTextRetrievalEnabled; }
+    public void setImageTextRetrievalEnabled(Boolean imageTextRetrievalEnabled) { this.imageTextRetrievalEnabled = imageTextRetrievalEnabled; }
+    public Boolean getImageDescriptionRetrievalEnabled() { return imageDescriptionRetrievalEnabled; }
+    public void setImageDescriptionRetrievalEnabled(Boolean imageDescriptionRetrievalEnabled) { this.imageDescriptionRetrievalEnabled = imageDescriptionRetrievalEnabled; }
+    public Long getImageRecognitionCalls() { return imageRecognitionCalls; }
+    public void setImageRecognitionCalls(Long imageRecognitionCalls) { this.imageRecognitionCalls = imageRecognitionCalls; }
+    public Long getImageRecognitionTokens() { return imageRecognitionTokens; }
+    public void setImageRecognitionTokens(Long imageRecognitionTokens) { this.imageRecognitionTokens = imageRecognitionTokens; }
+
     private LocalDateTime createdAt;
 
     private LocalDateTime updatedAt;

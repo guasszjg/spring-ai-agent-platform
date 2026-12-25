@@ -150,6 +150,84 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
         });
     }
 
+    /**
+     * 图文知识库 M2：给一张图建派生切片（chunkType = FIGURE，内容是图中原样文字，可以交给模型），
+     * 有描述时再建一条指向它的索引项（只用于召回，命中后换成派生切片的内容，描述不交给模型）。
+     * 先删掉这张图原来的派生切片，重复执行不会重复入库。
+     *
+     * @param content     派生切片内容；为空时不建任何切片（只删除）
+     * @param description 图片描述；为空时不建索引项
+     */
+    @Transactional
+    public void replaceFigureChunks(String kbId, String chunkDocumentId, String figureId, String sourceName,
+                                    String contextTitle, Integer pageNumber, String content, String description,
+                                    boolean enabled) {
+        chunkRepository.deleteByFigureIdIn(List.of(figureId));
+        if (content != null && !content.isBlank()) {
+            KnowledgeDocumentChunk c = new KnowledgeDocumentChunk();
+            c.setKnowledgeBaseId(kbId);
+            c.setDocumentId(null);
+            c.setIndexDocumentId(chunkDocumentId);
+            c.setFigureId(figureId);
+            c.setChunkType(KnowledgeDocumentChunk.TYPE_FIGURE);
+            c.setChunkIndex(pageNumber == null ? 0 : Math.max(0, pageNumber - 1));
+            c.setContent(content);
+            c.setContextTitle(contextTitle);
+            c.setCharacterCount(content.length());
+            c.setTokenCount(documentChunker.estimateTokens(content));
+            c.setEnabled(enabled);
+            Map<String, Object> meta = new LinkedHashMap<>();
+            meta.put("sourceName", sourceName);
+            meta.put("figureId", figureId);
+            meta.put("chunkType", KnowledgeDocumentChunk.TYPE_FIGURE);
+            if (pageNumber != null) {
+                meta.put("pageNumber", pageNumber);
+            }
+            try {
+                c.setMetadataJson(objectMapper.writeValueAsString(meta));
+            } catch (Exception e) {
+                c.setMetadataJson("{}");
+            }
+            applyEmbedding(c, embeddingService.embed(DocumentChunker.indexText(contextTitle, content)));
+            c = chunkRepository.save(c);
+            if (description != null && !description.isBlank()) {
+                KnowledgeDocumentChunk idx = new KnowledgeDocumentChunk();
+                idx.setKnowledgeBaseId(kbId);
+                idx.setDocumentId(null);
+                idx.setIndexDocumentId(chunkDocumentId);
+                idx.setIndexSourceId(c.getId());
+                idx.setFigureId(figureId);
+                idx.setChunkType(KnowledgeDocumentChunk.TYPE_INDEX);
+                idx.setChunkIndex(c.getChunkIndex());
+                idx.setContent(description);
+                idx.setParentContent(content);
+                idx.setContextTitle(contextTitle);
+                idx.setMetadataJson(c.getMetadataJson());
+                idx.setCharacterCount(description.length());
+                idx.setTokenCount(documentChunker.estimateTokens(description));
+                idx.setEnabled(enabled);
+                applyEmbedding(idx, embeddingService.embed(DocumentChunker.indexText(contextTitle, description)));
+                chunkRepository.save(idx);
+            }
+        }
+        if (semanticCacheService != null) {
+            semanticCacheService.clearCache(kbId);
+        }
+    }
+
+    /** 删除一批图的派生切片和描述索引项 */
+    @Transactional
+    public int deleteFigureChunks(String kbId, java.util.Collection<String> figureIds) {
+        if (figureIds == null || figureIds.isEmpty()) {
+            return 0;
+        }
+        int n = chunkRepository.deleteByFigureIdIn(figureIds);
+        if (n > 0 && semanticCacheService != null) {
+            semanticCacheService.clearCache(kbId);
+        }
+        return n;
+    }
+
     @Autowired
     public SpringAiKnowledgeBaseProvider(KnowledgeDocumentChunkRepository chunkRepository,
                                          KnowledgeBaseRepository knowledgeBaseRepository,
@@ -952,6 +1030,11 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
             if (ch.getFaqId() != null) {
                 metadata.put("faqId", ch.getFaqId());
             }
+            if (ch.getFigureId() != null) {
+                // 图文知识库 M2：图片派生切片（或经由图片描述索引项命中），回答时带出这张图
+                metadata.put("figureId", ch.getFigureId());
+                metadata.put("figureText", true);
+            }
             if (isImage) {
                 metadata.put("isImage", true);
                 metadata.put("imageUrl", ch.getImageUrl());
@@ -968,7 +1051,7 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
 
             RetrievedChunk rc = RetrievedChunk.builder()
                     .chunkId(viaIndex && ch.getIndexSourceId() != null ? ch.getIndexSourceId() : ch.getId())
-                    .documentId(viaIndex ? ch.getIndexDocumentId() : ch.getDocumentId())
+                    .documentId(viaIndex || ch.getFigureId() != null ? ch.getIndexDocumentId() : ch.getDocumentId())
                     .parentChunkId(ch.getParentChunkId())
                     .sourceName(sourceName)
                     .pageNumber(ch.getChunkIndex() != null ? ch.getChunkIndex() + 1 : 1)

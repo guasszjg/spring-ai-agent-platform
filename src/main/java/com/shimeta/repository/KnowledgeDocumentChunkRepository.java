@@ -124,4 +124,30 @@ public interface KnowledgeDocumentChunkRepository extends JpaRepository<Knowledg
     @Modifying
     @Query("UPDATE KnowledgeDocumentChunk c SET c.enabled = :enabled WHERE c.id = :id AND c.documentId = :documentId")
     int updateEnabledById(@Param("id") String id, @Param("documentId") String documentId, @Param("enabled") boolean enabled);
+
+    // ==================== 图文知识库（V75） ====================
+
+    /** 图片派生切片和图片描述索引项 */
+    @Modifying
+    @Query("DELETE FROM KnowledgeDocumentChunk c WHERE c.figureId IN :figureIds")
+    int deleteByFigureIdIn(@Param("figureIds") java.util.Collection<String> figureIds);
+
+    long countByKnowledgeBaseIdAndFigureIdIsNotNull(String knowledgeBaseId);
+
+    /** 同一父块下的切片 ID（图片关联在某个子切片上，命中同一父块的其他子切片也带图） */
+    interface ParentRow {
+        String getId();
+        String getParentChunkId();
+    }
+
+    @Query("SELECT c.id AS id, c.parentChunkId AS parentChunkId FROM KnowledgeDocumentChunk c "
+            + "WHERE c.parentChunkId IN :parentIds")
+    List<ParentRow> findIdsByParentChunkIdIn(@Param("parentIds") java.util.Collection<String> parentIds);
+
+    /** 文档图片列表：关联切片的预览 */
+    @Query("SELECT c.id AS id, c.chunkIndex AS chunkIndex, c.content AS content, c.contextTitle AS contextTitle, "
+            + "c.parentChunkId AS parentChunkId, LENGTH(c.parentContent) AS parentLength, c.chunkType AS chunkType, "
+            + "c.characterCount AS characterCount, c.enabled AS enabled FROM KnowledgeDocumentChunk c "
+            + "WHERE c.id IN :ids")
+    List<ChunkRow> findRowsByIdIn(@Param("ids") java.util.Collection<String> ids);
 }

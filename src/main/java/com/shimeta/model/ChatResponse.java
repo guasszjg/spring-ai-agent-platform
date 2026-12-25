@@ -252,6 +252,17 @@ public class ChatResponse {
         this.videos = videos == null ? java.util.List.of() : videos;
     }
 
+    /** 图文知识库：参考图片（来自检索到的原文），地址带签名和有效期。没有时为空数组 */
+    private java.util.List<ChatAttachment> attachments = java.util.List.of();
+
+    public java.util.List<ChatAttachment> getAttachments() {
+        return attachments;
+    }
+
+    public void setAttachments(java.util.List<ChatAttachment> attachments) {
+        this.attachments = attachments == null ? java.util.List.of() : attachments;
+    }
+
     public com.shimeta.trace.ChatTrace getTrace() {
         return trace;
     }

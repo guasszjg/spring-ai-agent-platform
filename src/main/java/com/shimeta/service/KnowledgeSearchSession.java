@@ -70,6 +70,13 @@ public class KnowledgeSearchSession {
         return faqVideos;
     }
 
+    private final List<com.shimeta.model.ChatAttachment> figures = new ArrayList<>();
+
+    /** 图文知识库：本次回答所有检索结果带出的文档原图 */
+    public List<com.shimeta.model.ChatAttachment> figures() {
+        return List.copyOf(figures);
+    }
+
     /** 放在系统提示末尾的说明：有哪些知识库、什么时候检索、怎么检索 */
     public String guidance() {
         StringBuilder sb = new StringBuilder("【知识库检索】\n")
@@ -140,6 +147,15 @@ public class KnowledgeSearchSession {
         if (faqImages.isEmpty() && faqVideos.isEmpty() && (hasNewImages || hasNewVideos)) {
             faqImages = hasNewImages ? List.copyOf(result.faqImages()) : List.of();
             faqVideos = hasNewVideos ? List.copyOf(result.faqVideos()) : List.of();
+        }
+        // 图文知识库：汇总本次回答所有检索结果的配图，同一张图只出现一次，最多 3 张
+        if (result.figures() != null) {
+            for (com.shimeta.model.ChatAttachment a : result.figures()) {
+                if (figures.size() < com.shimeta.service.figure.KnowledgeFigureService.MAX_ANSWER_FIGURES
+                        && figures.stream().noneMatch(x -> x.figureId().equals(a.figureId()))) {
+                    figures.add(a);
+                }
+            }
         }
         return result.text();
     }

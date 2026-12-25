@@ -169,6 +169,8 @@ public class AiChatService {
     /** 本次对话检索命中的 FAQ 附图与视频：在拼装知识库上下文时记下，chat() 结束前取出并清空 */
     private static final ThreadLocal<List<String>> RETRIEVED_FAQ_IMAGES = new ThreadLocal<>();
     private static final ThreadLocal<List<String>> RETRIEVED_FAQ_VIDEOS = new ThreadLocal<>();
+    /** 图文知识库：检索到的文档原图（随回答返回，不交给模型） */
+    private static final ThreadLocal<List<com.shimeta.model.ChatAttachment>> RETRIEVED_FIGURES = new ThreadLocal<>();
     private static final com.fasterxml.jackson.databind.ObjectMapper TRACE_MAPPER = new com.fasterxml.jackson.databind.ObjectMapper();
     private ConversationCompactionService compactionService;
 
@@ -214,6 +216,7 @@ public class AiChatService {
         long startTime = System.currentTimeMillis();
         RETRIEVED_FAQ_IMAGES.remove();
         RETRIEVED_FAQ_VIDEOS.remove();
+        RETRIEVED_FIGURES.remove();
 
         boolean enableTrace = !Boolean.FALSE.equals(request.getTraceEnabled());
         ChatTraceContext existingTrace = ChatTraceContext.current();
@@ -251,7 +254,7 @@ public class AiChatService {
                 result.setNavigation(navigation.card());
                 try {
                     conversationService.saveReplyAttachments(result.getConversationId(), result.getImages(),
-                            result.getVideos(), result.getNavigation());
+                            result.getVideos(), result.getNavigation(), result.getAttachments());
                 } catch (RuntimeException e) {
                     log.warn("保存回答附件失败: {}", e.getMessage());
                 }
@@ -583,8 +586,13 @@ public class AiChatService {
             faqImages = knowledgeSession.faqImages();
             faqVideos = knowledgeSession.faqVideos();
         }
+        List<com.shimeta.model.ChatAttachment> figures = RETRIEVED_FIGURES.get();
+        if ((figures == null || figures.isEmpty()) && knowledgeSession != null) {
+            figures = knowledgeSession.figures();
+        }
         RETRIEVED_FAQ_IMAGES.remove();
         RETRIEVED_FAQ_VIDEOS.remove();
+        RETRIEVED_FIGURES.remove();
 
         reply = cleanAnswer(reply);
 
@@ -609,6 +617,7 @@ public class AiChatService {
         response.setToolCalled(toolCalledHolder[0]);
         response.setImages(faqImages);
         response.setVideos(faqVideos);
+        response.setAttachments(figures);
         response.setSkillsLoaded(skillsLoaded);
         response.setKnowledgeSearches(knowledgeSearches);
         response.setPromptTokens(promptTokens);
@@ -1193,6 +1202,12 @@ public class AiChatService {
         if (budget < ContextWindowPlanner.MIN_KNOWLEDGE_TOKENS) {
             if (knowledgeBaseIds != null && !knowledgeBaseIds.isEmpty()) {
                 log.warn("Context window too small for knowledge base content (budget {} tokens), skipping retrieval", budget);
+                ChatTraceContext skipTrace = ChatTraceContext.current();
+                if (skipTrace != null) {
+                    skipTrace.recordInstantStep("KB_RETRIEVE", "知识库检索", "skipped",
+                            String.format("已跳过：提示词占满上下文，剩余 %d tokens，低于 %d tokens 门槛", budget, ContextWindowPlanner.MIN_KNOWLEDGE_TOKENS),
+                            java.util.Map.of("remainingTokens", budget, "minTokens", ContextWindowPlanner.MIN_KNOWLEDGE_TOKENS));
+                }
             }
             return bare;
         }
@@ -1219,6 +1234,9 @@ public class AiChatService {
         }
         if (retrieval.faqVideos() != null && !retrieval.faqVideos().isEmpty()) {
             RETRIEVED_FAQ_VIDEOS.set(retrieval.faqVideos());
+        }
+        if (retrieval.figures() != null && !retrieval.figures().isEmpty()) {
+            RETRIEVED_FIGURES.set(retrieval.figures());
         }
         return retrieval.text();
     }

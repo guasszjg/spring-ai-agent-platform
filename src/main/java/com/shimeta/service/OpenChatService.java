@@ -383,6 +383,7 @@ public class OpenChatService {
                     : PublicUrlResolver.absolute(chatResp.getImages(), publicBaseUrl));
             data.put("videos", outputCheck.isBlocked() ? List.of()
                     : PublicUrlResolver.absolute(chatResp.getVideos(), publicBaseUrl));
+            data.put("attachments", outputCheck.isBlocked() ? List.of() : openAttachments(chatResp, publicBaseUrl));
             data.put("model", chatResp.getModel() != null ? chatResp.getModel() : agent.getModelName());
             data.put("tool_called", chatResp.getToolCalled());
             addNavigation(data, chatResp, outputCheck.isBlocked());
@@ -574,6 +575,7 @@ public class OpenChatService {
             endPayload.put("message_id", msgId);
             endPayload.put("images", blocked ? List.of() : PublicUrlResolver.absolute(chatResp.getImages(), publicBaseUrl));
             endPayload.put("videos", blocked ? List.of() : PublicUrlResolver.absolute(chatResp.getVideos(), publicBaseUrl));
+            endPayload.put("attachments", blocked ? List.of() : openAttachments(chatResp, publicBaseUrl));
             Map<String, Object> metadata = new LinkedHashMap<>();
             metadata.put("model", chatResp.getModel() != null ? chatResp.getModel() : agent.getModelName());
             metadata.put("tokens_used", chatResp.getTokensUsed() != null ? chatResp.getTokensUsed() : 0);
@@ -667,6 +669,28 @@ public class OpenChatService {
             return null;
         }
         return agent;
+    }
+
+    /** 图文知识库配图：地址带签名和有效期，转成绝对地址；调用方不能显示图片时忽略这个字段即可 */
+    static List<Map<String, Object>> openAttachments(ChatResponse response, String publicBaseUrl) {
+        List<Map<String, Object>> out = new java.util.ArrayList<>();
+        if (response.getAttachments() == null) {
+            return out;
+        }
+        for (com.shimeta.model.ChatAttachment a : response.getAttachments()) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("type", a.type());
+            m.put("figure_id", a.figureId());
+            m.put("document_name", a.documentName());
+            m.put("page_number", a.pageNumber());
+            m.put("section_title", a.sectionTitle());
+            m.put("caption", a.caption());
+            m.put("relation_type", a.relationType());
+            m.put("url", PublicUrlResolver.absolute(List.of(a.url()), publicBaseUrl).get(0));
+            m.put("thumbnail_url", PublicUrlResolver.absolute(List.of(a.thumbnailUrl()), publicBaseUrl).get(0));
+            out.add(m);
+        }
+        return out;
     }
 
     static void addNavigation(Map<String, Object> payload, ChatResponse response, boolean blocked) {
