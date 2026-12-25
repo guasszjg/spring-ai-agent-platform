@@ -477,6 +477,9 @@ public class LlmGatewayService {
         if (provider.getLastProbeStatus() == null || provider.getLastProbeStatus().isBlank()) {
             return "还没有做连通测试";
         }
+        if ("UNTESTED".equalsIgnoreCase(provider.getLastProbeStatus())) {
+            return "还没做连通测试";
+        }
         if (!"SUCCESS".equalsIgnoreCase(provider.getLastProbeStatus())) {
             return "最近一次连通测试未通过";
         }
@@ -1364,6 +1367,12 @@ public class LlmGatewayService {
         probe.put("at", LocalDateTime.now().withNano(0).toString());
         probes.put(m.toLowerCase(Locale.ROOT), probe);
         p.setVisionProbe(writeProbes(probes));
+        // 模型有回复就说明通道是通的：还没做过连通测试（如在图片理解页新建的通道）或上次没通过时，记为连通正常
+        if (("SUCCESS".equals(status) || "WRONG".equals(status)) && !"SUCCESS".equalsIgnoreCase(p.getLastProbeStatus())) {
+            p.setLastProbeStatus("SUCCESS");
+            p.setLastProbeMessage("看图测试有回复，连通正常");
+            p.setLastProbeAt(LocalDateTime.now());
+        }
         providerRepository.save(p);
         return visionView(p, m, usageRow(USAGE_VISION).orElse(null));
     }
