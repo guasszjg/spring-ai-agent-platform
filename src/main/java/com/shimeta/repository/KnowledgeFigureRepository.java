@@ -23,6 +23,10 @@ public interface KnowledgeFigureRepository extends JpaRepository<KnowledgeFigure
 
     List<KnowledgeFigure> findByChunkDocumentId(String chunkDocumentId);
 
+    /** 文档图片的指纹：图片数和最近更新时间。任何图片新增、删除、重新识别都会让它变化 */
+    @Query("select count(f), max(f.updatedAt) from KnowledgeFigure f where f.documentId = :docId")
+    List<Object[]> fingerprintByDocument(@Param("docId") String documentId);
+
     @Query("select f.documentId, count(f), sum(case when f.linkStatus = 'LINKED' then 1 else 0 end), "
             + "sum(case when f.recognitionStatus = 'PENDING' then 1 else 0 end) "
             + "from KnowledgeFigure f where f.knowledgeBaseId = :kbId group by f.documentId")

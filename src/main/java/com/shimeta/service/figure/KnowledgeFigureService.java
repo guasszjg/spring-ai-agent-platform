@@ -848,11 +848,37 @@ public class KnowledgeFigureService {
         return out;
     }
 
+    /** 界面词缓存：文档 ID → (图片指纹, 界面词)。指纹变了才重算，不用每次回答都把所有图的文字分一遍词 */
+    private record ChromeEntry(String fingerprint, Set<String> tokens) {
+    }
+
+    private final Map<String, ChromeEntry> chromeCache = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final int CHROME_CACHE_MAX = 500;
+
     /** 文档截图里反复出现的界面词（只用于判断回答配图是否和问题相关） */
-    private Set<String> relevanceChrome(String documentId) {
-        return FigureMatcher.chromeTokens(figureRepository.findByDocumentIdOrderByFigureNoAsc(documentId).stream()
+    Set<String> relevanceChrome(String documentId) {
+        String fp = fingerprint(documentId);
+        ChromeEntry cached = chromeCache.get(documentId);
+        if (cached != null && cached.fingerprint().equals(fp)) {
+            return cached.tokens();
+        }
+        Set<String> tokens = FigureMatcher.chromeTokens(figureRepository.findByDocumentIdOrderByFigureNoAsc(documentId).stream()
                 .filter(x -> KnowledgeFigure.REC_TEXT.equals(x.getRecognitionStatus()))
                 .map(KnowledgeFigure::getRecognizedText).toList(), RELEVANCE_CHROME_RATIO, 4);
+        if (chromeCache.size() >= CHROME_CACHE_MAX) {
+            chromeCache.clear();
+        }
+        chromeCache.put(documentId, new ChromeEntry(fp, Set.copyOf(tokens)));
+        return tokens;
+    }
+
+    private String fingerprint(String documentId) {
+        List<Object[]> rows = figureRepository.fingerprintByDocument(documentId);
+        if (rows == null || rows.isEmpty() || rows.get(0) == null) {
+            return "0";
+        }
+        Object[] r = rows.get(0);
+        return r[0] + "|" + r[1];
     }
 
     /** 开放接口 / 分享链接 / IM 调用时，图片地址绑定本次调用的凭证 */
