@@ -167,6 +167,7 @@ public class KnowledgeBaseService {
     // 图文知识库：检索后选图、上传后提取图片
     private com.shimeta.service.figure.KnowledgeFigureService figureService;
     private org.springframework.context.ApplicationEventPublisher eventPublisher;
+    private DocumentIndexingService documentIndexingService;
 
     @Autowired(required = false)
     public void setFigureService(@org.springframework.context.annotation.Lazy com.shimeta.service.figure.KnowledgeFigureService figureService) {
@@ -176,6 +177,11 @@ public class KnowledgeBaseService {
     @Autowired(required = false)
     public void setEventPublisher(org.springframework.context.ApplicationEventPublisher eventPublisher) {
         this.eventPublisher = eventPublisher;
+    }
+
+    @Autowired(required = false)
+    public void setDocumentIndexingService(@org.springframework.context.annotation.Lazy DocumentIndexingService documentIndexingService) {
+        this.documentIndexingService = documentIndexingService;
     }
 
     /** 问法变了之后，事务提交后在后台补算这个知识库的直答问题向量（只在有智能体开了直答时），第一次提问不用等 */
@@ -1297,6 +1303,9 @@ public class KnowledgeBaseService {
         }
 
         // 2. 级联删除权限授权记录、本地文档与 FAQ 数据
+        if (documentIndexingService != null) {
+            documentIndexingService.cancelAndClearByKnowledgeBase(kb.getId());
+        }
         if (resourceGrantRepository != null) {
             resourceGrantRepository.deleteByResourceTypeAndResourceId(ResourceAuthorizationService.TYPE_KNOWLEDGE_BASE, kb.getId());
         }
@@ -1680,6 +1689,155 @@ public class KnowledgeBaseService {
         return results;
     }
 
+    /**
+     * 异步文档上传：仅对自研（SPRING_AI）知识库生效；先校验、归档原件、创建 waiting 文档记录后立即返回，
+     * 解析/切片/向量化交由 {@link DocumentIndexingService} 在后台执行并汇报实时百分比进度。
+     * Dify 知识库或未注入异步索引服务时自动走同步上传链路。
+     */
+    public List<KnowledgeDocument> uploadDocumentsAsync(String knowledgeBaseId, List<MultipartFile> files,
+                                                        String chunkSettingsJson, boolean autoExtractQa,
+                                                        CurrentActor actor) {
+        KnowledgeBase kb = knowledgeBaseRepository.findById(knowledgeBaseId)
+                .orElseThrow(() -> new IllegalArgumentException("知识库不存在: " + knowledgeBaseId));
+        if (!resourceAuthorizationService.canManageKnowledgeBase(actor, kb)) {
+            throw new IllegalStateException("权限不足：您无权向该知识库上传文档");
+        }
+        if (!"SPRING_AI".equalsIgnoreCase(kb.getProvider()) || documentIndexingService == null) {
+            return uploadDocuments(knowledgeBaseId, files, chunkSettingsJson, actor);
+        }
+
+        if (files == null || files.isEmpty()) {
+            throw new IllegalArgumentException("请选择需要上传的文件");
+        }
+        if (files.size() > MAX_BATCH_COUNT) {
+            throw new IllegalArgumentException("每批最多允许上传 " + MAX_BATCH_COUNT + " 个文件，当前包含 " + files.size() + " 个");
+        }
+
+        for (MultipartFile file : files) {
+            validateFile(file);
+        }
+        rejectDuplicateFiles(kb, files);
+        com.shimeta.rag.pipeline.ChunkSettings chunkSettings = com.shimeta.rag.pipeline.ChunkSettings.parse(chunkSettingsJson);
+
+        List<KnowledgeDocument> results = new ArrayList<>();
+        List<DocumentIndexingService.IndexingJob> jobs = new ArrayList<>();
+
+        for (MultipartFile file : files) {
+            try {
+                byte[] fileBytes = file.getBytes();
+                String sha256 = computeSha256Hex(fileBytes);
+                String externalDocId = UUID.randomUUID().toString();
+                String originalName = file.getOriginalFilename() != null ? file.getOriginalFilename() : "file";
+                String extStr = getFileExtension(originalName).toLowerCase();
+
+                KnowledgeDocument doc = new KnowledgeDocument();
+                doc.setKnowledgeBaseId(kb.getId());
+                doc.setExternalDocId(externalDocId);
+                doc.setName(originalName);
+                doc.setExtension(extStr);
+                doc.setFileSize((long) fileBytes.length);
+                doc.setIndexingStatus("waiting");
+                doc.setWordCount(0L);
+                doc.setTokenCount(0L);
+                doc.setEnabled(true);
+                doc.setSha256(sha256);
+                doc.setChunkSettings(chunkSettings != null ? chunkSettings.toJson() : null);
+                doc.setFileFormat(extStr.isBlank() ? "TXT" : extStr.toUpperCase());
+                doc.setParserType(switch (extStr) {
+                    case "csv", "tsv" -> "CSV_HEADER_ATTACH";
+                    case "docx" -> "DOCX_OOXML";
+                    case "pdf" -> chunkSettings != null && chunkSettings.pdfOcr() ? "PDF_FORCE_OCR" : "PDF_STREAM";
+                    case "png", "jpg", "jpeg", "bmp", "webp" -> "IMAGE_OCR";
+                    case "json" -> "JSON_PARSER";
+                    default -> "DIRECT_TEXT";
+                });
+                doc.setIsScanned(Set.of("png", "jpg", "jpeg", "bmp", "webp").contains(extStr));
+                doc = documentRepository.save(doc);
+
+                // 先持久化原件，确保 HTTP 请求结束后后台线程和后续重建索引/图文提取可用
+                if (objectStorageService != null && sourceRevisionRepository != null) {
+                    try {
+                        String objectKey = "kb/" + kb.getId() + "/docs/" + doc.getId() + "/" + doc.getName();
+                        String storedSha = objectStorageService.putObject(
+                                objectKey,
+                                new java.io.ByteArrayInputStream(fileBytes),
+                                fileBytes.length,
+                                file.getContentType() != null ? file.getContentType() : "application/octet-stream"
+                        );
+                        KnowledgeSourceRevision revision = new KnowledgeSourceRevision();
+                        revision.setKnowledgeBaseId(kb.getId());
+                        revision.setDocumentId(doc.getId());
+                        revision.setRevisionNo(1);
+                        revision.setFileName(doc.getName());
+                        revision.setExtension(doc.getExtension());
+                        revision.setMimeType(file.getContentType());
+                        revision.setSizeBytes((long) fileBytes.length);
+                        revision.setSha256(storedSha != null ? storedSha : sha256);
+                        revision.setObjectKey(objectKey);
+                        revision.setStorageType("LOCAL");
+                        revision = sourceRevisionRepository.save(revision);
+
+                        doc.setCurrentRevisionId(revision.getId());
+                        if (storedSha != null && !storedSha.isBlank()) {
+                            doc.setSha256(storedSha);
+                        }
+                        doc.setObjectKey(objectKey);
+                        doc = documentRepository.save(doc);
+                    } catch (Exception se) {
+                        log.warn("异步上传文档原件本地归档失败 (docId={}): {}", doc.getId(), se.getMessage());
+                    }
+                }
+
+                DocumentIndexingService.IndexingJob job = new DocumentIndexingService.IndexingJob(
+                        doc.getId(),
+                        kb.getId(),
+                        kb.getExternalDatasetId(),
+                        externalDocId,
+                        doc.getName(),
+                        fileBytes,
+                        chunkSettings,
+                        kb.textImageMode(),
+                        autoExtractQa,
+                        actor
+                );
+                documentIndexingService.registerQueued(job);
+                documentIndexingService.fillProgress(List.of(doc));
+                jobs.add(job);
+                results.add(doc);
+            } catch (Exception e) {
+                log.error("异步接收文件「{}」失败: {}", file.getOriginalFilename(), e.getMessage(), e);
+                throw new RuntimeException("上传文件「" + file.getOriginalFilename() + "」失败: " + e.getMessage(), e);
+            }
+        }
+
+        kb.setDocumentCount((int) documentRepository.countByKnowledgeBaseId(kb.getId()));
+        knowledgeBaseRepository.save(kb);
+
+        Runnable submitAll = () -> jobs.forEach(documentIndexingService::submit);
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            submitAll.run();
+                        }
+                    });
+        } else {
+            submitAll.run();
+        }
+
+        return results;
+    }
+
+    private static String computeSha256Hex(byte[] bytes) {
+        try {
+            return java.util.HexFormat.of().formatHex(
+                    java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     @Transactional(readOnly = true)
     public PageResult<KnowledgeDocument> searchDocuments(String knowledgeBaseId, String keyword, String status, int page, int size) {
         return searchDocuments(knowledgeBaseId, keyword, status, page, size, CurrentActor.get());
@@ -1722,6 +1880,11 @@ public class KnowledgeBaseService {
 
         if (!doc.getKnowledgeBaseId().equals(kb.getId())) {
             throw new IllegalArgumentException("文档不属于该知识库");
+        }
+
+        // 若该文档仍在后台排队或建索引，先取消并清理进度快照
+        if (documentIndexingService != null) {
+            documentIndexingService.cancelAndClear(doc.getId());
         }
 
         // 同步在底层 Dify 中删除文档

@@ -82,10 +82,33 @@ public class KnowledgeDocument {
     @jakarta.persistence.Transient
     private Long enabledChunkCount;
 
+    /** 列表展示用：异步建索引实时进度（0–100），不入库 */
+    @jakarta.persistence.Transient
+    private Integer indexingPercent;
+    @jakarta.persistence.Transient
+    private String indexingStage;
+    @jakarta.persistence.Transient
+    private String indexingStageLabel;
+    @jakarta.persistence.Transient
+    private Integer indexingDone;
+    @jakarta.persistence.Transient
+    private Integer indexingTotal;
+
     public Long getChunkCount() { return chunkCount; }
     public void setChunkCount(Long chunkCount) { this.chunkCount = chunkCount; }
     public Long getEnabledChunkCount() { return enabledChunkCount; }
     public void setEnabledChunkCount(Long enabledChunkCount) { this.enabledChunkCount = enabledChunkCount; }
+
+    public Integer getIndexingPercent() { return indexingPercent; }
+    public void setIndexingPercent(Integer indexingPercent) { this.indexingPercent = indexingPercent; }
+    public String getIndexingStage() { return indexingStage; }
+    public void setIndexingStage(String indexingStage) { this.indexingStage = indexingStage; }
+    public String getIndexingStageLabel() { return indexingStageLabel; }
+    public void setIndexingStageLabel(String indexingStageLabel) { this.indexingStageLabel = indexingStageLabel; }
+    public Integer getIndexingDone() { return indexingDone; }
+    public void setIndexingDone(Integer indexingDone) { this.indexingDone = indexingDone; }
+    public Integer getIndexingTotal() { return indexingTotal; }
+    public void setIndexingTotal(Integer indexingTotal) { this.indexingTotal = indexingTotal; }
 
     private Boolean enabled = true;
 

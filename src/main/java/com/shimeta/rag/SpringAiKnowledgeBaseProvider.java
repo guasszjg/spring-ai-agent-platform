@@ -46,6 +46,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
+import java.util.function.BooleanSupplier;
 
 /**
  * Spring AI 原生自研 RAG 引擎 Provider 实现
@@ -86,10 +88,16 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
     }
 
     private org.springframework.context.ApplicationEventPublisher eventPublisher;
+    private org.springframework.transaction.PlatformTransactionManager transactionManager;
 
     @Autowired(required = false)
     public void setEventPublisher(org.springframework.context.ApplicationEventPublisher eventPublisher) {
         this.eventPublisher = eventPublisher;
+    }
+
+    @Autowired(required = false)
+    public void setTransactionManager(org.springframework.transaction.PlatformTransactionManager transactionManager) {
+        this.transactionManager = transactionManager;
     }
 
     /** 文档的切片重建了（补充索引项要按内容重新挂到新分块上） */
@@ -488,10 +496,123 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
         return pieces;
     }
 
+    /** 文档异步建索引的阶段进度回调 */
+    @FunctionalInterface
+    public interface IndexProgressListener {
+        void onStage(String stage, int done, int total);
+    }
+
+    /** 异步建索引完成后的文档摘要 */
+    public record IndexedDocumentResult(
+            String externalDocId,
+            String fileName,
+            long wordCount,
+            long tokenCount,
+            int chunkCount,
+            String fileFormat,
+            String parserType,
+            boolean scanned
+    ) {}
+
+    /**
+     * 按原始字节流执行「解析 → 切片 → 逐块向量化 → 写入切片」，并实时回调各阶段进度。
+     * 不在整个向量化循环上开启长事务，避免大文档长时间占用数据库连接；仅在最终写入切片阶段短事务落库。
+     */
+    public IndexedDocumentResult indexDocumentBytes(String externalDatasetId, String docId, String fileName,
+                                                    byte[] fileBytes, ChunkSettings chunkSettings,
+                                                    IndexProgressListener listener,
+                                                    BooleanSupplier cancelledCheck) {
+        String kbId = resolveKnowledgeBaseId(externalDatasetId);
+        if (kbId == null) {
+            kbId = externalDatasetId;
+        }
+        String safeName = (fileName != null && !fileName.isBlank())
+                ? fileName
+                : "document_" + UUID.randomUUID().toString().substring(0, 8);
+        byte[] safeBytes = fileBytes != null ? fileBytes : new byte[0];
+        boolean pdfOcr = chunkSettings != null && chunkSettings.pdfOcr();
+
+        checkNotCancelled(cancelledCheck);
+        notifyStage(listener, pdfOcr ? "OCR" : "PARSING", 0, 0);
+
+        DocumentParsingService.ParseResult parseResult = documentParsingService.parse(
+                safeBytes, safeName, pdfOcr,
+                (donePages, totalPages) -> {
+                    checkNotCancelled(cancelledCheck);
+                    notifyStage(listener, "OCR", donePages, totalPages);
+                });
+
+        checkNotCancelled(cancelledCheck);
+        String textContent = parseResult.text();
+        if (textContent == null || textContent.isBlank()) {
+            textContent = safeBytes.length > 0 ? new String(safeBytes, StandardCharsets.UTF_8) : "";
+        }
+
+        long totalTokens = documentChunker.estimateTokens(textContent);
+        notifyStage(listener, "CHUNKING", 0, 0);
+
+        List<KnowledgeDocumentChunk> entities = buildChunks(
+                kbId, docId, safeName, parseResult, textContent, null, chunkSettings, listener, cancelledCheck);
+
+        checkNotCancelled(cancelledCheck);
+        notifyStage(listener, "SAVING", entities.size(), entities.size());
+
+        saveChunksAndPostProcess(kbId, docId, entities);
+
+        log.info("Spring AI 异步解析与向量入库完成: kbId={}, docId={}, fileName={}, format={}, parser={}, chunkCount={}, tokens={}",
+                kbId, docId, safeName, parseResult.format(), parseResult.parserType(), entities.size(), totalTokens);
+
+        return new IndexedDocumentResult(
+                docId,
+                safeName,
+                textContent.length(),
+                totalTokens,
+                entities.size(),
+                parseResult.format(),
+                parseResult.parserType(),
+                parseResult.isScanned()
+        );
+    }
+
+    @Transactional
+    public void saveChunksAndPostProcess(String kbId, String docId, List<KnowledgeDocumentChunk> entities) {
+        Runnable saveAction = () -> {
+            chunkRepository.deleteByDocumentId(docId);
+            chunkRepository.deleteByIndexDocumentId(docId);
+            chunkRepository.saveAll(entities);
+            afterChunksSaved(kbId, entities);
+        };
+        if (transactionManager != null) {
+            new org.springframework.transaction.support.TransactionTemplate(transactionManager)
+                    .executeWithoutResult(status -> saveAction.run());
+        } else {
+            saveAction.run();
+        }
+    }
+
+    private static void notifyStage(IndexProgressListener listener, String stage, int done, int total) {
+        if (listener != null) {
+            listener.onStage(stage, done, total);
+        }
+    }
+
+    private static void checkNotCancelled(BooleanSupplier cancelledCheck) {
+        if ((cancelledCheck != null && cancelledCheck.getAsBoolean()) || Thread.currentThread().isInterrupted()) {
+            throw new CancellationException("文档索引任务已取消");
+        }
+    }
+
     /** 解析结果切片、加上下文标题、向量化，返回待保存的切片（不保存） */
     private List<KnowledgeDocumentChunk> buildChunks(String kbId, String docId, String fileName,
                                                      DocumentParsingService.ParseResult parseResult, String textContent,
                                                      EmbeddingConfig embeddingConfig, ChunkSettings chunkSettings) {
+        return buildChunks(kbId, docId, fileName, parseResult, textContent, embeddingConfig, chunkSettings, null, null);
+    }
+
+    private List<KnowledgeDocumentChunk> buildChunks(String kbId, String docId, String fileName,
+                                                     DocumentParsingService.ParseResult parseResult, String textContent,
+                                                     EmbeddingConfig embeddingConfig, ChunkSettings chunkSettings,
+                                                     IndexProgressListener listener, BooleanSupplier cancelledCheck) {
         // P2: 高级父子切片管线 (Parent-Child Chunking)；分块大小按文档的分块设置
         List<DocumentChunker.ParentChildPiece> pieces = splitPieces(textContent, chunkSettings);
         // 3.2：每个切片带上「文档名 › 章 › 节」，向量化和关键词检索用标题 + 正文
@@ -502,8 +623,11 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
         String docImageCaption = (parseResult.metadata().get("imageCaption") != null) ? String.valueOf(parseResult.metadata().get("imageCaption")) : null;
 
         List<KnowledgeDocumentChunk> entities = new ArrayList<>();
+        int totalPieces = pieces.size();
+        notifyStage(listener, "EMBEDDING", 0, totalPieces);
 
-        for (int pieceNo = 0; pieceNo < pieces.size(); pieceNo++) {
+        for (int pieceNo = 0; pieceNo < totalPieces; pieceNo++) {
+            checkNotCancelled(cancelledCheck);
             DocumentChunker.ParentChildPiece piece = pieces.get(pieceNo);
             String contextTitle = isDocImage ? null : titles.get(pieceNo);
             KnowledgeDocumentChunk chunk = new KnowledgeDocumentChunk();
@@ -562,6 +686,7 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
             }
 
             entities.add(chunk);
+            notifyStage(listener, "EMBEDDING", pieceNo + 1, totalPieces);
         }
         return entities;
     }

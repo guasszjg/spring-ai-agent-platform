@@ -27,12 +27,12 @@ public class FigureRecognizers {
     public static final String OCR_THEN_VLM = "OCR_THEN_VLM";
 
     /** 提示词版本：改了提示词就加一，已有图片可以「重新识别」 */
-    public static final String VLM_PROMPT_VERSION = "v1";
+    public static final String VLM_PROMPT_VERSION = "v2";
     public static final String OCR_PROMPT_VERSION = "ocr1";
 
     static final String VLM_PROMPT = """
             请识别这张图片，只返回一个 JSON 对象，不要输出其他任何内容：
-            {"text": "图中能看清的文字，按原样逐字抄写，保留型号、数字和符号；看不清的不要猜；没有文字就填空字符串", "description": "用一两句话客观描述画面内容，100 字以内；看不清的型号和参数不要写"}""";
+            {"text": "按从上到下、从左到右的顺序，完整抄写图中所有清晰可见的文字（包括页签、标题、所有按钮、菜单、选项、字段名、提示语、型号、数字和符号），不同区域用空格或换行隔开；不要只抄高亮选中项，不要省略未选中按钮的文字；看不清的不要猜；整张图完全没有文字才填空字符串", "description": "用一两句话客观描述画面内容，100 字以内；看不清的型号和参数不要写"}""";
 
     /** 一种识别方式：kind 是 OCR / VLM，model 用于缓存和显示 */
     public record Recognizer(String kind, String model, LlmGatewayService.VisionRoute route, boolean cloud) {

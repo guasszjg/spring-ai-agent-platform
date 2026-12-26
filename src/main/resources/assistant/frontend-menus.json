@@ -129,6 +129,13 @@
             ]
           },
           {
+            "id": "gateway-vision",
+            "name": "图片理解",
+            "roles": [
+              "SUPER_ADMIN"
+            ]
+          },
+          {
             "id": "gateway-dify",
             "name": "Dify 知识引擎",
             "roles": [

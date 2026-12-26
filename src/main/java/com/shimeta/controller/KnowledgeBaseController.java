@@ -55,10 +55,16 @@ public class KnowledgeBaseController {
     }
 
     private com.shimeta.service.KnowledgeDocumentDetailService documentDetailService;
+    private com.shimeta.service.DocumentIndexingService documentIndexingService;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setDocumentDetailService(com.shimeta.service.KnowledgeDocumentDetailService documentDetailService) {
         this.documentDetailService = documentDetailService;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setDocumentIndexingService(com.shimeta.service.DocumentIndexingService documentIndexingService) {
+        this.documentIndexingService = documentIndexingService;
     }
 
     private boolean checkAdmin() {
@@ -156,15 +162,38 @@ public class KnowledgeBaseController {
     public ResponseEntity<ApiResponse<List<KnowledgeDocument>>> uploadDocuments(
             @PathVariable String id,
             @RequestParam("files") List<MultipartFile> files,
-            @RequestParam(value = "chunkSettings", required = false) String chunkSettings) {
+            @RequestParam(value = "chunkSettings", required = false) String chunkSettings,
+            @RequestParam(value = "async", defaultValue = "false") boolean async,
+            @RequestParam(value = "autoExtractQa", defaultValue = "false") boolean autoExtractQa) {
         try {
-            List<KnowledgeDocument> uploaded = knowledgeBaseService.uploadDocuments(id, files, chunkSettings,
-                    com.shimeta.security.CurrentActor.get());
-            return ResponseEntity.ok(ApiResponse.ok("已成功上传 " + uploaded.size() + " 个文档至知识库", uploaded));
+            List<KnowledgeDocument> uploaded = async
+                    ? knowledgeBaseService.uploadDocumentsAsync(id, files, chunkSettings, autoExtractQa, CurrentActor.get())
+                    : knowledgeBaseService.uploadDocuments(id, files, chunkSettings, CurrentActor.get());
+            String msg = async
+                    ? "已接收 " + uploaded.size() + " 个文档，正在后台解析并建立向量索引"
+                    : "已成功上传 " + uploaded.size() + " 个文档至知识库";
+            return ResponseEntity.ok(ApiResponse.ok(msg, uploaded));
         } catch (IllegalStateException e) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(e.getMessage()));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
+        }
+    }
+
+    /** 查询知识库文档异步建索引的实时百分比进度 */
+    @GetMapping("/{id}/documents/indexing-progress")
+    public ResponseEntity<ApiResponse<List<com.shimeta.service.DocumentIndexingService.ProgressSnapshot>>> getIndexingProgress(
+            @PathVariable String id) {
+        try {
+            knowledgeBaseService.getKnowledgeBaseById(id);
+            List<com.shimeta.service.DocumentIndexingService.ProgressSnapshot> list = documentIndexingService != null
+                    ? documentIndexingService.listProgress(id)
+                    : List.of();
+            return ResponseEntity.ok(ApiResponse.ok(list));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(e.getMessage()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(ApiResponse.error(e.getMessage()));
         }
     }
 
@@ -196,6 +225,9 @@ public class KnowledgeBaseController {
             if (documentDetailService != null && result.getRecords() != null) {
                 documentDetailService.fillChunkCounts(result.getRecords());
             }
+            if (documentIndexingService != null && result.getRecords() != null) {
+                documentIndexingService.fillProgress(result.getRecords());
+            }
             return ResponseEntity.ok(ApiResponse.ok(result));
         } catch (IllegalStateException e) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(e.getMessage()));
@@ -224,6 +256,9 @@ public class KnowledgeBaseController {
             @PathVariable String docId) {
         try {
             KnowledgeDocument doc = knowledgeBaseService.refreshDocumentStatus(id, docId);
+            if (documentIndexingService != null && doc != null) {
+                documentIndexingService.fillProgress(List.of(doc));
+            }
             return ResponseEntity.ok(ApiResponse.ok("文档状态刷新成功", doc));
         } catch (IllegalStateException e) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(e.getMessage()));

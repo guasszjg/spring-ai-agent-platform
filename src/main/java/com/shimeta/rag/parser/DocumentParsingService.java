@@ -47,6 +47,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
@@ -114,6 +115,14 @@ public class DocumentParsingService {
 
     /** @param pdfOcr PDF 每页转成图片后 OCR，不读文字层；对其他格式没有影响 */
     public ParseResult parse(byte[] fileBytes, String filename, boolean pdfOcr) {
+        return parse(fileBytes, filename, pdfOcr, null);
+    }
+
+    /**
+     * 多格式解析，支持可选的 PDF 强制 OCR 逐页进度回调 {@code ocrPageProgress.accept(donePages, totalPages)}。
+     */
+    public ParseResult parse(byte[] fileBytes, String filename, boolean pdfOcr,
+                             BiConsumer<Integer, Integer> ocrPageProgress) {
         if (fileBytes == null || fileBytes.length == 0) {
             return ParseResult.ofText("", "UNKNOWN", "EMPTY", Map.of());
         }
@@ -127,7 +136,7 @@ public class DocumentParsingService {
                 case "docx" -> parseDocx(fileBytes);
                 case "xlsx", "xls" -> parseSpreadsheet(fileBytes, ext);
                 case "html", "htm" -> parseHtml(fileBytes);
-                case "pdf" -> pdfOcr ? parsePdfByOcr(fileBytes, filename) : parsePdf(fileBytes, filename);
+                case "pdf" -> pdfOcr ? parsePdfByOcr(fileBytes, filename, ocrPageProgress) : parsePdf(fileBytes, filename);
                 case "png", "jpg", "jpeg", "bmp", "webp" -> parseImage(fileBytes, filename, ext);
                 case "json" -> parseJson(fileBytes);
                 default -> parsePlainText(fileBytes, ext);
@@ -641,7 +650,7 @@ public class DocumentParsingService {
      * 强制 OCR：每页按 {@value #OCR_DPI} DPI 渲染成 PNG，逐页交给 OCR，按页拼回全文。
      * 某页没识别出字时跳过；全部页都失败才报错。
      */
-    private ParseResult parsePdfByOcr(byte[] bytes, String filename) {
+    private ParseResult parsePdfByOcr(byte[] bytes, String filename, BiConsumer<Integer, Integer> ocrPageProgress) {
         if (ocrService == null || !ocrService.isAvailable()) {
             throw new PdfOcrException("没有可用的 OCR 服务，请先在「模型网关 › OCR 识别」里配置并启用");
         }
@@ -661,9 +670,15 @@ public class DocumentParsingService {
                 throw new PdfOcrException("强制 OCR 最多处理 " + MAX_OCR_PAGES + " 页，这个文件有 " + pageCount
                         + " 页。请拆分后再上传，或取消强制 OCR");
             }
+            if (ocrPageProgress != null) {
+                ocrPageProgress.accept(0, pageCount);
+            }
             PDFRenderer renderer = new PDFRenderer(document);
             String base = filename == null ? "document" : filename.replaceAll("(?i)\\.pdf$", "");
             for (int i = 0; i < pageCount; i++) {
+                if (Thread.currentThread().isInterrupted()) {
+                    throw new PdfOcrException("OCR 解析任务已取消");
+                }
                 byte[] png;
                 try {
                     java.awt.image.BufferedImage image = renderer.renderImageWithDPI(i, OCR_DPI, ImageType.RGB);
@@ -674,6 +689,9 @@ public class DocumentParsingService {
                     failedPages++;
                     lastError = "第 " + (i + 1) + " 页转图片失败：" + e.getMessage();
                     pages.add("");
+                    if (ocrPageProgress != null) {
+                        ocrPageProgress.accept(i + 1, pageCount);
+                    }
                     continue;
                 }
                 OcrService.OcrResult r = ocrService.parseImage(png, base + "-p" + (i + 1) + ".png");
@@ -685,6 +703,9 @@ public class DocumentParsingService {
                     failedPages++;
                     lastError = r.errorMessage();
                     pages.add("");
+                }
+                if (ocrPageProgress != null) {
+                    ocrPageProgress.accept(i + 1, pageCount);
                 }
             }
         } catch (PdfOcrException e) {
