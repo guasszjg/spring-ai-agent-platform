@@ -683,10 +683,13 @@ public class KnowledgeBaseService {
 
             FaqMedia faqMedia = topFaqMedia(allChunks, knowledgeBaseIds);
             List<com.shimeta.model.ChatAttachment> figures = List.of();
+            Map<String, Object> figureReport = null;
             if (figureService != null && !allChunks.isEmpty()) {
                 try {
-                    figures = figureService.attachmentsFor(allChunks, mergedIds,
+                    var selection = figureService.selectFigures(allChunks, mergedIds,
                             com.shimeta.service.figure.KnowledgeFigureService.MAX_ANSWER_FIGURES, query);
+                    figures = selection.attachments();
+                    figureReport = selection.report();
                 } catch (RuntimeException e) {
                     log.warn("查询知识库配图失败: {}", e.getMessage());
                 }
@@ -728,6 +731,10 @@ public class KnowledgeBaseService {
                 }
                 if (!faqMedia.videos().isEmpty()) {
                     kbEndDetail.put("faqVideos", faqMedia.videos().size());
+                }
+                // 选图说明：带了哪几张、其余为什么没带（没关联 / 被过滤），只在有图文知识库参与时写
+                if (figureReport != null && (!figures.isEmpty() || figureReport.get("skipped") != null)) {
+                    kbEndDetail.put("figureSelection", figureReport);
                 }
                 if (!figures.isEmpty()) {
                     kbEndDetail.put("figures", figures.stream().map(com.shimeta.model.ChatAttachment::figureId).toList());

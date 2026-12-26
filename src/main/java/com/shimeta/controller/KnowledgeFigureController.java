@@ -59,6 +59,14 @@ public class KnowledgeFigureController {
     public record ConfirmRequest(List<String> figureIds) {
     }
 
+    /** 召回测试：整次回答最终会带哪几张图，其余为什么没带 */
+    @PostMapping("/api/knowledge-bases/{id}/figures/final-selection")
+    public ResponseEntity<ApiResponse<KnowledgeFigureService.FigureSelection>> finalSelection(@PathVariable String id,
+                                                                                            @RequestBody ChunkFiguresRequest body) {
+        return wrap(() -> service.finalSelection(id, body == null ? null : body.chunks(), body == null ? null : body.query(),
+                CurrentActor.get()), null);
+    }
+
     /** 待确认的图批量确认当前关联 */
     @PostMapping("/api/knowledge-bases/{id}/figures/confirm-current")
     public ResponseEntity<ApiResponse<Map<String, Object>>> confirmCurrent(@PathVariable String id, @RequestBody ConfirmRequest body) {

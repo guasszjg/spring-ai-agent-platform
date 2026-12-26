@@ -898,8 +898,38 @@ public class KnowledgeFigureService {
         return out;
     }
 
-    /** 召回测试里的一条命中：chunkId、父块 ID，图片切片还带 figureId */
-    public record ChunkRef(String chunkId, String parentChunkId, String figureId) {
+    /** 召回测试里的一条命中：chunkId、父块 ID，图片切片还带 figureId；score 为检索分（整次选图时用） */
+    public record ChunkRef(String chunkId, String parentChunkId, String figureId, Double score) {
+        public ChunkRef(String chunkId, String parentChunkId, String figureId) {
+            this(chunkId, parentChunkId, figureId, null);
+        }
+    }
+
+    /**
+     * 召回测试：按整次回答的规则（同一批命中、同样的排名和分数、同一个问题）算最终会带哪几张图、其余为什么没带。
+     * 和逐条预览分开：逐条预览只看单个分块关联了哪些图。
+     */
+    @Transactional(readOnly = true)
+    public FigureSelection finalSelection(String kbId, List<ChunkRef> refs, String query, CurrentActor actor) {
+        KnowledgeBase kb = requireView(kbId, actor);
+        if (!kb.textImageMode() || refs == null || refs.isEmpty()) {
+            return new FigureSelection(List.of(), Map.of("result", "NO_CHUNKS"));
+        }
+        List<RetrievedChunk> chunks = new ArrayList<>();
+        for (ChunkRef r : refs.stream().limit(50).toList()) {
+            if (r == null || r.chunkId() == null) {
+                continue;
+            }
+            Map<String, Object> meta = new HashMap<>();
+            if (r.figureId() != null && !r.figureId().isBlank()) {
+                meta.put("figureId", r.figureId());
+            }
+            chunks.add(RetrievedChunk.builder().chunkId(r.chunkId()).parentChunkId(r.parentChunkId())
+                    .content("").score(r.score()).metadata(meta).build());
+        }
+        FigureSelection sel = selectFigures(chunks, null, MAX_ANSWER_FIGURES, query == null ? "" : query);
+        List<ChatAttachment> own = sel.attachments().stream().filter(a -> kbId.equals(a.knowledgeBaseId())).toList();
+        return new FigureSelection(own, sel.report());
     }
 
     /** 召回测试：每条命中分块各自会带出哪些图（和回答选图的规则一样，每条最多 3 张）。chunkId → 图片 */
@@ -1022,14 +1052,47 @@ public class KnowledgeFigureService {
     }
 
     /**
+     * 选图结果和说明：attachments 是最终带上的图；report 说明为什么带了这几张、其余的为什么没带，
+     * 写进调用链（「没有关联」「没检索到」「被选图规则过滤」分开）。
+     * report：chunks（参与选图的切片数）、droppedChunks（排名靠后或分数不到第一名 70% 的切片数）、
+     * linkedChunks（有关联图的切片数）、picked、skipped（[{figureId, reason}]）、result（为空时的原因）。
+     */
+    public record FigureSelection(List<ChatAttachment> attachments, Map<String, Object> report) {
+    }
+
+    /**
      * @param query 用户问题；不为空时只带和问题有相同实词的图，并且只看排名靠前的切片
      */
     @Transactional(readOnly = true)
     public List<ChatAttachment> attachmentsFor(List<RetrievedChunk> chunks, Map<String, List<String>> merged, int max,
                                                String query) {
+        return selectFigures(chunks, merged, max, query).attachments();
+    }
+
+    private static FigureSelection emptySelection(Map<String, Object> report, String result) {
+        report.put("picked", List.of());
+        report.put("result", result);
+        return new FigureSelection(List.of(), report);
+    }
+
+    /**
+     * 选图：
+     * <ol>
+     *   <li>只看排名前 3、分数不低于第一名 70% 的正文切片（图片识别切片只看分数）；</li>
+     *   <li>候选顺序：切片排名 → 关联类型（图注 / 手动优先）→ 匹配分；同一父块的其他子切片关联的图排在所有直接关联之后，
+     *       而且必须和问题有相同实词才带（不能只凭同属一个父块就带图）；</li>
+     *   <li>同一张图（同一文件）在文档里出现多处时只带排名最靠前的那一处，返回那一处的页码和章节；</li>
+     *   <li>过滤停用的图、纯文字库、停用的文档、和问题没有相同实词的图，最多 max 张。</li>
+     * </ol>
+     */
+    @Transactional(readOnly = true)
+    public FigureSelection selectFigures(List<RetrievedChunk> chunks, Map<String, List<String>> merged, int max, String query) {
+        Map<String, Object> report = new LinkedHashMap<>();
         if (chunks == null || chunks.isEmpty() || max <= 0) {
-            return List.of();
+            report.put("chunks", 0);
+            return emptySelection(report, "NO_CHUNKS");
         }
+        int dropped = 0;
         if (query != null) {
             double top = chunks.stream().filter(c -> c.score() != null).mapToDouble(RetrievedChunk::score).max().orElse(0);
             List<RetrievedChunk> kept = new ArrayList<>();
@@ -1039,16 +1102,21 @@ public class KnowledgeFigureService {
                 boolean closeToTop = top <= 0 || c.score() == null || c.score() >= top * FIGURE_SCORE_RATIO;
                 if (figureChunk ? closeToTop : textRank++ < FIGURE_TOP_CHUNKS && closeToTop) {
                     kept.add(c);
+                } else {
+                    dropped++;
                 }
             }
             chunks = kept;
-            if (chunks.isEmpty()) {
-                return List.of();
-            }
+        }
+        report.put("chunks", chunks.size());
+        report.put("droppedChunks", dropped);
+        if (chunks.isEmpty()) {
+            return emptySelection(report, "NO_CHUNKS");
         }
         Set<String> qTokens = queryTokens(query);
-        // 每个切片（按排名）对应的候选图：派生切片直接带图，普通切片查关联表（含同一父块的其他子切片）
+        // 每个切片（按排名）对应的候选图：派生切片直接带图，普通切片查关联表；同一父块的其他子切片单独列
         List<List<String>> chunkIdGroups = new ArrayList<>();
+        List<List<String>> siblingGroups = new ArrayList<>();
         Set<String> parentIds = new LinkedHashSet<>();
         for (RetrievedChunk c : chunks) {
             List<String> group = new ArrayList<>();
@@ -1073,10 +1141,17 @@ public class KnowledgeFigureService {
         for (int i = 0; i < chunks.size(); i++) {
             RetrievedChunk c = chunks.get(i);
             List<String> group = chunkIdGroups.get(i);
+            List<String> sib = new ArrayList<>();
             if (c.parentChunkId() != null) {
-                group.addAll(siblings.getOrDefault(c.parentChunkId(), List.of()));
+                for (String id : siblings.getOrDefault(c.parentChunkId(), List.of())) {
+                    if (!group.contains(id)) {
+                        sib.add(id);
+                    }
+                }
             }
+            siblingGroups.add(sib);
             allChunkIds.addAll(group);
+            allChunkIds.addAll(sib);
         }
         Map<String, List<KnowledgeChunkFigure>> linksByChunk = new HashMap<>();
         if (!allChunkIds.isEmpty()) {
@@ -1084,26 +1159,45 @@ public class KnowledgeFigureService {
                 linksByChunk.computeIfAbsent(l.getChunkId(), k -> new ArrayList<>()).add(l);
             }
         }
-        // 候选顺序：切片排名 → 关联类型 → 匹配分
+        Comparator<KnowledgeChunkFigure> byRelation = Comparator.comparingInt((KnowledgeChunkFigure l) -> relationRank(l.getRelationType()))
+                .thenComparing(l -> -(l.getMatchScore() == null ? 0 : l.getMatchScore()));
+        // 候选：{图片 ID, 关联类型, 是否只因同一父块}
         List<String[]> ordered = new ArrayList<>();
+        int linkedChunks = 0;
         for (int i = 0; i < chunks.size(); i++) {
             RetrievedChunk c = chunks.get(i);
             Object figureId = c.metadata() == null ? null : c.metadata().get("figureId");
+            boolean any = false;
             if (figureId != null) {
-                ordered.add(new String[]{String.valueOf(figureId), "FIGURE_TEXT"});
+                ordered.add(new String[]{String.valueOf(figureId), "FIGURE_TEXT", "0"});
+                any = true;
             }
             List<KnowledgeChunkFigure> links = new ArrayList<>();
             for (String id : chunkIdGroups.get(i)) {
                 links.addAll(linksByChunk.getOrDefault(id, List.of()));
             }
-            links.sort(Comparator.comparingInt((KnowledgeChunkFigure l) -> relationRank(l.getRelationType()))
-                    .thenComparing(l -> -(l.getMatchScore() == null ? 0 : l.getMatchScore())));
+            links.sort(byRelation);
             for (KnowledgeChunkFigure l : links) {
-                ordered.add(new String[]{l.getFigureId(), l.getRelationType()});
+                ordered.add(new String[]{l.getFigureId(), l.getRelationType(), "0"});
+                any = true;
+            }
+            if (any) {
+                linkedChunks++;
             }
         }
+        for (int i = 0; i < chunks.size(); i++) {
+            List<KnowledgeChunkFigure> links = new ArrayList<>();
+            for (String id : siblingGroups.get(i)) {
+                links.addAll(linksByChunk.getOrDefault(id, List.of()));
+            }
+            links.sort(byRelation);
+            for (KnowledgeChunkFigure l : links) {
+                ordered.add(new String[]{l.getFigureId(), l.getRelationType(), "1"});
+            }
+        }
+        report.put("linkedChunks", linkedChunks);
         if (ordered.isEmpty()) {
-            return List.of();
+            return emptySelection(report, "NO_LINKS");
         }
         Set<String> figureIds = new LinkedHashSet<>();
         for (String[] o : ordered) {
@@ -1117,25 +1211,66 @@ public class KnowledgeFigureService {
         Map<String, Optional<KnowledgeDocument>> docs = new HashMap<>();
         List<ChatAttachment> out = new ArrayList<>();
         Set<String> used = new HashSet<>();
+        Set<String> usedFiles = new HashSet<>();
+        Map<String, String> skipped = new LinkedHashMap<>();
         Map<String, Set<String>> chromeByDoc = new HashMap<>();
         for (String[] o : ordered) {
-            if (out.size() >= max || !used.add(o[0])) {
+            if (!used.add(o[0])) {
                 continue;
             }
             KnowledgeFigure f = figures.get(o[0]);
-            if (f == null || Boolean.FALSE.equals(f.getEnabled())
-                    || !relevantToQuery(f, qTokens, qTokens.isEmpty() ? Set.of() : chromeByDoc.computeIfAbsent(f.getDocumentId(), this::relevanceChrome))) {
+            if (f == null) {
+                continue;
+            }
+            if (out.size() >= max) {
+                skipped.putIfAbsent(f.getId(), "LIMIT");
+                continue;
+            }
+            if (Boolean.FALSE.equals(f.getEnabled())) {
+                skipped.put(f.getId(), "DISABLED");
+                continue;
+            }
+            boolean siblingOnly = "1".equals(o[2]);
+            if (siblingOnly && qTokens.isEmpty()) {
+                skipped.put(f.getId(), "SIBLING_ONLY");
+                continue;
+            }
+            if (!relevantToQuery(f, qTokens, qTokens.isEmpty() ? Set.of() : chromeByDoc.computeIfAbsent(f.getDocumentId(), this::relevanceChrome))) {
+                skipped.put(f.getId(), siblingOnly ? "SIBLING_ONLY" : "NOT_RELEVANT");
+                continue;
+            }
+            if (f.getSha256() != null && !usedFiles.add(f.getDocumentId() + "|" + f.getSha256())) {
+                skipped.put(f.getId(), "SAME_IMAGE");
                 continue;
             }
             KnowledgeBase kb = kbs.computeIfAbsent(f.getKnowledgeBaseId(), kbRepository::findById).orElse(null);
             KnowledgeDocument doc = docs.computeIfAbsent(f.getDocumentId(), documentRepository::findById).orElse(null);
-            if (kb == null || !kb.textImageMode() || doc == null || Boolean.FALSE.equals(doc.getEnabled())) {
+            if (kb == null || !kb.textImageMode()) {
+                skipped.put(f.getId(), "TEXT_ONLY_KB");
+                continue;
+            }
+            if (doc == null || Boolean.FALSE.equals(doc.getEnabled())) {
+                skipped.put(f.getId(), "DOC_DISABLED");
                 continue;
             }
             String relation = "FIGURE_TEXT".equals(o[1]) ? (f.getRecognizer() == null ? "VLM" : f.getRecognizer()) : o[1];
             out.add(attachment(f, doc, relation));
         }
-        return out;
+        report.put("picked", out.stream().map(ChatAttachment::figureId).toList());
+        if (!skipped.isEmpty()) {
+            List<Map<String, Object>> list = new ArrayList<>();
+            skipped.forEach((id, reason) -> {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("figureId", id);
+                m.put("reason", reason);
+                list.add(m);
+            });
+            report.put("skipped", list);
+        }
+        if (out.isEmpty()) {
+            report.put("result", "ALL_FILTERED");
+        }
+        return new FigureSelection(out, report);
     }
 
     /** 界面词缓存：文档 ID → (图片指纹, 界面词)。指纹变了才重算，不用每次回答都把所有图的文字分一遍词 */
