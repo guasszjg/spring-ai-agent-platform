@@ -29,11 +29,67 @@ public final class FigureMatcher {
     }
 
     /** 本文档的一个切片：比对用 上下文标题 + 正文 */
-    /** pageIndex：分块开头在 PDF 的第几页（0 起），Word 或找不到时为空 */
-    public record ChunkText(String id, String parentId, int index, String text, Integer pageIndex) {
+    /** pageIndex / pageEnd：分块开头、结尾在 PDF 的第几页（0 起），Word 或找不到时为空 */
+    public record ChunkText(String id, String parentId, int index, String text, Integer pageIndex, Integer pageEnd) {
         public ChunkText(String id, String parentId, int index, String text) {
-            this(id, parentId, index, text, null);
+            this(id, parentId, index, text, null, null);
         }
+
+        public ChunkText(String id, String parentId, int index, String text, Integer pageIndex) {
+            this(id, parentId, index, text, pageIndex, pageIndex);
+        }
+
+        /** 图片所在页离这个分块的页码范围有几页（在范围内为 0）；不知道页码时为 1000 */
+        public int pageDistance(Integer page) {
+            if (page == null || pageIndex == null) {
+                return 1000;
+            }
+            int end = pageEnd == null || pageEnd < pageIndex ? pageIndex : pageEnd;
+            return page < pageIndex ? pageIndex - page : page > end ? page - end : 0;
+        }
+    }
+
+    /**
+     * 按分块顺序找每个分块开头、结尾在 PDF 的哪一页（0 起）。pageTexts 为每页去空白后的文字。
+     * 开头从上一个分块的开头页往后找（避免目录页里的同名标题抢先），找不到再从头找；结尾从开头页往后找。
+     * 找不到的为 null。
+     */
+    public static Integer[][] chunkPageRanges(List<String> pageTexts, List<String> contents) {
+        Integer[][] out = new Integer[contents.size()][2];
+        int cursor = 0;
+        for (int i = 0; i < contents.size(); i++) {
+            String body = contents.get(i) == null ? "" : contents.get(i).replaceAll("\\s+", "").replaceAll("^#+", "");
+            String head = body.length() > 20 ? body.substring(0, 20) : body;
+            if (head.length() < 6) {
+                continue;
+            }
+            Integer start = findPage(pageTexts, head, cursor);
+            if (start == null && cursor > 0) {
+                start = findPage(pageTexts, head, 0);
+            }
+            if (start == null) {
+                continue;
+            }
+            cursor = Math.max(cursor, start);
+            // 结尾 20 个字可能正好跨页，找不到再用最后 10 个字
+            String tail = body.length() > 20 ? body.substring(body.length() - 20) : body;
+            Integer end = findPage(pageTexts, tail, start);
+            if (end == null && body.length() > 10) {
+                end = findPage(pageTexts, body.substring(body.length() - 10), start);
+            }
+            out[i][0] = start;
+            out[i][1] = end == null || end - start > 30 ? start : end;
+        }
+        return out;
+    }
+
+    private static Integer findPage(List<String> pageTexts, String key, int from) {
+        for (int pg = Math.max(0, from); pg < pageTexts.size(); pg++) {
+            if (pageTexts.get(pg).contains(key)) {
+                return pg;
+            }
+        }
+        return null;
     }
 
     /**
@@ -246,8 +302,10 @@ public final class FigureMatcher {
                 second = Math.max(second, scores[i]);
             }
         }
-        Integer bestPage = chunks.get(best).pageIndex();
-        boolean nearPage = figurePage != null && bestPage != null && bestPage <= figurePage && bestPage >= figurePage - 1;
+        ChunkText bestChunk = chunks.get(best);
+        // 图片在分块的页码范围内，或在它结尾的下一页
+        boolean nearPage = figurePage != null && bestChunk.pageIndex() != null && bestChunk.pageIndex() <= figurePage
+                && bestChunk.pageDistance(figurePage) <= 1;
         double floor = nearPage ? Math.min(minScore, NEAR_PAGE_MIN_SCORE) : minScore;
         if (bestScore < floor || second > 0 && bestScore < second * minRatio) {
             return new MatchResult(List.of(), "NO_MATCH", round(bestScore), round(second), chunks.get(best).id());
@@ -285,7 +343,7 @@ public final class FigureMatcher {
                     continue;
                 }
                 ChunkText c = chunks.get(i);
-                int dist = figurePage == null || c.pageIndex() == null ? 1000 : Math.abs(c.pageIndex() - figurePage);
+                int dist = c.pageDistance(figurePage);
                 // 同样近时，紧前正文取靠后的分块（图片跟在它后面），紧后正文取靠前的
                 if (best == null || dist < bestDist || dist == bestDist && (fromEnd ? c.index() > best.index() : c.index() < best.index())) {
                     best = c;

@@ -73,6 +73,13 @@ public class KnowledgeDocument {
     @Column(name = "chunk_settings", columnDefinition = "TEXT")
     private String chunkSettings;
 
+    /** 取图时没收录的图各有多少张（V78，JSON：decorative / tooSmall / failed / overLimit） */
+    @Column(name = "figure_skip_stats", length = 200)
+    private String figureSkipStats;
+
+    public String getFigureSkipStats() { return figureSkipStats; }
+    public void setFigureSkipStats(String figureSkipStats) { this.figureSkipStats = figureSkipStats; }
+
     public String getChunkSettings() { return chunkSettings; }
     public void setChunkSettings(String chunkSettings) { this.chunkSettings = chunkSettings; }
 

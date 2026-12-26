@@ -95,6 +95,21 @@ public interface KnowledgeDocumentChunkRepository extends JpaRepository<Knowledg
             + "WHERE c.documentId = :documentId ORDER BY c.chunkIndex ASC")
     List<ChunkRow> findRowsByDocumentId(@Param("documentId") String documentId);
 
+    /** 分块页码范围（V78） */
+    interface PageRow {
+        String getId();
+        Integer getPageStart();
+        Integer getPageEnd();
+    }
+
+    @Query("SELECT c.id AS id, c.pageStart AS pageStart, c.pageEnd AS pageEnd FROM KnowledgeDocumentChunk c "
+            + "WHERE c.documentId = :documentId")
+    List<PageRow> findPagesByDocumentId(@Param("documentId") String documentId);
+
+    @Modifying
+    @Query("UPDATE KnowledgeDocumentChunk c SET c.pageStart = :pageStart, c.pageEnd = :pageEnd WHERE c.id = :id")
+    int updatePages(@Param("id") String id, @Param("pageStart") Integer pageStart, @Param("pageEnd") Integer pageEnd);
+
     /** 一批文档各自的切片数：documentId → 数量 */
     interface DocumentChunkCount {
         String getDocumentId();

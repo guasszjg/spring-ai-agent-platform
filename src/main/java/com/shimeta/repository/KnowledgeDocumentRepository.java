@@ -14,6 +14,11 @@ import java.util.Optional;
 @Repository
 public interface KnowledgeDocumentRepository extends JpaRepository<KnowledgeDocument, String> {
 
+    /** 只改取图统计，不碰索引状态等其他字段 */
+    @org.springframework.data.jpa.repository.Modifying
+    @Query("UPDATE KnowledgeDocument d SET d.figureSkipStats = :stats WHERE d.id = :id")
+    int updateFigureSkipStats(@Param("id") String id, @Param("stats") String stats);
+
     List<KnowledgeDocument> findByKnowledgeBaseId(String knowledgeBaseId);
 
     Page<KnowledgeDocument> findByKnowledgeBaseId(String knowledgeBaseId, Pageable pageable);

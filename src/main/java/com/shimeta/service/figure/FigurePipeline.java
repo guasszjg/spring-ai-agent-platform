@@ -117,67 +117,94 @@ public class FigurePipeline {
             return out;
         }
         var rows = chunkRepository.findRowsByDocumentId(chunkDocumentId);
-        Map<String, Integer> pages = chunkPages(chunkDocumentId, rows);
+        Map<String, Integer[]> pages = chunkPages(chunkDocumentId, rows);
         for (var row : rows) {
             if (Boolean.FALSE.equals(row.getEnabled())) {
                 continue;
             }
+            Integer[] range = pages.get(row.getId());
             out.add(new FigureMatcher.ChunkText(row.getId(), row.getParentChunkId(),
                     row.getChunkIndex() == null ? 0 : row.getChunkIndex(),
-                    DocumentChunker.indexText(row.getContextTitle(), row.getContent()), pages.get(row.getId())));
+                    DocumentChunker.indexText(row.getContextTitle(), row.getContent()),
+                    range == null ? null : range[0], range == null ? null : range[1]));
         }
         return out;
     }
 
-    /** 分块开头在 PDF 哪一页（0 起）：只做关联时的位置佐证。按文档缓存，分块变了（重建）就重算 */
-    private final Map<String, Map<String, Integer>> pageCache = new java.util.concurrent.ConcurrentHashMap<>();
+    /** 分块页码范围：按文档缓存，分块变了（重建）就重新读 */
+    private final Map<String, Map<String, Integer[]>> pageCache = new java.util.concurrent.ConcurrentHashMap<>();
 
-    private Map<String, Integer> chunkPages(String chunkDocumentId, List<KnowledgeDocumentChunkRepository.ChunkRow> rows) {
-        Map<String, Integer> cached = pageCache.get(chunkDocumentId);
+    /**
+     * 分块开头、结尾在 PDF 哪一页（0 起），只做关联时的位置佐证。存在分块表（V78 page_start / page_end），
+     * 有分块还没算过（新上传、重建、新增派生切片）时读一次 PDF 重算整份文档并写回；-1 表示找过没找到。
+     */
+    private Map<String, Integer[]> chunkPages(String chunkDocumentId, List<KnowledgeDocumentChunkRepository.ChunkRow> rows) {
+        Map<String, Integer[]> cached = pageCache.get(chunkDocumentId);
         if (cached != null && (rows.isEmpty() || cached.containsKey(rows.get(0).getId()) || cached.isEmpty())) {
             return cached;
         }
-        Map<String, Integer> out = new HashMap<>();
-        try {
-            KnowledgeDocument doc = documentRepository.findByExternalDocId(chunkDocumentId).orElse(null);
-            if (doc != null && doc.getName() != null && doc.getName().toLowerCase().endsWith(".pdf")
-                    && doc.getObjectKey() != null && storage.exists(doc.getObjectKey())) {
-                byte[] bytes;
-                try (InputStream in = storage.getObject(doc.getObjectKey())) {
-                    bytes = in.readAllBytes();
-                }
-                List<String> pageTexts = new ArrayList<>();
-                try (var pdf = org.apache.pdfbox.Loader.loadPDF(bytes)) {
-                    var stripper = new org.apache.pdfbox.text.PDFTextStripper();
-                    stripper.setSortByPosition(true);
-                    for (int pg = 1; pg <= pdf.getNumberOfPages(); pg++) {
-                        stripper.setStartPage(pg);
-                        stripper.setEndPage(pg);
-                        pageTexts.add(stripper.getText(pdf).replaceAll("\\s+", ""));
-                    }
-                }
-                for (var row : rows) {
-                    String key = row.getContent() == null ? "" : row.getContent().replaceAll("\\s+", "").replaceAll("^#+", "");
-                    key = key.length() > 20 ? key.substring(0, 20) : key;
-                    if (key.length() < 6) {
-                        continue;
-                    }
-                    for (int pg = 0; pg < pageTexts.size(); pg++) {
-                        if (pageTexts.get(pg).contains(key)) {
-                            out.put(row.getId(), pg);
-                            break;
-                        }
-                    }
-                }
+        Map<String, Integer[]> out = new HashMap<>();
+        boolean complete = !rows.isEmpty();
+        for (var pr : chunkRepository.findPagesByDocumentId(chunkDocumentId)) {
+            if (pr.getPageStart() == null) {
+                complete = false;
+            } else if (pr.getPageStart() >= 0) {
+                out.put(pr.getId(), new Integer[]{pr.getPageStart(), pr.getPageEnd() == null || pr.getPageEnd() < 0 ? pr.getPageStart() : pr.getPageEnd()});
             }
-        } catch (Exception e) {
-            log.debug("计算分块页码失败 doc={}: {}", chunkDocumentId, e.getMessage());
+        }
+        if (!complete) {
+            Map<String, Integer[]> computed = computePages(chunkDocumentId, rows);
+            if (computed != null) {
+                out = computed;
+            }
         }
         if (pageCache.size() > 50) {
             pageCache.clear();
         }
         pageCache.put(chunkDocumentId, out);
         return out;
+    }
+
+    /** 读 PDF 按分块顺序算页码范围并写回分块表；不是 PDF 或读不到时返回 null */
+    private Map<String, Integer[]> computePages(String chunkDocumentId, List<KnowledgeDocumentChunkRepository.ChunkRow> rows) {
+        try {
+            KnowledgeDocument doc = documentRepository.findByExternalDocId(chunkDocumentId).orElse(null);
+            if (doc == null || doc.getName() == null || !doc.getName().toLowerCase().endsWith(".pdf")
+                    || doc.getObjectKey() == null || !storage.exists(doc.getObjectKey())) {
+                return null;
+            }
+            byte[] bytes;
+            try (InputStream in = storage.getObject(doc.getObjectKey())) {
+                bytes = in.readAllBytes();
+            }
+            List<String> pageTexts = new ArrayList<>();
+            try (var pdf = org.apache.pdfbox.Loader.loadPDF(bytes)) {
+                var stripper = new org.apache.pdfbox.text.PDFTextStripper();
+                stripper.setSortByPosition(true);
+                for (int pg = 1; pg <= pdf.getNumberOfPages(); pg++) {
+                    stripper.setStartPage(pg);
+                    stripper.setEndPage(pg);
+                    pageTexts.add(stripper.getText(pdf).replaceAll("\\s+", ""));
+                }
+            }
+            Integer[][] ranges = FigureMatcher.chunkPageRanges(pageTexts, rows.stream()
+                    .map(KnowledgeDocumentChunkRepository.ChunkRow::getContent).toList());
+            Map<String, Integer[]> out = new HashMap<>();
+            tx.executeWithoutResult(s -> {
+                for (int i = 0; i < rows.size(); i++) {
+                    Integer start = ranges[i][0];
+                    Integer end = ranges[i][1];
+                    chunkRepository.updatePages(rows.get(i).getId(), start == null ? -1 : start, end == null ? -1 : end);
+                    if (start != null) {
+                        out.put(rows.get(i).getId(), new Integer[]{start, end == null ? start : end});
+                    }
+                }
+            });
+            return out;
+        } catch (Exception e) {
+            log.debug("计算分块页码失败 doc={}: {}", chunkDocumentId, e.getMessage());
+            return null;
+        }
     }
 
     /** 取出图片并替换这个文档原来的图片（重建时保留管理员改过的图注和启停） */
@@ -197,6 +224,9 @@ public class FigurePipeline {
         bytes = null;
         log.info("文档图片提取 kb={} doc={}: 内容图 {} 张，装饰图 {}，过小 {}，无法读取 {}，超出上限 {}", kbId, doc.getName(),
                 extraction.figures().size(), extraction.decorative(), extraction.tooSmall(), extraction.failed(), extraction.overLimit());
+        String skipStats = String.format("{\"decorative\":%d,\"tooSmall\":%d,\"failed\":%d,\"overLimit\":%d}",
+                extraction.decorative(), extraction.tooSmall(), extraction.failed(), extraction.overLimit());
+        tx.executeWithoutResult(s -> documentRepository.updateFigureSkipStats(documentId, skipStats));
 
         List<KnowledgeFigure> old = figureRepository.findByDocumentIdOrderByFigureNoAsc(documentId);
         Map<String, KnowledgeFigure> oldBySha = new HashMap<>();

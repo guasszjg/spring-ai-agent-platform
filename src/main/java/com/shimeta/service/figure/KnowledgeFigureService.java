@@ -296,10 +296,27 @@ public class KnowledgeFigureService {
     public Map<String, Map<String, Long>> summary(String kbId, CurrentActor actor) {
         requireView(kbId, actor);
         Map<String, Map<String, Long>> out = new LinkedHashMap<>();
+        Map<String, String> skipStats = new HashMap<>();
+        for (KnowledgeDocument d : documentRepository.findByKnowledgeBaseId(kbId)) {
+            if (d.getFigureSkipStats() != null) {
+                skipStats.put(d.getId(), d.getFigureSkipStats());
+            }
+        }
         for (Object[] row : figureRepository.countsByDocument(kbId)) {
             String docId = (String) row[0];
-            out.put(docId, Map.of("total", toLong(row[1]), "linked", toLong(row[2]), "pending", toLong(row[3]),
-                    "review", row.length > 4 ? toLong(row[4]) : 0L, "extracting", pipeline.isExtracting(docId) ? 1L : 0L));
+            Map<String, Long> m = new LinkedHashMap<>();
+            m.put("total", toLong(row[1]));
+            m.put("linked", toLong(row[2]));
+            m.put("pending", toLong(row[3]));
+            m.put("review", row.length > 4 ? toLong(row[4]) : 0L);
+            m.put("extracting", pipeline.isExtracting(docId) ? 1L : 0L);
+            Map<String, Object> skip = FigureEvidence.read(skipStats.get(docId));
+            if (skip != null) {
+                for (String k : List.of("decorative", "tooSmall", "failed", "overLimit")) {
+                    m.put(k, toLong(skip.get(k)));
+                }
+            }
+            out.put(docId, m);
         }
         // 还没有图片记录、正在排队提取的文档
         for (KnowledgeDocument d : documentRepository.findByKnowledgeBaseId(kbId)) {

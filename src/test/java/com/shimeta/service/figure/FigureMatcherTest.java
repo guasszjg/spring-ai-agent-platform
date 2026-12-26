@@ -153,6 +153,32 @@ class FigureMatcherTest {
     }
 
     @Test
+    void chunkPageRangesSkipTableOfContentsAndSpanPages() {
+        List<String> pages = List.of(
+                "目录系统登录说明1设备连接说明在主菜单点击登录管理输入服务器IP地址5",
+                "系统登录说明打开浏览器输入服务器地址点击登录进入首页",
+                "设备连接说明在主菜单点击登录管理输入服务器IP地址",
+                "然后点击保存即可在后台设备列表看到设备");
+        Integer[][] r = FigureMatcher.chunkPageRanges(pages, List.of(
+                "系统登录说明打开浏览器输入服务器地址点击登录进入首页",
+                "设备连接说明在主菜单点击登录管理输入服务器IP地址然后点击保存即可在后台设备列表看到设备",
+                "短"));
+        // 开头在目录页也出现过，但按顺序取正文页
+        assertEquals(1, r[0][0]);
+        assertEquals(1, r[0][1]);
+        // 跨两页的分块
+        assertEquals(2, r[1][0]);
+        assertEquals(3, r[1][1]);
+        assertNull(r[2][0]);
+
+        FigureMatcher.ChunkText c = new FigureMatcher.ChunkText("x", null, 0, "t", 2, 3);
+        assertEquals(0, c.pageDistance(3));
+        assertEquals(1, c.pageDistance(1));
+        assertEquals(2, c.pageDistance(5));
+        assertEquals(1000, c.pageDistance(null));
+    }
+
+    @Test
     void headingBeforeFigureMovesToNextSection() {
         List<FigureMatcher.ChunkText> chunks = List.of(
                 new FigureMatcher.ChunkText("a", null, 33, "手册 › 信息发布 › 节目预览与保存\n保存后可以发布。2.3.3.1 精准标签设置 可在节目列表点击标签进行设置。", 18),
