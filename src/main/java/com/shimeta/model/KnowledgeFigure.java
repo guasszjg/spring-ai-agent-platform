@@ -116,6 +116,29 @@ public class KnowledgeFigure {
     @Column(nullable = false)
     private Boolean enabled = true;
 
+    /** 在页面上的上下边（从页顶算起，0～1）；Word 为空 */
+    @Column(name = "pos_top")
+    private Double posTop;
+
+    @Column(name = "pos_bottom")
+    private Double posBottom;
+
+    /** 图片紧前、紧后的正文（去空白，各最多 80 字），按位置关联用 */
+    @Column(name = "anchor_before", length = 200)
+    private String anchorBefore;
+
+    @Column(name = "anchor_after", length = 200)
+    private String anchorAfter;
+
+    public Double getPosTop() { return posTop; }
+    public void setPosTop(Double posTop) { this.posTop = posTop; }
+    public Double getPosBottom() { return posBottom; }
+    public void setPosBottom(Double posBottom) { this.posBottom = posBottom; }
+    public String getAnchorBefore() { return anchorBefore; }
+    public void setAnchorBefore(String anchorBefore) { this.anchorBefore = anchorBefore; }
+    public String getAnchorAfter() { return anchorAfter; }
+    public void setAnchorAfter(String anchorAfter) { this.anchorAfter = anchorAfter; }
+
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 

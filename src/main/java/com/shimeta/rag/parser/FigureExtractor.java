@@ -66,9 +66,22 @@ public final class FigureExtractor {
     /** 同一张图出现在这么多页及以上：Logo、页眉页脚图标 */
     static final int REPEATED_PAGES = 3;
 
+    /**
+     * 一次图片出现。posTop / posBottom：在页面上的上下边（从页顶算起，0～1，Word 为空）；
+     * anchorBefore / anchorAfter：图片紧前、紧后的正文（各最多 80 字），用来按位置找它属于哪一步。
+     * 同一张图在文档里出现几次就有几条（不再去重），识别结果按 sha256 复用。
+     */
     public record ExtractedFigure(byte[] bytes, String mimeType, int width, int height, Integer pageIndex,
-                                  String sectionTitle, String caption, String sha256) {
+                                  String sectionTitle, String caption, String sha256,
+                                  Double posTop, Double posBottom, String anchorBefore, String anchorAfter) {
+        public ExtractedFigure(byte[] bytes, String mimeType, int width, int height, Integer pageIndex,
+                               String sectionTitle, String caption, String sha256) {
+            this(bytes, mimeType, width, height, pageIndex, sectionTitle, caption, sha256, null, null, null, null);
+        }
     }
+
+    /** 紧前、紧后正文各取多少字 */
+    static final int ANCHOR_CHARS = 80;
 
     public record Extraction(List<ExtractedFigure> figures, int decorative, int tooSmall, int failed, int overLimit) {
         static Extraction empty() {
@@ -155,10 +168,37 @@ public final class FigureExtractor {
                     usedCaption[i - 1] = true;
                 }
                 byte[] data = item.picture().getPictureData() == null ? null : item.picture().getPictureData().getData();
-                raws.add(new Raw(data, null, item.section(), caption, 1));
+                raws.add(new Raw(data, null, item.section(), caption, 1, null, null,
+                        nearText(items, i, -1), nearText(items, i, 1)));
             }
             return finish(raws, Map.of(), 0, maxFigures);
         }
+    }
+
+    /** 图片前（dir=-1）或后（dir=1）最近的正文，跳过别的图片和图注 */
+    private static String nearText(List<DocxItem> items, int i, int dir) {
+        StringBuilder sb = new StringBuilder();
+        for (int k = i + dir; k >= 0 && k < items.size() && sb.length() < ANCHOR_CHARS; k += dir) {
+            DocxItem it = items.get(k);
+            if (it.text() == null || it.caption()) {
+                continue;
+            }
+            if (dir < 0) {
+                sb.insert(0, it.text());
+            } else {
+                sb.append(it.text());
+            }
+        }
+        return clip(sb.toString(), dir < 0);
+    }
+
+    /** 去空白后取末尾（fromEnd）或开头最多 ANCHOR_CHARS 个字 */
+    static String clip(String s, boolean fromEnd) {
+        String c = s == null ? "" : s.replaceAll("\\s+", "");
+        if (c.isEmpty()) {
+            return null;
+        }
+        return c.length() <= ANCHOR_CHARS ? c : fromEnd ? c.substring(c.length() - ANCHOR_CHARS) : c.substring(0, ANCHOR_CHARS);
     }
 
     private static void addParagraph(List<DocxItem> items, XWPFDocument doc, XWPFParagraph p, String section) {
@@ -217,7 +257,29 @@ public final class FigureExtractor {
     // ==================== PDF ====================
 
     /** 一页里画出来的一张图：位置用来和图注按从上到下的顺序配对 */
-    private record Placed(PDImageXObject image, double top, double area) {
+    /** top / bottom：PDF 坐标（从页底算起） */
+    private record Placed(PDImageXObject image, double top, double bottom, double area) {
+    }
+
+    /** 一行正文：y 从页顶算起（和图片的上下边比较用） */
+    private record Line(double y, String text) {
+    }
+
+    /** 按行收集正文和它在页面上的高度 */
+    private static final class LineStripper extends PDFTextStripper {
+        final List<Line> lines = new ArrayList<>();
+
+        LineStripper() throws IOException {
+            setSortByPosition(true);
+        }
+
+        @Override
+        protected void writeString(String text, List<org.apache.pdfbox.text.TextPosition> positions) throws IOException {
+            if (!positions.isEmpty() && text != null && !text.isBlank()) {
+                lines.add(new Line(positions.get(0).getYDirAdj(), text));
+            }
+            super.writeString(text, positions);
+        }
     }
 
     private static final class ImageCollector extends PDFStreamEngine {
@@ -240,7 +302,7 @@ public final class FigureExtractor {
                     Matrix ctm = getGraphicsState().getCurrentTransformationMatrix();
                     double w = Math.abs(ctm.getScalingFactorX());
                     double h = Math.abs(ctm.getScalingFactorY());
-                    placed.add(new Placed(image, ctm.getTranslateY() + h, w * h));
+                    placed.add(new Placed(image, ctm.getTranslateY() + h, ctm.getTranslateY(), w * h));
                     return;
                 }
                 if (xobject instanceof PDFormXObject form) {
@@ -255,9 +317,8 @@ public final class FigureExtractor {
     private static Extraction fromPdf(byte[] bytes, int maxFigures) throws IOException {
         try (PDDocument doc = Loader.loadPDF(bytes)) {
             int pages = doc.getNumberOfPages();
-            PDFTextStripper stripper = new PDFTextStripper();
-            stripper.setSortByPosition(true);
             List<Raw> raws = new ArrayList<>();
+            String prevPageTail = null;
             Map<String, Integer> pagesBySha = new HashMap<>();
             int decorative = 0;
             for (int i = 0; i < pages; i++) {
@@ -269,12 +330,19 @@ public final class FigureExtractor {
                     log.debug("读取 PDF 第 {} 页图片失败: {}", i + 1, e.getMessage());
                     continue;
                 }
-                if (collector.placed.isEmpty()) {
-                    continue;
-                }
+                LineStripper stripper = new LineStripper();
                 stripper.setStartPage(i + 1);
                 stripper.setEndPage(i + 1);
                 String pageText = stripper.getText(doc);
+                double pageH = page.getMediaBox().getHeight();
+                // 页眉（顶部 7%）、页脚（底部 5%）不算正文
+                List<Line> lines = stripper.lines.stream()
+                        .filter(ln -> pageH <= 0 || ln.y() > pageH * 0.07 && ln.y() < pageH * 0.95).toList();
+                String pageTail = prevPageTail;
+                prevPageTail = lines.isEmpty() ? prevPageTail : clip(String.join("", lines.stream().map(Line::text).toList()), true);
+                if (collector.placed.isEmpty()) {
+                    continue;
+                }
                 List<String> captions = pageText.lines().map(String::strip).filter(FigureExtractor::isCaption).toList();
                 double pageArea = page.getMediaBox().getWidth() * page.getMediaBox().getHeight();
                 int textChars = pageText.replaceAll("\\s+", "").length();
@@ -299,7 +367,24 @@ public final class FigureExtractor {
                         data = null;
                     }
                     String caption = pairByOrder ? captions.get(k) : null;
-                    raws.add(new Raw(data, i, null, caption, 1));
+                    Placed pl = kept.get(k);
+                    double topY = pageH - pl.top();
+                    double bottomY = pageH - pl.bottom();
+                    StringBuilder before = new StringBuilder();
+                    StringBuilder after = new StringBuilder();
+                    for (Line ln : lines) {
+                        if (ln.y() < topY) {
+                            before.append(ln.text());
+                        } else if (ln.y() > bottomY) {
+                            after.append(ln.text());
+                        }
+                    }
+                    // 图片在页顶、前面没有正文：紧前的正文在上一页末尾
+                    String anchorBefore = before.length() > 0 ? clip(before.toString(), true) : pageTail;
+                    raws.add(new Raw(data, i, null, caption, 1,
+                            pageH > 0 ? Math.max(0, Math.min(1, topY / pageH)) : null,
+                            pageH > 0 ? Math.max(0, Math.min(1, bottomY / pageH)) : null,
+                            anchorBefore, clip(after.toString(), false)));
                     if (data != null) {
                         pagesBySha.merge(sha256(data) + "#" + i, 1, Integer::sum);
                     }
@@ -315,13 +400,13 @@ public final class FigureExtractor {
 
     // ==================== 公共：解码、过滤、去重 ====================
 
-    private record Raw(byte[] data, Integer pageIndex, String section, String caption, int weight) {
+    private record Raw(byte[] data, Integer pageIndex, String section, String caption, int weight,
+                       Double posTop, Double posBottom, String anchorBefore, String anchorAfter) {
     }
 
     /** @param pagesBySha 每张图出现在几页上（PDF），出现太多次的是装饰图 */
     private static Extraction finish(List<Raw> raws, Map<String, Integer> pagesBySha, int decorative, int maxFigures) {
         List<ExtractedFigure> out = new ArrayList<>();
-        Map<String, Boolean> seenInDoc = new HashMap<>();
         int tooSmall = 0;
         int failed = 0;
         int overLimit = 0;
@@ -345,17 +430,14 @@ public final class FigureExtractor {
                 decorative++;
                 continue;
             }
-            // 同一文档里同一张图出现多次（Word 里重复粘贴）：只留第一次，图注取第一个非空的
-            if (seenInDoc.containsKey(sha)) {
-                continue;
-            }
-            seenInDoc.put(sha, true);
+            // 同一张图在文档里出现多次：每次出现都保留（位置和前后文不同），文件和识别结果按 sha256 复用
             if (out.size() >= maxFigures) {
                 overLimit++;
                 continue;
             }
             out.add(new ExtractedFigure(n.bytes(), n.mimeType(), n.width(), n.height(), raw.pageIndex(), raw.section(),
-                    raw.caption() == null ? null : trimCaption(raw.caption()), sha));
+                    raw.caption() == null ? null : trimCaption(raw.caption()), sha,
+                    raw.posTop(), raw.posBottom(), raw.anchorBefore(), raw.anchorAfter()));
         }
         return new Extraction(out, decorative, tooSmall, failed, overLimit);
     }

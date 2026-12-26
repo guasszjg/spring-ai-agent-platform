@@ -256,6 +256,103 @@ public final class FigureMatcher {
                 round(bestScore), round(second), chunks.get(best).id());
     }
 
+    /**
+     * 按位置找图片属于哪个分块：图片紧前的正文（anchorBefore）出现在哪个分块里。
+     * 从末尾取 30、20、12 个字依次找；同时出现在多个分块（重叠、重复段落）时取页码离图片最近的。
+     * 找不到返回空。
+     */
+    public static Optional<String> anchorChunk(String anchor, List<ChunkText> chunks, Integer figurePage, boolean fromEnd) {
+        if (anchor == null || anchor.isBlank() || chunks == null || chunks.isEmpty()) {
+            return Optional.empty();
+        }
+        String a = squash(anchor);
+        List<String> texts = new ArrayList<>(chunks.size());
+        for (ChunkText c : chunks) {
+            texts.add(squash(c.text()));
+        }
+        for (int len : new int[]{30, 20, 12}) {
+            if (a.length() < len && len != 12) {
+                continue;
+            }
+            if (a.length() < 8) {
+                return Optional.empty();
+            }
+            String key = a.length() <= len ? a : fromEnd ? a.substring(a.length() - len) : a.substring(0, len);
+            ChunkText best = null;
+            int bestDist = Integer.MAX_VALUE;
+            for (int i = 0; i < chunks.size(); i++) {
+                if (!texts.get(i).contains(key)) {
+                    continue;
+                }
+                ChunkText c = chunks.get(i);
+                int dist = figurePage == null || c.pageIndex() == null ? 1000 : Math.abs(c.pageIndex() - figurePage);
+                // 同样近时，紧前正文取靠后的分块（图片跟在它后面），紧后正文取靠前的
+                if (best == null || dist < bestDist || dist == bestDist && (fromEnd ? c.index() > best.index() : c.index() < best.index())) {
+                    best = c;
+                    bestDist = dist;
+                }
+            }
+            if (best != null && (figurePage == null || bestDist <= 2 || best.pageIndex() == null)) {
+                return Optional.of(best.id());
+            }
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * 按位置找图片所属的分块：先用紧前正文（并处理分块切在标题和配图之间的情况），找不到再用紧后正文。
+     * 数字标牌手册 103 张应配图的离线评测：只用位置时覆盖 83/103，正确率 83/101；只用文字时覆盖 39/103，正确率 39/55。
+     */
+    public static Optional<String> positionChunk(String anchorBefore, String anchorAfter, List<ChunkText> chunks, Integer figurePage) {
+        Optional<String> before = anchorChunk(anchorBefore, chunks, figurePage, true);
+        if (before.isPresent()) {
+            return Optional.of(preferNextSection(anchorBefore, before.get(), chunks));
+        }
+        return anchorChunk(anchorAfter, chunks, figurePage, false);
+    }
+
+    /**
+     * 紧前正文落在分块 A 的末尾，但其中出现了下一个分块 B 所在小节的标题（「2.3.3.1 精准标签设置」）时，
+     * 图片属于新的小节 B：分块切在了标题和配图之间。
+     */
+    public static String preferNextSection(String anchorBefore, String chunkId, List<ChunkText> chunks) {
+        if (anchorBefore == null || chunkId == null) {
+            return chunkId;
+        }
+        for (int i = 0; i < chunks.size() - 1; i++) {
+            if (!chunks.get(i).id().equals(chunkId)) {
+                continue;
+            }
+            String leafHere = titleLeaf(chunks.get(i).text());
+            String leafNext = titleLeaf(chunks.get(i + 1).text());
+            if (leafNext != null && leafNext.length() >= 2 && !leafNext.equals(leafHere)
+                    && squash(anchorBefore).contains(squash(leafNext))) {
+                return chunks.get(i + 1).id();
+            }
+            return chunkId;
+        }
+        return chunkId;
+    }
+
+    /** 分块索引文字第一行（上下文标题）的最后一级：「文档 › 章 › 节」→「节」 */
+    static String titleLeaf(String indexText) {
+        if (indexText == null) {
+            return null;
+        }
+        int nl = indexText.indexOf('\n');
+        if (nl <= 0) {
+            return null;
+        }
+        String title = indexText.substring(0, nl);
+        int k = title.lastIndexOf('›');
+        return k >= 0 ? title.substring(k + 1).strip() : null;
+    }
+
+    /** 去掉空白、Markdown 标题符号和项目符号，便于和 PDF 原文比较 */
+    static String squash(String s) {
+        return s == null ? "" : s.replaceAll("[\\s#\\u2022\\uf06c\\uf0d8\\uf0b7]+", "").toLowerCase(Locale.ROOT);
+    }
+
     static boolean samePlace(ChunkText a, ChunkText b) {
         if (a.parentId() != null && a.parentId().equals(b.parentId())) {
             return true;

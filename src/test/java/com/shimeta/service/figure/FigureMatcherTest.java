@@ -84,6 +84,27 @@ class FigureMatcherTest {
     }
 
     @Test
+    void positionUsesTextRightBeforeTheFigure() {
+        List<FigureMatcher.ChunkText> chunks = List.of(
+                new FigureMatcher.ChunkText("login", null, 2, "手册 › 系统登录\n1）打开浏览器，输入服务器地址；2）输入用户名和密码，点击登录。", 3),
+                new FigureMatcher.ChunkText("logout", null, 3, "手册 › 系统退出\n用户登录系统之后，可以在右上方点击退出登录。", 3),
+                new FigureMatcher.ChunkText("far", null, 40, "手册 › 系统管理\n系统设置里可以修改登录方式。输入用户名和密码，点击登录。", 41));
+        // 紧前正文在 login 分块里（远处也有同样的句子，按页码取近的）
+        assertEquals("login", FigureMatcher.positionChunk("输入用户名和密码，点击登录。", null, chunks, 3).orElseThrow());
+        // 紧前正文找不到时用紧后正文
+        assertEquals("logout", FigureMatcher.positionChunk("页眉文字", "用户登录系统之后，可以在右上方点击退出登录。", chunks, 3).orElseThrow());
+        assertTrue(FigureMatcher.positionChunk(null, null, chunks, 3).isEmpty());
+    }
+
+    @Test
+    void headingBeforeFigureMovesToNextSection() {
+        List<FigureMatcher.ChunkText> chunks = List.of(
+                new FigureMatcher.ChunkText("a", null, 33, "手册 › 信息发布 › 节目预览与保存\n保存后可以发布。2.3.3.1 精准标签设置 可在节目列表点击标签进行设置。", 18),
+                new FigureMatcher.ChunkText("b", null, 34, "手册 › AI 精准推广 › 精准标签设置\n注意：性别、年龄属性可任意勾选。", 18));
+        assertEquals("b", FigureMatcher.positionChunk("2.3.3.1精准标签设置可在节目列表点击标签进行设置。", null, chunks, 18).orElseThrow());
+    }
+
+    @Test
     void shortToastTextDoesNotLink() {
         List<FigureMatcher.ChunkText> chunks = List.of(chunk("a", 0, "其他 pc 登录后台进行导入节目操作时，出现导入不成功"),
                 chunk("b", 4, "U 盘导入节目使用说明"), chunk("c", 9, "系统设置"));

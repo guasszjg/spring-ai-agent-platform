@@ -519,10 +519,23 @@ public class KnowledgeFigureService {
                         targets.add(f);
                     }
                 }
+                // 2.2.0 第一版取的图没有位置信息：重新取一次图（不重建文字，识别结果和人工决定沿用）
+                Set<String> noPosition = new HashSet<>();
+                if (pipeline.positionLinkEnabled()) {
+                    for (KnowledgeFigure f : figureRepository.findByKnowledgeBaseId(kbId)) {
+                        if (f.getAnchorBefore() == null && f.getAnchorAfter() == null && f.getPosTop() == null) {
+                            noPosition.add(f.getDocumentId());
+                        }
+                    }
+                }
                 for (KnowledgeDocument d : documentRepository.findByKnowledgeBaseId(kbId)) {
-                    if (com.shimeta.rag.parser.FigureExtractor.supports(d.getName()) && !withFigures.contains(d.getId())) {
+                    if (com.shimeta.rag.parser.FigureExtractor.supports(d.getName())
+                            && (!withFigures.contains(d.getId()) || noPosition.contains(d.getId()))) {
                         toExtract.add(d);
                     }
+                }
+                if (!noPosition.isEmpty()) {
+                    targets.removeIf(f -> noPosition.contains(f.getDocumentId()));
                 }
             }
             default -> throw new IllegalArgumentException("不认识的范围：" + req.scope());

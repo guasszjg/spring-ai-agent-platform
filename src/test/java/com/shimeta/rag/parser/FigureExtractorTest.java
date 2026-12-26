@@ -66,7 +66,22 @@ class FigureExtractorTest {
     }
 
     @Test
-    void sameImageTwiceKeptOnce() throws Exception {
+    void docxRecordsTextBeforeAndAfter() throws Exception {
+        byte[] bytes;
+        try (XWPFDocument doc = new XWPFDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            doc.createParagraph().createRun().setText("第一步：打开浏览器输入服务器地址。");
+            picture(doc, png(200, 120, Color.BLUE), 200, 120);
+            doc.createParagraph().createRun().setText("第二步：输入用户名和密码。");
+            doc.write(out);
+            bytes = out.toByteArray();
+        }
+        FigureExtractor.ExtractedFigure f = FigureExtractor.extract(bytes, "a.docx", 10).figures().get(0);
+        assertEquals("第一步：打开浏览器输入服务器地址。", f.anchorBefore());
+        assertEquals("第二步：输入用户名和密码。", f.anchorAfter());
+    }
+
+    @Test
+    void sameImageTwiceKeptAsTwoOccurrences() throws Exception {
         byte[] bytes;
         byte[] img = png(120, 120, Color.ORANGE);
         try (XWPFDocument doc = new XWPFDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
@@ -75,7 +90,10 @@ class FigureExtractorTest {
             doc.write(out);
             bytes = out.toByteArray();
         }
-        assertEquals(1, FigureExtractor.extract(bytes, "a.docx", 50).figures().size());
+        // 同一张图出现两次：每次出现都保留，sha256 相同（文件和识别结果复用）
+        var figures = FigureExtractor.extract(bytes, "a.docx", 50).figures();
+        assertEquals(2, figures.size());
+        assertEquals(figures.get(0).sha256(), figures.get(1).sha256());
     }
 
     @Test

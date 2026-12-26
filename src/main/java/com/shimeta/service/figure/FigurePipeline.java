@@ -47,6 +47,12 @@ public class FigurePipeline {
     private final FigureRecognizers recognizers;
     private final TransactionTemplate tx;
     private final int defaultLimit;
+    /** 按图片紧前、紧后的正文关联（第一批，默认开）；关掉后只用图注和识别文字 */
+    private final boolean positionLink;
+
+    public boolean positionLinkEnabled() {
+        return positionLink;
+    }
     private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "kb-figure-extract");
         t.setDaemon(true);
@@ -57,7 +63,9 @@ public class FigurePipeline {
                           KnowledgeFigureRepository figureRepository, KnowledgeChunkFigureRepository linkRepository,
                           KnowledgeDocumentChunkRepository chunkRepository, ObjectStorageService storage,
                           FigureRecognitionQueue queue, FigureDerivedChunks derived, FigureRecognizers recognizers,
-                          TransactionTemplate tx, @Value("${app.figures.max-per-document:200}") int defaultLimit) {
+                          TransactionTemplate tx, @Value("${app.figures.max-per-document:200}") int defaultLimit,
+                          @Value("${app.figures.position-link:true}") boolean positionLink) {
+        this.positionLink = positionLink;
         this.kbRepository = kbRepository;
         this.documentRepository = documentRepository;
         this.figureRepository = figureRepository;
@@ -212,6 +220,10 @@ public class FigurePipeline {
             f.setPageIndex(ef.pageIndex());
             f.setSectionTitle(ef.sectionTitle());
             f.setCaption(ef.caption());
+            f.setPosTop(ef.posTop());
+            f.setPosBottom(ef.posBottom());
+            f.setAnchorBefore(ef.anchorBefore());
+            f.setAnchorAfter(ef.anchorAfter());
             String base = "kb/" + kbId + "/docs/" + documentId + "/figures/" + f.getId();
             String ext = "image/png".equals(ef.mimeType()) ? ".png" : ".jpg";
             storage.putObject(base + ext, new ByteArrayInputStream(ef.bytes()), ef.bytes().length, ef.mimeType());
@@ -246,6 +258,26 @@ public class FigurePipeline {
         List<FigureMatcher.ChunkText> chunks = chunkTexts(doc.getExternalDocId());
         boolean recognizerAvailable = recognizers.plan(kb).available();
         List<String> toRecognize = new ArrayList<>();
+        // 人工决定跟着图片走：同一张图（按 sha256，第一次出现）原来的手动关联和「手动取消全部关联」保留下来
+        Map<String, List<String>> manualBySha = new HashMap<>();
+        java.util.Set<String> manualNoneSha = new java.util.HashSet<>();
+        if (!old.isEmpty()) {
+            Map<String, String> shaOfOld = new HashMap<>();
+            for (KnowledgeFigure o : old) {
+                shaOfOld.put(o.getId(), o.getSha256());
+                if (KnowledgeFigure.LINK_MANUAL_NONE.equals(o.getLinkStatus())) {
+                    manualNoneSha.add(o.getSha256());
+                }
+            }
+            for (KnowledgeChunkFigure l : linkRepository.findByFigureIdIn(shaOfOld.keySet())) {
+                if (KnowledgeChunkFigure.MANUAL.equals(l.getRelationType())) {
+                    manualBySha.computeIfAbsent(shaOfOld.get(l.getFigureId()), k -> new ArrayList<>()).add(l.getChunkId());
+                }
+            }
+        }
+        java.util.Set<String> chunkIds = new java.util.HashSet<>();
+        chunks.forEach(c -> chunkIds.add(c.id()));
+        java.util.Set<String> manualApplied = new java.util.HashSet<>();
         tx.executeWithoutResult(status -> {
             List<String> oldIds = old.stream().map(KnowledgeFigure::getId).toList();
             if (!oldIds.isEmpty()) {
@@ -254,12 +286,33 @@ public class FigurePipeline {
                 figureRepository.deleteAllById(oldIds);
             }
             for (KnowledgeFigure f : created) {
+                boolean firstOfSha = manualApplied.add(f.getSha256());
+                List<String> manual = firstOfSha ? manualBySha.getOrDefault(f.getSha256(), List.of()).stream()
+                        .filter(chunkIds::contains).toList() : List.of();
+                if (!manual.isEmpty() || firstOfSha && manualNoneSha.contains(f.getSha256())) {
+                    for (String chunkId : manual) {
+                        linkRepository.save(new KnowledgeChunkFigure(chunkId, f.getId(), KnowledgeChunkFigure.MANUAL, 1.0));
+                    }
+                    f.setLinkStatus(manual.isEmpty() ? KnowledgeFigure.LINK_MANUAL_NONE : KnowledgeFigure.LINK_LINKED);
+                    figureRepository.save(f);
+                    continue;
+                }
                 List<String> hits = FigureMatcher.captionMatches(f.getCaption(), chunks);
+                java.util.Optional<String> byPosition = hits.isEmpty() && positionLink
+                        ? FigureMatcher.positionChunk(f.getAnchorBefore(), f.getAnchorAfter(), chunks, f.getPageIndex())
+                        : java.util.Optional.empty();
                 if (!hits.isEmpty()) {
                     for (String chunkId : hits) {
                         linkRepository.save(new KnowledgeChunkFigure(chunkId, f.getId(), KnowledgeChunkFigure.CAPTION, 1.0));
                     }
                     f.setLinkStatus(KnowledgeFigure.LINK_LINKED);
+                } else if (byPosition.isPresent()) {
+                    // 按位置：不用等识别，取图后马上关联（识别结果仍用于检索图片文字和排查）
+                    linkRepository.save(new KnowledgeChunkFigure(byPosition.get(), f.getId(), KnowledgeChunkFigure.POSITION, 1.0));
+                    f.setLinkStatus(KnowledgeFigure.LINK_LINKED);
+                    if (KnowledgeFigure.REC_NONE.equals(f.getRecognitionStatus()) && recognizerAvailable) {
+                        f.setRecognitionStatus(KnowledgeFigure.REC_PENDING);
+                    }
                 } else if (KnowledgeFigure.REC_TEXT.equals(f.getRecognitionStatus())
                         || KnowledgeFigure.REC_NO_TEXT.equals(f.getRecognitionStatus())) {
                     f.setLinkStatus(KnowledgeFigure.LINK_PENDING);

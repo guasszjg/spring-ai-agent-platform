@@ -18,6 +18,8 @@ public class KnowledgeChunkFigure {
     public static final String OCR = "OCR";
     public static final String VLM = "VLM";
     public static final String MANUAL = "MANUAL";
+    /** 按位置：图片紧前的正文在这个分块里 */
+    public static final String POSITION = "POSITION";
 
     @Id
     @Column(length = 64)
