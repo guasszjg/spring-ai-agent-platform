@@ -39,6 +39,20 @@ public class KnowledgeChunkFigure {
 
     private LocalDateTime createdAt;
 
+    /** 人工关联时分块正文的开头、结尾（去空白，各 60 字，V79）：分块重建后按它找回新分块 */
+    @Column(name = "chunk_head", length = 80)
+    private String chunkHead;
+
+    @Column(name = "chunk_tail", length = 80)
+    private String chunkTail;
+
+    /** 谁、什么时候做的人工决定（V79） */
+    @Column(name = "decided_by", length = 64)
+    private String decidedBy;
+
+    @Column(name = "decided_at")
+    private LocalDateTime decidedAt;
+
     public KnowledgeChunkFigure() {
     }
 
@@ -67,6 +81,25 @@ public class KnowledgeChunkFigure {
     public void setRelationType(String relationType) { this.relationType = relationType; }
     public Double getMatchScore() { return matchScore; }
     public void setMatchScore(Double matchScore) { this.matchScore = matchScore; }
+    public String getChunkHead() { return chunkHead; }
+    public void setChunkHead(String chunkHead) { this.chunkHead = chunkHead; }
+    public String getChunkTail() { return chunkTail; }
+    public void setChunkTail(String chunkTail) { this.chunkTail = chunkTail; }
+    public String getDecidedBy() { return decidedBy; }
+    public void setDecidedBy(String decidedBy) { this.decidedBy = decidedBy; }
+    public LocalDateTime getDecidedAt() { return decidedAt; }
+    public void setDecidedAt(LocalDateTime decidedAt) { this.decidedAt = decidedAt; }
+
+    /** 记下人工决定：分块正文快照和操作人 */
+    public KnowledgeChunkFigure decided(String chunkContent, String by, LocalDateTime at) {
+        String s = chunkContent == null ? "" : chunkContent.replaceAll("\\s+", "");
+        this.chunkHead = s.isEmpty() ? null : s.substring(0, Math.min(60, s.length()));
+        this.chunkTail = s.isEmpty() ? null : s.substring(Math.max(0, s.length() - 60));
+        this.decidedBy = by;
+        this.decidedAt = at;
+        return this;
+    }
+
     public LocalDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
 }

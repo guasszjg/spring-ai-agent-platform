@@ -24,6 +24,7 @@ import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
 import java.io.InputStream;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -400,6 +401,8 @@ public class KnowledgeFigureService {
             }
             m.put("links", linkViews);
             m.put("linkReview", f.getLinkReview());
+            m.put("decidedBy", f.getDecidedBy());
+            m.put("decidedAt", f.getDecidedAt() == null ? null : f.getDecidedAt().toString());
             m.put("evidence", evidenceView(f, rows));
             out.add(m);
         }
@@ -418,7 +421,7 @@ public class KnowledgeFigureService {
             "NO_CAPTION_NO_RECOGNIZER", "无图注、无识别方式", "NO_TEXT", "未识别到文字", "NO_MATCH", "未匹配",
             "SKIPPED_LIMIT", "超出上限", "FAILED", "识别失败", "MANUAL_NONE", "已手动取消关联");
     private static final Map<String, String> REVIEW_TEXT = Map.of(FigureMatcher.REVIEW_NO_BEFORE, "找不到紧前正文",
-            FigureMatcher.REVIEW_SPLIT, "两段交界");
+            FigureMatcher.REVIEW_SPLIT, "两段交界", FigureMatcher.REVIEW_REMAP, "重建后人工关联没找回");
 
     /**
      * 逐页对照表（CSV，Excel 可直接打开）：每张图一行，按页码、页内位置排，列出位置、前后文字、当前关联、依据和候选，
@@ -513,6 +516,26 @@ public class KnowledgeFigureService {
         return s;
     }
 
+    private Map<String, String> chunkContents(java.util.Collection<String> ids) {
+        Map<String, String> out = new HashMap<>();
+        if (ids == null || ids.isEmpty()) {
+            return out;
+        }
+        for (var r : chunkRepository.findRowsByIdIn(new LinkedHashSet<>(ids))) {
+            out.put(r.getId(), r.getContent());
+        }
+        return out;
+    }
+
+    /** 人工决定记操作人的用户名（看得懂），没有时记用户 ID */
+    private static String actorId(CurrentActor actor) {
+        if (actor == null) {
+            return null;
+        }
+        String name = actor.getUsername() != null && !actor.getUsername().isBlank() ? actor.getUsername() : actor.getUserId();
+        return name != null && name.length() > 64 ? name.substring(0, 64) : name;
+    }
+
     /** 关联依据：规则、候选分块（带序号和摘要）、说明 */
     private static Map<String, Object> evidenceView(KnowledgeFigure f, Map<String, KnowledgeDocumentChunkRepository.ChunkRow> rows) {
         Map<String, Object> ev = FigureEvidence.read(f.getLinkEvidence());
@@ -581,12 +604,17 @@ public class KnowledgeFigureService {
             }
             chunks.forEach(c -> allowed.add(c.id()));
             linkRepository.deleteManualLinks(figureId);
+            Map<String, String> content = chunkContents(req.chunkIds());
+            LocalDateTime now = LocalDateTime.now();
             for (String chunkId : new LinkedHashSet<>(req.chunkIds())) {
                 if (!allowed.contains(chunkId)) {
                     throw new IllegalArgumentException("只能关联到本文档已启用的切片");
                 }
-                linkRepository.save(new KnowledgeChunkFigure(chunkId, figureId, KnowledgeChunkFigure.MANUAL, 1.0));
+                linkRepository.save(new KnowledgeChunkFigure(chunkId, figureId, KnowledgeChunkFigure.MANUAL, 1.0)
+                        .decided(content.get(chunkId), actorId(actor), now));
             }
+            f.setDecidedBy(actorId(actor));
+            f.setDecidedAt(now);
         }
         if (req.caption() != null || req.chunkIds() != null) {
             f.setLinkReview(null);
@@ -614,16 +642,23 @@ public class KnowledgeFigureService {
                 .filter(x -> kbId.equals(x.getKnowledgeBaseId()))
                 .orElseThrow(() -> new IllegalArgumentException("图片不存在"));
         List<KnowledgeChunkFigure> links = linkRepository.findByFigureIdIn(List.of(figureId));
+        Map<String, String> content = chunkContents(links.stream().map(KnowledgeChunkFigure::getChunkId).toList());
+        LocalDateTime now = LocalDateTime.now();
         int left = 0;
         for (KnowledgeChunkFigure l : links) {
             if (l.getChunkId().equals(chunkId)) {
                 linkRepository.delete(l);
             } else {
-                l.setRelationType(KnowledgeChunkFigure.MANUAL);
+                if (!KnowledgeChunkFigure.MANUAL.equals(l.getRelationType()) || l.getChunkHead() == null) {
+                    l.setRelationType(KnowledgeChunkFigure.MANUAL);
+                    l.decided(content.get(l.getChunkId()), actorId(actor), now);
+                }
                 linkRepository.save(l);
                 left++;
             }
         }
+        f.setDecidedBy(actorId(actor));
+        f.setDecidedAt(now);
         f.setLinkStatus(left > 0 ? KnowledgeFigure.LINK_LINKED : KnowledgeFigure.LINK_MANUAL_NONE);
         f.setLinkReview(null);
         figureRepository.save(f);
@@ -660,16 +695,65 @@ public class KnowledgeFigureService {
         }
         KnowledgeChunkFigure existing = current.stream()
                 .filter(l -> l.getChunkId().equals(chunkId)).findFirst().orElse(null);
+        String content = chunkContents(List.of(chunkId)).get(chunkId);
+        LocalDateTime now = LocalDateTime.now();
         if (existing == null) {
-            linkRepository.save(new KnowledgeChunkFigure(chunkId, figureId, KnowledgeChunkFigure.MANUAL, 1.0));
-        } else if (!KnowledgeChunkFigure.MANUAL.equals(existing.getRelationType())) {
+            linkRepository.save(new KnowledgeChunkFigure(chunkId, figureId, KnowledgeChunkFigure.MANUAL, 1.0)
+                    .decided(content, actorId(actor), now));
+        } else {
             existing.setRelationType(KnowledgeChunkFigure.MANUAL);
+            existing.decided(content, actorId(actor), now);
             linkRepository.save(existing);
         }
+        f.setDecidedBy(actorId(actor));
+        f.setDecidedAt(now);
         f.setLinkStatus(KnowledgeFigure.LINK_LINKED);
         f.setLinkReview(null);
         figureRepository.save(f);
         return Map.of("id", f.getId(), "linkStatus", f.getLinkStatus());
+    }
+
+    /**
+     * 批量确认待确认图的当前关联：每张图现有的关联都改为人工确认，清掉待确认。没有关联的（重建后没找回的）跳过。
+     * 返回确认了几张、跳过几张。
+     */
+    @Transactional
+    public Map<String, Object> confirmCurrent(String kbId, List<String> figureIds, CurrentActor actor) {
+        requireManage(kbId, actor);
+        if (figureIds == null || figureIds.isEmpty()) {
+            return Map.of("confirmed", 0, "skipped", 0);
+        }
+        if (figureIds.size() > 500) {
+            throw new IllegalArgumentException("一次最多确认 500 张");
+        }
+        List<KnowledgeFigure> figures = figureRepository.findAllById(new LinkedHashSet<>(figureIds)).stream()
+                .filter(f -> kbId.equals(f.getKnowledgeBaseId())).toList();
+        Map<String, List<KnowledgeChunkFigure>> links = new HashMap<>();
+        for (KnowledgeChunkFigure l : linkRepository.findByFigureIdIn(figures.stream().map(KnowledgeFigure::getId).toList())) {
+            links.computeIfAbsent(l.getFigureId(), k -> new ArrayList<>()).add(l);
+        }
+        Map<String, String> content = chunkContents(links.values().stream().flatMap(List::stream).map(KnowledgeChunkFigure::getChunkId).toList());
+        LocalDateTime now = LocalDateTime.now();
+        int confirmed = 0;
+        int skipped = 0;
+        for (KnowledgeFigure f : figures) {
+            List<KnowledgeChunkFigure> ls = links.getOrDefault(f.getId(), List.of());
+            if (ls.isEmpty() || f.getLinkReview() == null) {
+                skipped++;
+                continue;
+            }
+            for (KnowledgeChunkFigure l : ls) {
+                l.setRelationType(KnowledgeChunkFigure.MANUAL);
+                l.decided(content.get(l.getChunkId()), actorId(actor), now);
+                linkRepository.save(l);
+            }
+            f.setLinkReview(null);
+            f.setDecidedBy(actorId(actor));
+            f.setDecidedAt(now);
+            figureRepository.save(f);
+            confirmed++;
+        }
+        return Map.of("confirmed", confirmed, "skipped", skipped);
     }
 
     /**

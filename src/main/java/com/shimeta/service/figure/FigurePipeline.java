@@ -110,6 +110,96 @@ public class FigurePipeline {
         });
     }
 
+    /** 每张图在本文档里是「这张图（sha256）的第几次出现」：重新取图后按它把人工决定还给同一处 */
+    static Map<String, String> occurrenceKeys(List<KnowledgeFigure> figures) {
+        Map<String, Integer> seen = new HashMap<>();
+        Map<String, String> out = new HashMap<>();
+        for (KnowledgeFigure f : figures) {
+            int k = seen.merge(f.getSha256(), 1, Integer::sum);
+            out.put(f.getId(), f.getSha256() + "#" + k);
+        }
+        return out;
+    }
+
+    /** 上次没找回的人工关联：存在关联依据的 lost 里（分块开头、结尾、操作人） */
+    private static List<KnowledgeChunkFigure> pendingRemaps(KnowledgeFigure o) {
+        List<KnowledgeChunkFigure> out = new ArrayList<>();
+        Map<String, Object> ev = FigureEvidence.read(o.getLinkEvidence());
+        if (ev != null && ev.get("lost") instanceof List<?> lost) {
+            for (Object x : lost) {
+                if (x instanceof Map<?, ?> m) {
+                    KnowledgeChunkFigure l = new KnowledgeChunkFigure(String.valueOf(m.get("chunkId")), o.getId(), KnowledgeChunkFigure.MANUAL, 1.0);
+                    l.setChunkHead(m.get("head") == null ? null : String.valueOf(m.get("head")));
+                    l.setChunkTail(m.get("tail") == null ? null : String.valueOf(m.get("tail")));
+                    l.setDecidedBy(m.get("by") == null ? null : String.valueOf(m.get("by")));
+                    out.add(l);
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * 把原来的人工关联还给新取出的图：分块还在就照旧；分块重建了按开头结尾找回唯一的新分块；
+     * 找不到或有多段一样时不自动改挂，列入待确认（REMAP），把可能的几段作为候选。
+     */
+    private void restoreManual(KnowledgeFigure f, List<KnowledgeChunkFigure> manual, List<FigureMatcher.ChunkText> chunks,
+                               java.util.Set<String> chunkIds, Map<String, String> contentOf) {
+        List<String> restored = new ArrayList<>();
+        List<FigureMatcher.Candidate> candidates = new ArrayList<>();
+        List<Map<String, Object>> lost = new ArrayList<>();
+        List<String> notes = new ArrayList<>();
+        int remapped = 0;
+        for (KnowledgeChunkFigure m : manual) {
+            String target = chunkIds.contains(m.getChunkId()) ? m.getChunkId() : null;
+            if (target == null) {
+                FigureMatcher.Remap r = FigureMatcher.remap(m.getChunkHead(), m.getChunkTail(), chunks);
+                target = r.chunkId();
+                if (target == null) {
+                    for (String o : r.options()) {
+                        candidates.add(new FigureMatcher.Candidate(o, "SUGGEST", null));
+                    }
+                    Map<String, Object> lm = new HashMap<>();
+                    lm.put("chunkId", m.getChunkId());
+                    lm.put("head", m.getChunkHead());
+                    lm.put("tail", m.getChunkTail());
+                    lm.put("by", m.getDecidedBy());
+                    lost.add(lm);
+                    notes.add(r.options().isEmpty() ? "分块重建后找不到人工关联的那一段：" + preview(m.getChunkHead())
+                            : "分块重建后有几段都像人工关联的那一段，请选一段：" + preview(m.getChunkHead()));
+                    continue;
+                }
+                remapped++;
+            }
+            if (restored.contains(target)) {
+                continue;
+            }
+            restored.add(target);
+            KnowledgeChunkFigure l = new KnowledgeChunkFigure(target, f.getId(), KnowledgeChunkFigure.MANUAL, 1.0);
+            l.decided(contentOf.get(target), m.getDecidedBy(), m.getDecidedAt());
+            linkRepository.save(l);
+            candidates.add(0, new FigureMatcher.Candidate(target, "MANUAL", null));
+            if (f.getDecidedAt() == null || m.getDecidedAt() != null && m.getDecidedAt().isAfter(f.getDecidedAt())) {
+                f.setDecidedBy(m.getDecidedBy());
+                f.setDecidedAt(m.getDecidedAt());
+            }
+        }
+        if (remapped > 0) {
+            notes.add(0, "分块重建后按原来那一段的开头结尾找回了 " + remapped + " 处人工关联");
+        } else if (lost.isEmpty()) {
+            notes.add("人工关联过，重新取图后保留");
+        }
+        f.setLinkStatus(restored.isEmpty() ? KnowledgeFigure.LINK_NO_MATCH : KnowledgeFigure.LINK_LINKED);
+        FigureEvidence.record(f, "MANUAL", lost.isEmpty() ? null : FigureMatcher.REVIEW_REMAP, candidates, notes);
+        if (!lost.isEmpty()) {
+            FigureEvidence.putLost(f, lost);
+        }
+    }
+
+    private static String preview(String head) {
+        return head == null ? "（没有记录）" : "「" + (head.length() > 24 ? head.substring(0, 24) + "…" : head) + "」";
+    }
+
     /** 本文档的切片（比对用 上下文标题 + 正文），不加载向量 */
     List<FigureMatcher.ChunkText> chunkTexts(String chunkDocumentId) {
         List<FigureMatcher.ChunkText> out = new ArrayList<>();
@@ -288,26 +378,38 @@ public class FigurePipeline {
         List<FigureMatcher.ChunkText> chunks = chunkTexts(doc.getExternalDocId());
         boolean recognizerAvailable = recognizers.plan(kb).available();
         List<String> toRecognize = new ArrayList<>();
-        // 人工决定跟着图片走：同一张图（按 sha256，第一次出现）原来的手动关联和「手动取消全部关联」保留下来
-        Map<String, List<String>> manualBySha = new HashMap<>();
-        java.util.Set<String> manualNoneSha = new java.util.HashSet<>();
+        // 人工决定跟着图片的每一次出现走：同一张图（sha256）第 k 次出现原来的手动关联、「手动取消全部关联」保留下来。
+        // 分块重建后分块 ID 变了：按人工关联时记下的分块开头结尾找回新分块，找不到或分不出来时不自动改挂，列入待确认
+        Map<String, List<KnowledgeChunkFigure>> manualByKey = new HashMap<>();
+        Map<String, KnowledgeFigure> manualNoneByKey = new HashMap<>();
         if (!old.isEmpty()) {
-            Map<String, String> shaOfOld = new HashMap<>();
+            Map<String, String> keyOfOld = occurrenceKeys(old);
             for (KnowledgeFigure o : old) {
-                shaOfOld.put(o.getId(), o.getSha256());
                 if (KnowledgeFigure.LINK_MANUAL_NONE.equals(o.getLinkStatus())) {
-                    manualNoneSha.add(o.getSha256());
+                    manualNoneByKey.put(keyOfOld.get(o.getId()), o);
                 }
             }
-            for (KnowledgeChunkFigure l : linkRepository.findByFigureIdIn(shaOfOld.keySet())) {
+            for (KnowledgeChunkFigure l : linkRepository.findByFigureIdIn(keyOfOld.keySet())) {
                 if (KnowledgeChunkFigure.MANUAL.equals(l.getRelationType())) {
-                    manualBySha.computeIfAbsent(shaOfOld.get(l.getFigureId()), k -> new ArrayList<>()).add(l.getChunkId());
+                    manualByKey.computeIfAbsent(keyOfOld.get(l.getFigureId()), k -> new ArrayList<>()).add(l);
+                }
+            }
+            // 上次重建后没找回、还在待确认的人工关联，再试一次
+            for (KnowledgeFigure o : old) {
+                if (FigureMatcher.REVIEW_REMAP.equals(o.getLinkReview()) && !manualByKey.containsKey(keyOfOld.get(o.getId()))) {
+                    manualByKey.put(keyOfOld.get(o.getId()), pendingRemaps(o));
                 }
             }
         }
+        Map<String, String> keyOfNew = occurrenceKeys(created);
         java.util.Set<String> chunkIds = new java.util.HashSet<>();
         chunks.forEach(c -> chunkIds.add(c.id()));
-        java.util.Set<String> manualApplied = new java.util.HashSet<>();
+        Map<String, String> contentOf = new HashMap<>();
+        if (!manualByKey.isEmpty()) {
+            for (var row : chunkRepository.findRowsByDocumentId(doc.getExternalDocId())) {
+                contentOf.put(row.getId(), row.getContent());
+            }
+        }
         Map<String, Integer> numberCounts = FigureMatcher.figureNumberCounts(created.stream().map(KnowledgeFigure::getCaption).toList());
         tx.executeWithoutResult(status -> {
             List<String> oldIds = old.stream().map(KnowledgeFigure::getId).toList();
@@ -317,16 +419,19 @@ public class FigurePipeline {
                 figureRepository.deleteAllById(oldIds);
             }
             for (KnowledgeFigure f : created) {
-                boolean firstOfSha = manualApplied.add(f.getSha256());
-                List<String> manual = firstOfSha ? manualBySha.getOrDefault(f.getSha256(), List.of()).stream()
-                        .filter(chunkIds::contains).toList() : List.of();
-                if (!manual.isEmpty() || firstOfSha && manualNoneSha.contains(f.getSha256())) {
-                    for (String chunkId : manual) {
-                        linkRepository.save(new KnowledgeChunkFigure(chunkId, f.getId(), KnowledgeChunkFigure.MANUAL, 1.0));
-                    }
-                    f.setLinkStatus(manual.isEmpty() ? KnowledgeFigure.LINK_MANUAL_NONE : KnowledgeFigure.LINK_LINKED);
-                    FigureEvidence.record(f, "MANUAL", null, manual.stream().map(id -> new FigureMatcher.Candidate(id, "MANUAL", null)).toList(),
-                            List.of(manual.isEmpty() ? "人工取消过关联，重新取图后保留" : "人工关联过，重新取图后保留"));
+                String key = keyOfNew.get(f.getId());
+                List<KnowledgeChunkFigure> manual = manualByKey.getOrDefault(key, List.of());
+                KnowledgeFigure none = manualNoneByKey.get(key);
+                if (!manual.isEmpty()) {
+                    restoreManual(f, manual, chunks, chunkIds, contentOf);
+                    figureRepository.save(f);
+                    continue;
+                }
+                if (none != null) {
+                    f.setLinkStatus(KnowledgeFigure.LINK_MANUAL_NONE);
+                    f.setDecidedBy(none.getDecidedBy());
+                    f.setDecidedAt(none.getDecidedAt());
+                    FigureEvidence.record(f, "MANUAL", null, List.of(), List.of("人工取消过关联，重新取图后保留"));
                     figureRepository.save(f);
                     continue;
                 }

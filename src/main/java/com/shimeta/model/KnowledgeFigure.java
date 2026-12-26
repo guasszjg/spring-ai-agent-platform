@@ -138,6 +138,18 @@ public class KnowledgeFigure {
     @Column(name = "link_evidence", columnDefinition = "TEXT")
     private String linkEvidence;
 
+    /** 最近一次人工决定（确认、改挂、取消关联）的操作人和时间（V79） */
+    @Column(name = "decided_by", length = 64)
+    private String decidedBy;
+
+    @Column(name = "decided_at")
+    private LocalDateTime decidedAt;
+
+    public String getDecidedBy() { return decidedBy; }
+    public void setDecidedBy(String decidedBy) { this.decidedBy = decidedBy; }
+    public LocalDateTime getDecidedAt() { return decidedAt; }
+    public void setDecidedAt(LocalDateTime decidedAt) { this.decidedAt = decidedAt; }
+
     public String getLinkReview() { return linkReview; }
     public void setLinkReview(String linkReview) { this.linkReview = linkReview; }
     public String getLinkEvidence() { return linkEvidence; }

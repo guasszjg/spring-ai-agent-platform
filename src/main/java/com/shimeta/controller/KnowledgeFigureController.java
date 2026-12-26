@@ -56,6 +56,15 @@ public class KnowledgeFigureController {
         return wrap(() -> service.listDocumentFigures(id, docId, CurrentActor.get()), null);
     }
 
+    public record ConfirmRequest(List<String> figureIds) {
+    }
+
+    /** 待确认的图批量确认当前关联 */
+    @PostMapping("/api/knowledge-bases/{id}/figures/confirm-current")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> confirmCurrent(@PathVariable String id, @RequestBody ConfirmRequest body) {
+        return wrap(() -> service.confirmCurrent(id, body == null ? null : body.figureIds(), CurrentActor.get()), null);
+    }
+
     /** 逐页对照表 CSV：每张图的位置、前后文字、当前关联、依据和候选 */
     @GetMapping("/api/knowledge-bases/{id}/documents/{docId}/figures/export")
     public ResponseEntity<byte[]> export(@PathVariable String id, @PathVariable String docId) {

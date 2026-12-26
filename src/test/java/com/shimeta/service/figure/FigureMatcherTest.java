@@ -208,6 +208,31 @@ class FigureMatcherTest {
     }
 
     @Test
+    void remapFindsManualChunkAfterRebuild() {
+        String oldContent = "在主菜单页面点击登录管理输入后台服务器IP地址点击登录即可在后台设备列表看到该设备";
+        com.shimeta.model.KnowledgeChunkFigure snap = new com.shimeta.model.KnowledgeChunkFigure("old", "f", "MANUAL", 1.0)
+                .decided(oldContent, "admin", null);
+        List<FigureMatcher.ChunkText> rebuilt = List.of(
+                chunk("n1", 0, "手册 › 系统登录\n打开浏览器输入服务器地址"),
+                chunk("n2", 1, "手册 › 设备连接\n在主菜单页面点击登录管理输入后台服务器IP地址点击登录即可在后台设备列表看到该设备。注意IP为服务器地址"),
+                chunk("n3", 2, "手册 › 节目列表\n选择节目点击发布"));
+        // 分块变大了，开头还在：找回唯一的那段
+        assertEquals("n2", FigureMatcher.remap(snap.getChunkHead(), snap.getChunkTail(), rebuilt).chunkId());
+        // 开头变了（分块边界前移），只靠结尾
+        List<FigureMatcher.ChunkText> shifted = List.of(
+                chunk("m1", 0, "手册 › 设备连接\n设备安装并启动客户端APP，在主菜单页面点击"),
+                chunk("m2", 1, "手册 › 设备连接\n登录管理输入后台服务器IP地址点击登录即可在后台设备列表看到该设备"));
+        assertEquals("m2", FigureMatcher.remap(snap.getChunkHead(), snap.getChunkTail(), shifted).chunkId());
+        // 两段一模一样：不自动改挂，给出两段让人选
+        List<FigureMatcher.ChunkText> twins = List.of(chunk("t1", 0, oldContent), chunk("t2", 5, oldContent));
+        FigureMatcher.Remap r = FigureMatcher.remap(snap.getChunkHead(), snap.getChunkTail(), twins);
+        assertNull(r.chunkId());
+        assertEquals(List.of("t1", "t2"), r.options());
+        // 找不到
+        assertNull(FigureMatcher.remap(snap.getChunkHead(), snap.getChunkTail(), List.of(chunk("x", 0, "无关内容很长很长的一段文字"))).chunkId());
+    }
+
+    @Test
     void headingBeforeFigureMovesToNextSection() {
         List<FigureMatcher.ChunkText> chunks = List.of(
                 new FigureMatcher.ChunkText("a", null, 33, "手册 › 信息发布 › 节目预览与保存\n保存后可以发布。2.3.3.1 精准标签设置 可在节目列表点击标签进行设置。", 18),

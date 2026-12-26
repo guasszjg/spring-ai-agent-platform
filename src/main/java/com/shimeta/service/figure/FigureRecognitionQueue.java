@@ -277,7 +277,9 @@ public class FigureRecognitionQueue {
             boolean strongLink = links.stream().anyMatch(l -> KnowledgeChunkFigure.CAPTION.equals(l.getRelationType())
                     || KnowledgeChunkFigure.MANUAL.equals(l.getRelationType())
                     || KnowledgeChunkFigure.POSITION.equals(l.getRelationType()))
-                    || KnowledgeFigure.LINK_MANUAL_NONE.equals(f.getLinkStatus());
+                    || KnowledgeFigure.LINK_MANUAL_NONE.equals(f.getLinkStatus())
+                    // 重建后人工关联没找回、等人重新选的，不自动关联
+                    || FigureMatcher.REVIEW_REMAP.equals(f.getLinkReview());
             boolean positionOnly = !links.isEmpty() && links.stream().allMatch(l -> KnowledgeChunkFigure.POSITION.equals(l.getRelationType()))
                     && !KnowledgeFigure.LINK_MANUAL_NONE.equals(f.getLinkStatus());
             if (positionOnly) {

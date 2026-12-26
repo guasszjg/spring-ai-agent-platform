@@ -67,6 +67,20 @@ final class FigureEvidence {
         record(f, m.matched() ? "TEXT" : "NONE", review, cs, notes);
     }
 
+    /** 重建后没找回的人工关联（原分块开头、结尾、操作人），下次重建再试 */
+    static void putLost(KnowledgeFigure f, List<Map<String, Object>> lost) {
+        Map<String, Object> m = read(f.getLinkEvidence());
+        if (m == null) {
+            m = new LinkedHashMap<>();
+        }
+        m.put("lost", lost);
+        try {
+            f.setLinkEvidence(MAPPER.writeValueAsString(m));
+        } catch (Exception e) {
+            // 保留原依据
+        }
+    }
+
     static Map<String, Object> read(String json) {
         if (json == null || json.isBlank()) {
             return null;

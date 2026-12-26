@@ -474,6 +474,8 @@ public final class FigureMatcher {
     /** 不自动确定、要人看一眼的原因：紧前正文找不到 / 紧前紧后落在不同分块且图里文字没能分出来 */
     public static final String REVIEW_NO_BEFORE = "NO_BEFORE";
     public static final String REVIEW_SPLIT = "SPLIT";
+    /** 分块重建后人工关联的那一段找不到或分不出来，等人重新选 */
+    public static final String REVIEW_REMAP = "REMAP";
 
     /**
      * 按位置关联的结论：chunkId 为空表示没有位置可用。rule 为 TEXT_NEAR（文字命中在位置旁边，取文字）、
@@ -524,6 +526,32 @@ public final class FigureMatcher {
             }
         }
         return new PositionDecision(chosen, rule, review, candidates, notes);
+    }
+
+    /** 重建后找回人工关联的分块：chunkId 为唯一找到的新分块；为空时 options 是可能的几段（0 段表示找不到） */
+    public record Remap(String chunkId, List<String> options) {
+    }
+
+    /**
+     * 按人工关联时记下的分块开头、结尾在新分块里找：开头 30 字只出现在一段里就是它；多段都有时再用结尾 30 字区分；
+     * 开头找不到（分块边界变了）时只用结尾找。找不到或分不出来时不自动改挂。
+     */
+    public static Remap remap(String head, String tail, List<ChunkText> chunks) {
+        String h = squash(head);
+        String t = squash(tail);
+        String hk = h.length() > 30 ? h.substring(0, 30) : h;
+        String tk = t.length() > 30 ? t.substring(t.length() - 30) : t;
+        List<ChunkText> byHead = hk.length() >= 8 ? chunks.stream().filter(c -> squash(c.text()).contains(hk)).toList() : List.of();
+        if (byHead.size() == 1) {
+            return new Remap(byHead.get(0).id(), List.of(byHead.get(0).id()));
+        }
+        List<ChunkText> pool = byHead.isEmpty() ? chunks : byHead;
+        List<ChunkText> byTail = tk.length() >= 8 ? pool.stream().filter(c -> squash(c.text()).contains(tk)).toList() : List.of();
+        if (byTail.size() == 1) {
+            return new Remap(byTail.get(0).id(), List.of(byTail.get(0).id()));
+        }
+        List<ChunkText> options = !byTail.isEmpty() ? byTail : byHead;
+        return new Remap(null, options.stream().limit(SUGGEST_MAX).map(ChunkText::id).toList());
     }
 
     private static ChunkText find(List<ChunkText> chunks, String id) {

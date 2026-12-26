@@ -29,7 +29,7 @@ public interface KnowledgeFigureRepository extends JpaRepository<KnowledgeFigure
 
     @Query("select f.documentId, count(f), sum(case when f.linkStatus = 'LINKED' then 1 else 0 end), "
             + "sum(case when f.recognitionStatus = 'PENDING' then 1 else 0 end), "
-            + "sum(case when f.linkReview is not null and f.linkStatus = 'LINKED' and f.enabled = true then 1 else 0 end) "
+            + "sum(case when f.linkReview is not null and f.enabled = true and (f.linkStatus = 'LINKED' or f.linkReview = 'REMAP') then 1 else 0 end) "
             + "from KnowledgeFigure f where f.knowledgeBaseId = :kbId group by f.documentId")
     List<Object[]> countsByDocument(@Param("kbId") String knowledgeBaseId);
 
