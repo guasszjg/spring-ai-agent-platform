@@ -99,6 +99,13 @@ public class FigurePipeline {
         });
     }
 
+    private FigureStats stats;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setStats(FigureStats stats) {
+        this.stats = stats;
+    }
+
     /** 在取图线程上排队执行（和取图串行，避免同时改同一批图片切片） */
     public void runAsync(Runnable task) {
         executor.submit(() -> {
@@ -305,6 +312,7 @@ public class FigurePipeline {
                 || !FigureExtractor.supports(doc.getName()) || doc.getObjectKey() == null || !storage.exists(doc.getObjectKey())) {
             return;
         }
+        long started = System.currentTimeMillis();
         byte[] bytes;
         try (InputStream in = storage.getObject(doc.getObjectKey())) {
             bytes = in.readAllBytes();
@@ -448,7 +456,7 @@ public class FigurePipeline {
                 List<String> hits = FigureMatcher.captionMatches(f.getCaption(), chunks, f.getPageIndex(),
                         FigureMatcher.figureNumber(f.getCaption()).map(n -> numberCounts.getOrDefault(n, 0) <= 1).orElse(true));
                 FigureMatcher.PositionDecision byPosition = hits.isEmpty() && positionLink
-                        ? FigureMatcher.decidePosition(f.getAnchorBefore(), f.getAnchorAfter(), null, chunks, f.getPageIndex())
+                        ? FigureMatcher.decidePosition(f.getAnchorBefore(), f.getAnchorAfter(), null, chunks, f.getPageIndex(), f.getSectionTitle())
                         : null;
                 if (!hits.isEmpty()) {
                     for (String chunkId : hits) {
@@ -497,6 +505,9 @@ public class FigurePipeline {
         }
         for (KnowledgeFigure f : old) {
             deleteFiles(f);
+        }
+        if (stats != null) {
+            stats.extracted(documentId, System.currentTimeMillis() - started, created.size());
         }
         // 沿用了旧识别结果的图：直接比对关联、补派生切片
         for (KnowledgeFigure f : created) {

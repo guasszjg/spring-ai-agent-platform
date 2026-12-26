@@ -103,7 +103,17 @@ public class KnowledgeFigureController {
     }
 
     /** replace 为 true 时只保留这一段（待确认里「就是这一段」），其余关联删掉 */
-    public record LinkRequest(String chunkId, Boolean replace) {
+    public record LinkRequest(String chunkId, Boolean replace, String version) {
+    }
+
+    public record UndoRequest(String version) {
+    }
+
+    /** 撤销这张图上一步人工修改（再点一次是重做） */
+    @PostMapping("/api/knowledge-bases/{id}/figures/{figureId}/undo")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> undo(@PathVariable String id, @PathVariable String figureId,
+                                                                 @RequestBody(required = false) UndoRequest body) {
+        return wrap(() -> service.undo(id, figureId, body == null ? null : body.version(), CurrentActor.get()), "已撤销");
     }
 
     /** 分块和图片双向管理：手动关联 */
@@ -111,14 +121,15 @@ public class KnowledgeFigureController {
     public ResponseEntity<ApiResponse<Map<String, Object>>> link(@PathVariable String id, @PathVariable String figureId,
                                                                  @RequestBody LinkRequest body) {
         return wrap(() -> service.link(id, figureId, body == null ? null : body.chunkId(),
-                body != null && Boolean.TRUE.equals(body.replace()), CurrentActor.get()), "已关联");
+                body != null && Boolean.TRUE.equals(body.replace()), body == null ? null : body.version(), CurrentActor.get()), "已关联");
     }
 
     /** 取消关联（图注、识别、手动关联都可以取消，取消后不再自动关联回来） */
     @org.springframework.web.bind.annotation.DeleteMapping("/api/knowledge-bases/{id}/figures/{figureId}/links/{chunkId}")
     public ResponseEntity<ApiResponse<Map<String, Object>>> unlink(@PathVariable String id, @PathVariable String figureId,
-                                                                   @PathVariable String chunkId) {
-        return wrap(() -> service.unlink(id, figureId, chunkId, CurrentActor.get()), "已取消关联");
+                                                                   @PathVariable String chunkId,
+                                                                   @RequestParam(required = false) String version) {
+        return wrap(() -> service.unlink(id, figureId, chunkId, version, CurrentActor.get()), "已取消关联");
     }
 
     public record ChunkFiguresRequest(List<KnowledgeFigureService.ChunkRef> chunks, String query) {

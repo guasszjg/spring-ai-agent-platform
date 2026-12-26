@@ -391,6 +391,29 @@ public final class FigureMatcher {
      * 找不到返回空。
      */
     public static Optional<String> anchorChunk(String anchor, List<ChunkText> chunks, Integer figurePage, boolean fromEnd) {
+        return anchorChunk(anchor, chunks, figurePage, fromEnd, null);
+    }
+
+    /** 分块标题（第一行）里有没有图片所在章节的最后一级标题 */
+    static boolean inSection(ChunkText c, String section) {
+        if (section == null || section.isBlank() || c.text() == null) {
+            return false;
+        }
+        int k = section.lastIndexOf('›');
+        String leaf = squash(k >= 0 ? section.substring(k + 1) : section);
+        if (leaf.length() < 2) {
+            return false;
+        }
+        int nl = c.text().indexOf('\n');
+        return squash(nl > 0 ? c.text().substring(0, nl) : c.text()).contains(leaf);
+    }
+
+    /**
+     * @param section 图片所在章节（Word 取图时记的标题路径）。Word 没有页码，同一句话出现在几个分块里时，
+     *                优先取标题和图片同一章节的分块
+     */
+    public static Optional<String> anchorChunk(String anchor, List<ChunkText> chunks, Integer figurePage, boolean fromEnd,
+                                               String section) {
         if (anchor == null || anchor.isBlank() || chunks == null || chunks.isEmpty()) {
             return Optional.empty();
         }
@@ -415,6 +438,10 @@ public final class FigureMatcher {
                 }
                 ChunkText c = chunks.get(i);
                 int dist = c.pageDistance(figurePage);
+                if (figurePage == null && section != null) {
+                    // 没有页码：同章节的算近
+                    dist = inSection(c, section) ? 0 : 1;
+                }
                 // 同样近时，紧前正文取靠后的分块（图片跟在它后面），紧后正文取靠前的
                 if (best == null || dist < bestDist || dist == bestDist && (fromEnd ? c.index() > best.index() : c.index() < best.index())) {
                     best = c;
@@ -448,6 +475,11 @@ public final class FigureMatcher {
      */
     public static Optional<String> refineByText(String anchorBefore, String anchorAfter, String textChunkId,
                                                 List<ChunkText> chunks, Integer figurePage) {
+        return refineByText(anchorBefore, anchorAfter, textChunkId, chunks, figurePage, null);
+    }
+
+    public static Optional<String> refineByText(String anchorBefore, String anchorAfter, String textChunkId,
+                                                List<ChunkText> chunks, Integer figurePage, String section) {
         if (textChunkId == null || chunks == null) {
             return Optional.empty();
         }
@@ -455,9 +487,9 @@ public final class FigureMatcher {
         if (text == null) {
             return Optional.empty();
         }
-        Optional<String> before = anchorChunk(anchorBefore, chunks, figurePage, true)
+        Optional<String> before = anchorChunk(anchorBefore, chunks, figurePage, true, section)
                 .map(id -> preferNextSection(anchorBefore, id, chunks));
-        Optional<String> after = anchorChunk(anchorAfter, chunks, figurePage, false);
+        Optional<String> after = anchorChunk(anchorAfter, chunks, figurePage, false, section);
         for (Optional<String> p : List.of(before, after)) {
             ChunkText c = p.map(id -> find(chunks, id)).orElse(null);
             if (c != null && samePlace(text, c)) {
@@ -487,11 +519,17 @@ public final class FigureMatcher {
 
     public static PositionDecision decidePosition(String anchorBefore, String anchorAfter, MatchResult text,
                                                   List<ChunkText> chunks, Integer figurePage) {
+        return decidePosition(anchorBefore, anchorAfter, text, chunks, figurePage, null);
+    }
+
+    /** @param section 图片所在章节，Word 没有页码时用来区分同一句话出现在几处 */
+    public static PositionDecision decidePosition(String anchorBefore, String anchorAfter, MatchResult text,
+                                                  List<ChunkText> chunks, Integer figurePage, String section) {
         List<Candidate> candidates = new ArrayList<>();
         List<String> notes = new ArrayList<>();
-        Optional<String> rawBefore = anchorChunk(anchorBefore, chunks, figurePage, true);
+        Optional<String> rawBefore = anchorChunk(anchorBefore, chunks, figurePage, true, section);
         String before = rawBefore.map(id -> preferNextSection(anchorBefore, id, chunks)).orElse(null);
-        String after = anchorChunk(anchorAfter, chunks, figurePage, false).orElse(null);
+        String after = anchorChunk(anchorAfter, chunks, figurePage, false, section).orElse(null);
         String textChunk = text != null && text.matched() ? text.bestChunkId() : null;
         if (before != null) {
             candidates.add(new Candidate(before, "BEFORE", null));
@@ -507,7 +545,7 @@ public final class FigureMatcher {
         }
         String chosen;
         String rule;
-        if (refineByText(anchorBefore, anchorAfter, textChunk, chunks, figurePage).isPresent()) {
+        if (refineByText(anchorBefore, anchorAfter, textChunk, chunks, figurePage, section).isPresent()) {
             chosen = textChunk;
             rule = "TEXT_NEAR";
         } else {

@@ -233,6 +233,19 @@ class FigureMatcherTest {
     }
 
     @Test
+    void wordSameSentenceUsesSection() {
+        List<FigureMatcher.ChunkText> chunks = List.of(
+                chunk("a", 1, "手册 › 单屏设备\n插入U盘后客户端自动导入节目包。"),
+                chunk("b", 9, "手册 › 双屏设备\n插入U盘后客户端自动导入节目包。"));
+        String before = "插入U盘后客户端自动导入节目包。";
+        // Word 没有页码：同一句在两段都有，取和图片同一章节的
+        assertEquals("a", FigureMatcher.decidePosition(before, null, null, chunks, null, "U盘导入 › 单屏设备").chunkId());
+        assertEquals("b", FigureMatcher.decidePosition(before, null, null, chunks, null, "U盘导入 › 双屏设备").chunkId());
+        // 不知道章节时照旧取靠后的
+        assertEquals("b", FigureMatcher.decidePosition(before, null, null, chunks, null, null).chunkId());
+    }
+
+    @Test
     void headingBeforeFigureMovesToNextSection() {
         List<FigureMatcher.ChunkText> chunks = List.of(
                 new FigureMatcher.ChunkText("a", null, 33, "手册 › 信息发布 › 节目预览与保存\n保存后可以发布。2.3.3.1 精准标签设置 可在节目列表点击标签进行设置。", 18),

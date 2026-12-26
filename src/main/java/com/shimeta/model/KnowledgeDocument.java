@@ -77,6 +77,13 @@ public class KnowledgeDocument {
     @Column(name = "figure_skip_stats", length = 200)
     private String figureSkipStats;
 
+    /** 图片处理统计（V80，JSON，见 FigureStats）：取图耗时、识别调用次数、缓存命中、token、识别耗时 */
+    @Column(name = "figure_stats", columnDefinition = "TEXT")
+    private String figureStats;
+
+    public String getFigureStats() { return figureStats; }
+    public void setFigureStats(String figureStats) { this.figureStats = figureStats; }
+
     public String getFigureSkipStats() { return figureSkipStats; }
     public void setFigureSkipStats(String figureSkipStats) { this.figureSkipStats = figureSkipStats; }
 

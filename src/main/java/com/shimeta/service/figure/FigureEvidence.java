@@ -81,6 +81,26 @@ final class FigureEvidence {
         }
     }
 
+    /** 人工修改前的关联（「撤销上一步」用），存在关联依据的 previous 里 */
+    static void putPrevious(KnowledgeFigure f, Map<String, Object> previous) {
+        Map<String, Object> m = read(f.getLinkEvidence());
+        if (m == null) {
+            m = new LinkedHashMap<>();
+        }
+        m.put("previous", previous);
+        try {
+            f.setLinkEvidence(MAPPER.writeValueAsString(m));
+        } catch (Exception e) {
+            // 保留原依据
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> previous(KnowledgeFigure f) {
+        Map<String, Object> m = read(f.getLinkEvidence());
+        return m != null && m.get("previous") instanceof Map<?, ?> p ? (Map<String, Object>) p : null;
+    }
+
     static Map<String, Object> read(String json) {
         if (json == null || json.isBlank()) {
             return null;

@@ -19,6 +19,10 @@ public interface KnowledgeDocumentRepository extends JpaRepository<KnowledgeDocu
     @Query("UPDATE KnowledgeDocument d SET d.figureSkipStats = :stats WHERE d.id = :id")
     int updateFigureSkipStats(@Param("id") String id, @Param("stats") String stats);
 
+    @org.springframework.data.jpa.repository.Modifying
+    @Query("UPDATE KnowledgeDocument d SET d.figureStats = :stats WHERE d.id = :id")
+    int updateFigureStats(@Param("id") String id, @Param("stats") String stats);
+
     List<KnowledgeDocument> findByKnowledgeBaseId(String knowledgeBaseId);
 
     Page<KnowledgeDocument> findByKnowledgeBaseId(String knowledgeBaseId, Pageable pageable);

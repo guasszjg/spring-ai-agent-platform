@@ -298,9 +298,13 @@ public class KnowledgeFigureService {
         requireView(kbId, actor);
         Map<String, Map<String, Long>> out = new LinkedHashMap<>();
         Map<String, String> skipStats = new HashMap<>();
+        Map<String, String> procStats = new HashMap<>();
         for (KnowledgeDocument d : documentRepository.findByKnowledgeBaseId(kbId)) {
             if (d.getFigureSkipStats() != null) {
                 skipStats.put(d.getId(), d.getFigureSkipStats());
+            }
+            if (d.getFigureStats() != null) {
+                procStats.put(d.getId(), d.getFigureStats());
             }
         }
         for (Object[] row : figureRepository.countsByDocument(kbId)) {
@@ -315,6 +319,13 @@ public class KnowledgeFigureService {
             if (skip != null) {
                 for (String k : List.of("decorative", "tooSmall", "failed", "overLimit")) {
                     m.put(k, toLong(skip.get(k)));
+                }
+            }
+            // 处理统计：取图耗时、识别调用次数（花钱的）、缓存命中、token、识别耗时、失败
+            Map<String, Object> proc = FigureStats.read(procStats.get(docId));
+            for (String k : List.of("extractMs", "recognizeCalls", "cacheHits", "tokens", "recognizeMs", "failed")) {
+                if (proc.get(k) != null) {
+                    m.put(k.equals("failed") ? "recognizeFailed" : k, toLong(proc.get(k)));
                 }
             }
             out.put(docId, m);
@@ -402,6 +413,8 @@ public class KnowledgeFigureService {
             m.put("links", linkViews);
             m.put("linkReview", f.getLinkReview());
             m.put("decidedBy", f.getDecidedBy());
+            m.put("version", f.getUpdatedAt() == null ? null : f.getUpdatedAt().toString());
+            m.put("canUndo", FigureEvidence.previous(f) != null);
             m.put("decidedAt", f.getDecidedAt() == null ? null : f.getDecidedAt().toString());
             m.put("evidence", evidenceView(f, rows));
             out.add(m);
@@ -516,6 +529,90 @@ public class KnowledgeFigureService {
         return s;
     }
 
+    /** 别人在你打开之后改过这张图（或刚识别完）：不覆盖，让你刷新后再改 */
+    static void checkVersion(KnowledgeFigure f, String version) {
+        if (version == null || version.isBlank() || f.getUpdatedAt() == null) {
+            return;
+        }
+        if (!version.equals(f.getUpdatedAt().toString())) {
+            String who = f.getDecidedBy() == null ? "" : "（最近由 " + f.getDecidedBy() + " 处理）";
+            throw new IllegalArgumentException("这张图刚被改过" + who + "，请刷新后再操作");
+        }
+    }
+
+    /** 人工改关联前记下当前关联，「撤销上一步」用 */
+    private void snapshotLinks(KnowledgeFigure f) {
+        List<Map<String, Object>> links = new ArrayList<>();
+        for (KnowledgeChunkFigure l : linkRepository.findByFigureIdIn(List.of(f.getId()))) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("chunkId", l.getChunkId());
+            m.put("relationType", l.getRelationType());
+            m.put("matchScore", l.getMatchScore());
+            m.put("head", l.getChunkHead());
+            m.put("tail", l.getChunkTail());
+            m.put("by", l.getDecidedBy());
+            m.put("at", l.getDecidedAt() == null ? null : l.getDecidedAt().toString());
+            links.add(m);
+        }
+        Map<String, Object> prev = new LinkedHashMap<>();
+        prev.put("links", links);
+        prev.put("linkStatus", f.getLinkStatus());
+        prev.put("linkReview", f.getLinkReview());
+        prev.put("caption", f.getCaption());
+        prev.put("captionEdited", Boolean.TRUE.equals(f.getCaptionEdited()));
+        FigureEvidence.putPrevious(f, prev);
+    }
+
+    /**
+     * 撤销上一步人工修改（关联、取消关联、确认、改图注）：恢复修改前的关联、状态和图注。
+     * 撤销本身也记一步，再点一次就是重做。
+     */
+    @Transactional
+    public Map<String, Object> undo(String kbId, String figureId, String version, CurrentActor actor) {
+        KnowledgeBase kb = requireManage(kbId, actor);
+        KnowledgeFigure f = figureRepository.findById(figureId)
+                .filter(x -> kbId.equals(x.getKnowledgeBaseId()))
+                .orElseThrow(() -> new IllegalArgumentException("图片不存在"));
+        checkVersion(f, version);
+        Map<String, Object> prev = FigureEvidence.previous(f);
+        if (prev == null) {
+            throw new IllegalArgumentException("没有可以撤销的修改");
+        }
+        snapshotLinks(f);
+        linkRepository.deleteAll(linkRepository.findByFigureIdIn(List.of(figureId)));
+        linkRepository.flush();
+        Set<String> alive = new HashSet<>();
+        pipeline.chunkTexts(f.getChunkDocumentId()).forEach(c -> alive.add(c.id()));
+        int restored = 0;
+        if (prev.get("links") instanceof List<?> ls) {
+            for (Object o : ls) {
+                if (!(o instanceof Map<?, ?> m) || !(m.get("chunkId") instanceof String cid) || !alive.contains(cid)) {
+                    continue;
+                }
+                KnowledgeChunkFigure l = new KnowledgeChunkFigure(cid, figureId, String.valueOf(m.get("relationType")),
+                        m.get("matchScore") instanceof Number n ? n.doubleValue() : null);
+                l.setChunkHead(m.get("head") == null ? null : String.valueOf(m.get("head")));
+                l.setChunkTail(m.get("tail") == null ? null : String.valueOf(m.get("tail")));
+                l.setDecidedBy(m.get("by") == null ? null : String.valueOf(m.get("by")));
+                l.setDecidedAt(m.get("at") == null ? null : LocalDateTime.parse(String.valueOf(m.get("at"))));
+                linkRepository.save(l);
+                restored++;
+            }
+        }
+        String status = prev.get("linkStatus") == null ? null : String.valueOf(prev.get("linkStatus"));
+        f.setLinkStatus(restored > 0 ? KnowledgeFigure.LINK_LINKED
+                : KnowledgeFigure.LINK_LINKED.equals(status) || status == null ? KnowledgeFigure.LINK_NO_MATCH : status);
+        f.setLinkReview(prev.get("linkReview") == null ? null : String.valueOf(prev.get("linkReview")));
+        f.setCaption(prev.get("caption") == null ? null : String.valueOf(prev.get("caption")));
+        f.setCaptionEdited(Boolean.TRUE.equals(prev.get("captionEdited")));
+        f.setDecidedBy(actorId(actor));
+        f.setDecidedAt(LocalDateTime.now());
+        figureRepository.save(f);
+        KnowledgeDocument doc = documentRepository.findById(f.getDocumentId()).orElse(null);
+        derived.sync(kb, doc, f);
+        return Map.of("id", f.getId(), "linkStatus", f.getLinkStatus(), "links", restored);
+    }
+
     private Map<String, String> chunkContents(java.util.Collection<String> ids) {
         Map<String, String> out = new HashMap<>();
         if (ids == null || ids.isEmpty()) {
@@ -569,7 +666,11 @@ public class KnowledgeFigureService {
     }
 
     /** enabled、caption、chunkIds（手动关联，空列表表示清除手动关联）为空时不改 */
-    public record FigurePatch(Boolean enabled, String caption, List<String> chunkIds) {
+    /** version：打开时看到的 updatedAt，用来发现别人同时改过；为空不检查 */
+    public record FigurePatch(Boolean enabled, String caption, List<String> chunkIds, String version) {
+        public FigurePatch(Boolean enabled, String caption, List<String> chunkIds) {
+            this(enabled, caption, chunkIds, null);
+        }
     }
 
     @Transactional
@@ -578,6 +679,10 @@ public class KnowledgeFigureService {
         KnowledgeFigure f = figureRepository.findById(figureId)
                 .filter(x -> kbId.equals(x.getKnowledgeBaseId()))
                 .orElseThrow(() -> new IllegalArgumentException("图片不存在"));
+        checkVersion(f, req.version());
+        if (req.caption() != null || req.chunkIds() != null) {
+            snapshotLinks(f);
+        }
         KnowledgeDocument doc = documentRepository.findById(f.getDocumentId()).orElse(null);
         if (req.enabled() != null) {
             f.setEnabled(req.enabled());
@@ -637,10 +742,17 @@ public class KnowledgeFigureService {
      */
     @Transactional
     public Map<String, Object> unlink(String kbId, String figureId, String chunkId, CurrentActor actor) {
+        return unlink(kbId, figureId, chunkId, null, actor);
+    }
+
+    @Transactional
+    public Map<String, Object> unlink(String kbId, String figureId, String chunkId, String version, CurrentActor actor) {
         requireManage(kbId, actor);
         KnowledgeFigure f = figureRepository.findById(figureId)
                 .filter(x -> kbId.equals(x.getKnowledgeBaseId()))
                 .orElseThrow(() -> new IllegalArgumentException("图片不存在"));
+        checkVersion(f, version);
+        snapshotLinks(f);
         List<KnowledgeChunkFigure> links = linkRepository.findByFigureIdIn(List.of(figureId));
         Map<String, String> content = chunkContents(links.stream().map(KnowledgeChunkFigure::getChunkId).toList());
         LocalDateTime now = LocalDateTime.now();
@@ -668,7 +780,7 @@ public class KnowledgeFigureService {
     /** 把一张图手动关联到本文档的一个分块（已关联时改为手动） */
     @Transactional
     public Map<String, Object> link(String kbId, String figureId, String chunkId, CurrentActor actor) {
-        return link(kbId, figureId, chunkId, false, actor);
+        return link(kbId, figureId, chunkId, false, null, actor);
     }
 
     /**
@@ -676,11 +788,13 @@ public class KnowledgeFigureService {
      * 人工确认后清掉「待确认」，以后补处理、重新比对都不再改动。
      */
     @Transactional
-    public Map<String, Object> link(String kbId, String figureId, String chunkId, boolean replace, CurrentActor actor) {
+    public Map<String, Object> link(String kbId, String figureId, String chunkId, boolean replace, String version, CurrentActor actor) {
         requireManage(kbId, actor);
         KnowledgeFigure f = figureRepository.findById(figureId)
                 .filter(x -> kbId.equals(x.getKnowledgeBaseId()))
                 .orElseThrow(() -> new IllegalArgumentException("图片不存在"));
+        checkVersion(f, version);
+        snapshotLinks(f);
         boolean inDoc = pipeline.chunkTexts(f.getChunkDocumentId()).stream().anyMatch(c -> c.id().equals(chunkId));
         if (!inDoc) {
             throw new IllegalArgumentException("只能关联到同一文档里已启用的分块");

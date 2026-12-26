@@ -98,6 +98,13 @@ public class FigureRecognitionQueue {
         }
     }
 
+    private FigureStats stats;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setStats(FigureStats stats) {
+        this.stats = stats;
+    }
+
     public int queuedCount() {
         return queued.size();
     }
@@ -148,10 +155,13 @@ public class FigureRecognitionQueue {
         FigureRecognizers.Recognizer used = null;
         FigureRecognizers.Result result = null;
         String error = null;
+        long started = System.currentTimeMillis();
+        // [0] 调用模型次数，[1] token
+        long[] spent = new long[2];
         for (int i = 0; i < plan.recognizers().size(); i++) {
             FigureRecognizers.Recognizer r = plan.recognizers().get(i);
             try {
-                result = cachedOrCall(kb, f, r, image, mime);
+                result = cachedOrCall(kb, f, r, image, mime, spent);
                 used = r;
                 boolean last = i == plan.recognizers().size() - 1;
                 // 先 OCR 再 VLM：OCR 字太少或比对没把握时再交给模型
@@ -163,6 +173,9 @@ public class FigureRecognitionQueue {
             } catch (RuntimeException e) {
                 error = e.getMessage();
             }
+        }
+        if (stats != null) {
+            stats.recognized(f.getDocumentId(), spent[0] > 0, spent[1], System.currentTimeMillis() - started, result == null);
         }
         if (result == null) {
             f.setRecognitionStatus(KnowledgeFigure.REC_FAILED);
@@ -188,7 +201,7 @@ public class FigureRecognitionQueue {
     }
 
     private FigureRecognizers.Result cachedOrCall(KnowledgeBase kb, KnowledgeFigure f, FigureRecognizers.Recognizer r,
-                                                  byte[] image, String mime) {
+                                                  byte[] image, String mime, long[] spent) {
         String model = truncate(r.model(), 200);
         var cached = cacheRepository.findBySha256AndRecognizerAndRecognizerModelAndPromptVersion(
                 f.getSha256(), r.kind(), model, r.promptVersion());
@@ -207,6 +220,10 @@ public class FigureRecognitionQueue {
                 }
                 sleep(3000L * attempt * attempt);
             }
+        }
+        spent[0]++;
+        if (res != null) {
+            spent[1] += res.tokens();
         }
         if (res == null) {
             throw last != null ? last : new IllegalStateException("识别失败");
@@ -329,7 +346,7 @@ public class FigureRecognitionQueue {
                 ? FigureMatcher.matchRecognized(f.getRecognizedText(), f.getDescription(),
                         chunks, minScore, minRatio, chromeTokens(f.getDocumentId()), f.getPageIndex())
                 : null;
-        FigureMatcher.PositionDecision d = FigureMatcher.decidePosition(f.getAnchorBefore(), f.getAnchorAfter(), m, chunks, f.getPageIndex());
+        FigureMatcher.PositionDecision d = FigureMatcher.decidePosition(f.getAnchorBefore(), f.getAnchorAfter(), m, chunks, f.getPageIndex(), f.getSectionTitle());
         String target = d.chunkId();
         if (target == null) {
             return;
