@@ -308,6 +308,7 @@ public class FigurePipeline {
         java.util.Set<String> chunkIds = new java.util.HashSet<>();
         chunks.forEach(c -> chunkIds.add(c.id()));
         java.util.Set<String> manualApplied = new java.util.HashSet<>();
+        Map<String, Integer> numberCounts = FigureMatcher.figureNumberCounts(created.stream().map(KnowledgeFigure::getCaption).toList());
         tx.executeWithoutResult(status -> {
             List<String> oldIds = old.stream().map(KnowledgeFigure::getId).toList();
             if (!oldIds.isEmpty()) {
@@ -329,7 +330,8 @@ public class FigurePipeline {
                     figureRepository.save(f);
                     continue;
                 }
-                List<String> hits = FigureMatcher.captionMatches(f.getCaption(), chunks);
+                List<String> hits = FigureMatcher.captionMatches(f.getCaption(), chunks, f.getPageIndex(),
+                        FigureMatcher.figureNumber(f.getCaption()).map(n -> numberCounts.getOrDefault(n, 0) <= 1).orElse(true));
                 FigureMatcher.PositionDecision byPosition = hits.isEmpty() && positionLink
                         ? FigureMatcher.decidePosition(f.getAnchorBefore(), f.getAnchorAfter(), null, chunks, f.getPageIndex())
                         : null;

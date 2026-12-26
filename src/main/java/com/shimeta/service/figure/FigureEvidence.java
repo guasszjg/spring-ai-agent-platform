@@ -51,8 +51,11 @@ final class FigureEvidence {
         for (FigureMatcher.Scored s : m.linked()) {
             cs.add(new FigureMatcher.Candidate(s.chunkId(), "TEXT", s.score()));
         }
-        if (cs.isEmpty() && m.bestChunkId() != null) {
-            cs.add(new FigureMatcher.Candidate(m.bestChunkId(), "TEXT", m.best()));
+        if (cs.isEmpty()) {
+            // 没关联：按图里文字最像的至多 3 处给人选
+            for (FigureMatcher.Scored s : m.top() == null ? List.<FigureMatcher.Scored>of() : m.top()) {
+                cs.add(new FigureMatcher.Candidate(s.chunkId(), "SUGGEST", s.score()));
+            }
         }
         List<String> notes = new ArrayList<>();
         if (!m.matched()) {

@@ -409,7 +409,7 @@ public class KnowledgeFigureService {
     private static final Map<String, String> RULE_TEXT = Map.of("TEXT_NEAR", "按位置，图里文字校正", "BEFORE", "按紧前正文",
             "AFTER", "按紧后正文", "TEXT", "按图里文字", "CAPTION", "按图注", "MANUAL", "人工", "NONE", "未关联");
     private static final Map<String, String> SOURCE_TEXT = Map.of("BEFORE", "紧前", "AFTER", "紧后", "TEXT", "文字",
-            "CAPTION", "图注", "MANUAL", "人工");
+            "CAPTION", "图注", "MANUAL", "人工", "SUGGEST", "建议");
     private static final Map<String, String> RELATION_TEXT = Map.of("CAPTION", "图注", "OCR", "OCR", "VLM", "模型识别",
             "MANUAL", "手动", "POSITION", "按位置");
     private static final Map<String, String> REC_TEXT = Map.of("NONE", "未识别", "PENDING", "识别中", "TEXT", "有文字",
@@ -566,7 +566,10 @@ public class KnowledgeFigureService {
             f.setCaptionEdited(true);
             linkRepository.deleteAutoLinks(figureId);
             chunks = pipeline.chunkTexts(f.getChunkDocumentId());
-            List<String> hits = FigureMatcher.captionMatches(f.getCaption(), chunks);
+            Map<String, Integer> numberCounts = FigureMatcher.figureNumberCounts(figureRepository
+                    .findByDocumentIdOrderByFigureNoAsc(f.getDocumentId()).stream().map(KnowledgeFigure::getCaption).toList());
+            boolean unique = FigureMatcher.figureNumber(f.getCaption()).map(n -> numberCounts.getOrDefault(n, 0) <= 1).orElse(true);
+            List<String> hits = FigureMatcher.captionMatches(f.getCaption(), chunks, f.getPageIndex(), unique);
             for (String chunkId : hits) {
                 linkRepository.save(new KnowledgeChunkFigure(chunkId, figureId, KnowledgeChunkFigure.CAPTION, 1.0));
             }

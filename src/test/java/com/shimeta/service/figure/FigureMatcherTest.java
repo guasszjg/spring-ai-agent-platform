@@ -179,6 +179,35 @@ class FigureMatcherTest {
     }
 
     @Test
+    void ambiguousTextGivesSuggestions() {
+        List<FigureMatcher.ChunkText> chunks = List.of(
+                chunk("a", 0, "节目发布 选择终端设备 设置播放日程 点击下发"),
+                chunk("b", 10, "节目发布 选择终端设备 设置播放日程 点击下发"),
+                chunk("c", 20, "系统日志 查看操作记录"),
+                chunk("d", 30, "账号管理 新增用户 分配角色"));
+        FigureMatcher.MatchResult m = FigureMatcher.matchRecognized("节目发布 终端设备 播放日程 下发", null, chunks, 0.2, 1.2);
+        // 两处一样像：不自动关联，但给出这两处作为建议
+        assertFalse(m.matched());
+        assertEquals(List.of("a", "b"), m.top().stream().map(FigureMatcher.Scored::chunkId).sorted().toList());
+    }
+
+    @Test
+    void figureNumberChecksSkipFigureListAndRestartedNumbers() {
+        List<FigureMatcher.ChunkText> chunks = List.of(
+                new FigureMatcher.ChunkText("list", null, 0, "插图清单 图1 设备外观 图2 接线 图3 菜单 图4 登录", 1),
+                new FigureMatcher.ChunkText("ch1", null, 3, "设备外观如图1所示。", 4),
+                new FigureMatcher.ChunkText("ch5", null, 40, "U盘导入节目后如图1所示。", 40));
+        // 图目录里的图号不算；本文档只有一张「图1」时，所有引用都认
+        assertEquals(List.of("ch1", "ch5"), FigureMatcher.captionMatches("图1 设备外观", chunks, 4, true));
+        // 每章都从图1编号：只认离图片 2 页以内的引用
+        assertEquals(List.of("ch1"), FigureMatcher.captionMatches("图1 设备外观", chunks, 4, false));
+        assertEquals(List.of("ch5"), FigureMatcher.captionMatches("图1 U盘本地节目导入", chunks, 41, false));
+        // 不知道页码又不唯一：不认图号引用
+        assertTrue(FigureMatcher.captionMatches("图1 设备外观", chunks, null, false).isEmpty());
+        assertEquals(java.util.Map.of("1", 2, "2", 1), FigureMatcher.figureNumberCounts(java.util.Arrays.asList("图1 设备外观", "图 1 U盘", "图2 接线", null, "无图号")));
+    }
+
+    @Test
     void headingBeforeFigureMovesToNextSection() {
         List<FigureMatcher.ChunkText> chunks = List.of(
                 new FigureMatcher.ChunkText("a", null, 33, "手册 › 信息发布 › 节目预览与保存\n保存后可以发布。2.3.3.1 精准标签设置 可在节目列表点击标签进行设置。", 18),

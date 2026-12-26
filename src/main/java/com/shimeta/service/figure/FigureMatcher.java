@@ -103,10 +103,41 @@ public final class FigureMatcher {
 
     /** 识别结果比对：linked 为空时 reason 说明原因（NO_TEXT / NO_MATCH） */
     /** bestChunkId：得分最高的分块（没关联时也给出，便于排查和校准阈值） */
-    public record MatchResult(List<Scored> linked, String reason, double best, double second, String bestChunkId) {
+    /** top：得分最高的至多 3 处（同一父块或相邻的算一处），没关联时作为建议候选给人选 */
+    public record MatchResult(List<Scored> linked, String reason, double best, double second, String bestChunkId, List<Scored> top) {
+        public MatchResult(List<Scored> linked, String reason, double best, double second, String bestChunkId) {
+            this(linked, reason, best, second, bestChunkId, List.of());
+        }
+
         public boolean matched() {
             return !linked.isEmpty();
         }
+    }
+
+    /** 建议候选最多几处、最低分 */
+    static final int SUGGEST_MAX = 3;
+    static final double SUGGEST_MIN_SCORE = 0.05;
+
+    private static List<Scored> topPlaces(double[] scores, List<ChunkText> chunks) {
+        Integer[] order = new Integer[scores.length];
+        for (int i = 0; i < order.length; i++) {
+            order[i] = i;
+        }
+        java.util.Arrays.sort(order, (a, b) -> Double.compare(scores[b], scores[a]));
+        List<Scored> out = new ArrayList<>();
+        List<ChunkText> picked = new ArrayList<>();
+        for (int i : order) {
+            if (out.size() >= SUGGEST_MAX || scores[i] < SUGGEST_MIN_SCORE) {
+                break;
+            }
+            ChunkText c = chunks.get(i);
+            if (picked.stream().anyMatch(p -> samePlace(p, c))) {
+                continue;
+            }
+            picked.add(c);
+            out.add(new Scored(c.id(), round(scores[i])));
+        }
+        return out;
     }
 
     private static final Pattern FIGURE_NO = Pattern.compile(
@@ -134,30 +165,69 @@ public final class FigureMatcher {
 
     /** 图注关联：切片里出现整句图注，或引用了同一图号 */
     public static List<String> captionMatches(String caption, List<ChunkText> chunks) {
+        return captionMatches(caption, chunks, null, true);
+    }
+
+    /** 一个分块里提到这么多个不同图号，当作图目录（插图清单），不拿来关联 */
+    static final int FIGURE_LIST_MIN_NUMBERS = 4;
+    /** 图号引用命中超过这么多段时，只保留离图片近的 */
+    static final int MAX_NUMBER_REFS = 3;
+
+    /**
+     * 图注关联，带图号核对：
+     * <ul>
+     *   <li>提到 4 个以上不同图号的分块当作图目录，跳过；</li>
+     *   <li>图号在本文档不唯一（每章从「图 1」重新编号）或引用的段太多（超过 3 段）时，图号引用只认离图片 2 页以内的；
+     *       不知道图片页码时不认图号引用，只认整句图注。</li>
+     * </ul>
+     * @param numberUnique 本文档里只有这一张图用这个图号
+     */
+    public static List<String> captionMatches(String caption, List<ChunkText> chunks, Integer figurePage, boolean numberUnique) {
         List<String> out = new ArrayList<>();
         if (caption == null || caption.isBlank()) {
             return out;
         }
         String cap = compact(caption);
         Optional<String> no = figureNumber(caption);
+        List<ChunkText> byNumber = new ArrayList<>();
         for (ChunkText c : chunks) {
             String text = compact(c.text());
             if (text.isEmpty()) {
                 continue;
             }
-            boolean hit = cap.length() >= 4 && text.contains(cap);
-            if (!hit && no.isPresent()) {
-                Matcher m = FIGURE_NO.matcher(c.text());
-                while (m.find()) {
-                    if (normalizeNo(m.group(1)).equals(no.get())) {
-                        hit = true;
-                        break;
-                    }
-                }
+            Set<String> numbers = new HashSet<>();
+            boolean numberHit = false;
+            Matcher m = FIGURE_NO.matcher(c.text());
+            while (m.find()) {
+                String n = normalizeNo(m.group(1));
+                numbers.add(n);
+                numberHit |= no.isPresent() && n.equals(no.get());
             }
-            if (hit) {
+            if (numbers.size() >= FIGURE_LIST_MIN_NUMBERS) {
+                continue;
+            }
+            if (cap.length() >= 4 && text.contains(cap)) {
                 out.add(c.id());
+            } else if (numberHit) {
+                byNumber.add(c);
             }
+        }
+        boolean restrict = !numberUnique || byNumber.size() > MAX_NUMBER_REFS;
+        Set<String> keep = new HashSet<>(out);
+        for (ChunkText c : byNumber) {
+            if (!restrict || figurePage != null && c.pageDistance(figurePage) <= 2) {
+                keep.add(c.id());
+            }
+        }
+        // 按分块顺序返回
+        return chunks.stream().map(ChunkText::id).filter(keep::contains).toList();
+    }
+
+    /** 本文档各图号用了几次（按图注里的图号） */
+    public static Map<String, Integer> figureNumberCounts(List<String> captions) {
+        Map<String, Integer> out = new HashMap<>();
+        for (String c : captions) {
+            figureNumber(c).ifPresent(n -> out.merge(n, 1, Integer::sum));
         }
         return out;
     }
@@ -307,11 +377,12 @@ public final class FigureMatcher {
         boolean nearPage = figurePage != null && bestChunk.pageIndex() != null && bestChunk.pageIndex() <= figurePage
                 && bestChunk.pageDistance(figurePage) <= 1;
         double floor = nearPage ? Math.min(minScore, NEAR_PAGE_MIN_SCORE) : minScore;
+        List<Scored> top = topPlaces(scores, chunks);
         if (bestScore < floor || second > 0 && bestScore < second * minRatio) {
-            return new MatchResult(List.of(), "NO_MATCH", round(bestScore), round(second), chunks.get(best).id());
+            return new MatchResult(List.of(), "NO_MATCH", round(bestScore), round(second), chunks.get(best).id(), top);
         }
         return new MatchResult(List.of(new Scored(chunks.get(best).id(), round(bestScore))), null,
-                round(bestScore), round(second), chunks.get(best).id());
+                round(bestScore), round(second), chunks.get(best).id(), top);
     }
 
     /**
