@@ -294,22 +294,27 @@ public class FigurePipeline {
                         linkRepository.save(new KnowledgeChunkFigure(chunkId, f.getId(), KnowledgeChunkFigure.MANUAL, 1.0));
                     }
                     f.setLinkStatus(manual.isEmpty() ? KnowledgeFigure.LINK_MANUAL_NONE : KnowledgeFigure.LINK_LINKED);
+                    FigureEvidence.record(f, "MANUAL", null, manual.stream().map(id -> new FigureMatcher.Candidate(id, "MANUAL", null)).toList(),
+                            List.of(manual.isEmpty() ? "人工取消过关联，重新取图后保留" : "人工关联过，重新取图后保留"));
                     figureRepository.save(f);
                     continue;
                 }
                 List<String> hits = FigureMatcher.captionMatches(f.getCaption(), chunks);
-                java.util.Optional<String> byPosition = hits.isEmpty() && positionLink
-                        ? FigureMatcher.positionChunk(f.getAnchorBefore(), f.getAnchorAfter(), chunks, f.getPageIndex())
-                        : java.util.Optional.empty();
+                FigureMatcher.PositionDecision byPosition = hits.isEmpty() && positionLink
+                        ? FigureMatcher.decidePosition(f.getAnchorBefore(), f.getAnchorAfter(), null, chunks, f.getPageIndex())
+                        : null;
                 if (!hits.isEmpty()) {
                     for (String chunkId : hits) {
                         linkRepository.save(new KnowledgeChunkFigure(chunkId, f.getId(), KnowledgeChunkFigure.CAPTION, 1.0));
                     }
                     f.setLinkStatus(KnowledgeFigure.LINK_LINKED);
-                } else if (byPosition.isPresent()) {
-                    // 按位置：不用等识别，取图后马上关联（识别结果仍用于检索图片文字和排查）
-                    linkRepository.save(new KnowledgeChunkFigure(byPosition.get(), f.getId(), KnowledgeChunkFigure.POSITION, 1.0));
+                    FigureEvidence.record(f, "CAPTION", null, hits.stream().map(id -> new FigureMatcher.Candidate(id, "CAPTION", null)).toList(),
+                            List.of("图注或图号引用命中"));
+                } else if (byPosition != null && byPosition.chunkId() != null) {
+                    // 按位置：不用等识别，取图后马上关联（识别出文字后再校正，见 FigureRecognitionQueue.refinePosition）
+                    linkRepository.save(new KnowledgeChunkFigure(byPosition.chunkId(), f.getId(), KnowledgeChunkFigure.POSITION, 1.0));
                     f.setLinkStatus(KnowledgeFigure.LINK_LINKED);
+                    FigureEvidence.record(f, byPosition);
                     if (KnowledgeFigure.REC_NONE.equals(f.getRecognitionStatus()) && recognizerAvailable) {
                         f.setRecognitionStatus(KnowledgeFigure.REC_PENDING);
                     }

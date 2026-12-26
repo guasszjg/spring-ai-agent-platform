@@ -338,6 +338,65 @@ public final class FigureMatcher {
         return Optional.empty();
     }
 
+    /** 关联候选：source 为 BEFORE（紧前正文）、AFTER（紧后正文）、TEXT（图里文字比对）、CAPTION（图注） */
+    public record Candidate(String chunkId, String source, Double score) {
+    }
+
+    /** 不自动确定、要人看一眼的原因：紧前正文找不到 / 紧前紧后落在不同分块且图里文字没能分出来 */
+    public static final String REVIEW_NO_BEFORE = "NO_BEFORE";
+    public static final String REVIEW_SPLIT = "SPLIT";
+
+    /**
+     * 按位置关联的结论：chunkId 为空表示没有位置可用。rule 为 TEXT_NEAR（文字命中在位置旁边，取文字）、
+     * BEFORE、AFTER。review 不为空时仍按 chunkId 关联（最可能的那段），但列入「待确认」。
+     * 数字标牌手册 103 张：列入待确认 32 张，其中关错 8 张（全部关错共 14 张）；不列入的 71 张里关错 6 张。
+     */
+    public record PositionDecision(String chunkId, String rule, String review, List<Candidate> candidates, List<String> notes) {
+    }
+
+    public static PositionDecision decidePosition(String anchorBefore, String anchorAfter, MatchResult text,
+                                                  List<ChunkText> chunks, Integer figurePage) {
+        List<Candidate> candidates = new ArrayList<>();
+        List<String> notes = new ArrayList<>();
+        Optional<String> rawBefore = anchorChunk(anchorBefore, chunks, figurePage, true);
+        String before = rawBefore.map(id -> preferNextSection(anchorBefore, id, chunks)).orElse(null);
+        String after = anchorChunk(anchorAfter, chunks, figurePage, false).orElse(null);
+        String textChunk = text != null && text.matched() ? text.bestChunkId() : null;
+        if (before != null) {
+            candidates.add(new Candidate(before, "BEFORE", null));
+            if (!before.equals(rawBefore.get())) {
+                notes.add("紧前正文里有下一小节的标题，归到下一小节");
+            }
+        }
+        if (after != null && !after.equals(before)) {
+            candidates.add(new Candidate(after, "AFTER", null));
+        }
+        if (textChunk != null) {
+            candidates.add(new Candidate(textChunk, "TEXT", text.best()));
+        }
+        String chosen;
+        String rule;
+        if (refineByText(anchorBefore, anchorAfter, textChunk, chunks, figurePage).isPresent()) {
+            chosen = textChunk;
+            rule = "TEXT_NEAR";
+        } else {
+            if (textChunk != null) {
+                notes.add("图里文字最像的分块离图片位置太远，没有采用");
+            }
+            chosen = before != null ? before : after;
+            rule = before != null ? "BEFORE" : after != null ? "AFTER" : null;
+        }
+        String review = null;
+        if (chosen != null) {
+            if (before == null) {
+                review = REVIEW_NO_BEFORE;
+            } else if (after != null && !after.equals(before) && !"TEXT_NEAR".equals(rule)) {
+                review = REVIEW_SPLIT;
+            }
+        }
+        return new PositionDecision(chosen, rule, review, candidates, notes);
+    }
+
     private static ChunkText find(List<ChunkText> chunks, String id) {
         for (ChunkText c : chunks) {
             if (c.id().equals(id)) {

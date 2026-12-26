@@ -68,14 +68,16 @@ public class KnowledgeFigureController {
         return wrap(() -> service.recognize(id, body, CurrentActor.get()), null);
     }
 
-    public record LinkRequest(String chunkId) {
+    /** replace 为 true 时只保留这一段（待确认里「就是这一段」），其余关联删掉 */
+    public record LinkRequest(String chunkId, Boolean replace) {
     }
 
     /** 分块和图片双向管理：手动关联 */
     @PostMapping("/api/knowledge-bases/{id}/figures/{figureId}/links")
     public ResponseEntity<ApiResponse<Map<String, Object>>> link(@PathVariable String id, @PathVariable String figureId,
                                                                  @RequestBody LinkRequest body) {
-        return wrap(() -> service.link(id, figureId, body == null ? null : body.chunkId(), CurrentActor.get()), "已关联");
+        return wrap(() -> service.link(id, figureId, body == null ? null : body.chunkId(),
+                body != null && Boolean.TRUE.equals(body.replace()), CurrentActor.get()), "已关联");
     }
 
     /** 取消关联（图注、识别、手动关联都可以取消，取消后不再自动关联回来） */

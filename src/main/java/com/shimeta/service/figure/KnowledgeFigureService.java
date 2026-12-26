@@ -299,12 +299,12 @@ public class KnowledgeFigureService {
         for (Object[] row : figureRepository.countsByDocument(kbId)) {
             String docId = (String) row[0];
             out.put(docId, Map.of("total", toLong(row[1]), "linked", toLong(row[2]), "pending", toLong(row[3]),
-                    "extracting", pipeline.isExtracting(docId) ? 1L : 0L));
+                    "review", row.length > 4 ? toLong(row[4]) : 0L, "extracting", pipeline.isExtracting(docId) ? 1L : 0L));
         }
         // 还没有图片记录、正在排队提取的文档
         for (KnowledgeDocument d : documentRepository.findByKnowledgeBaseId(kbId)) {
             if (!out.containsKey(d.getId()) && pipeline.isExtracting(d.getId())) {
-                out.put(d.getId(), Map.of("total", 0L, "linked", 0L, "pending", 0L, "extracting", 1L));
+                out.put(d.getId(), Map.of("total", 0L, "linked", 0L, "pending", 0L, "review", 0L, "extracting", 1L));
             }
         }
         return out;
@@ -328,6 +328,16 @@ public class KnowledgeFigureService {
             for (KnowledgeChunkFigure l : linkRepository.findByFigureIdIn(ids)) {
                 linksByFigure.computeIfAbsent(l.getFigureId(), k -> new ArrayList<>()).add(l);
                 chunkIds.add(l.getChunkId());
+            }
+        }
+        for (KnowledgeFigure f : figures) {
+            Map<String, Object> ev = FigureEvidence.read(f.getLinkEvidence());
+            if (ev != null && ev.get("candidates") instanceof List<?> cs) {
+                for (Object c : cs) {
+                    if (c instanceof Map<?, ?> cm && cm.get("chunkId") instanceof String id) {
+                        chunkIds.add(id);
+                    }
+                }
             }
         }
         Map<String, KnowledgeDocumentChunkRepository.ChunkRow> rows = new HashMap<>();
@@ -372,8 +382,42 @@ public class KnowledgeFigureService {
                 linkViews.add(lv);
             }
             m.put("links", linkViews);
+            m.put("linkReview", f.getLinkReview());
+            m.put("evidence", evidenceView(f, rows));
             out.add(m);
         }
+        return out;
+    }
+
+    /** 关联依据：规则、候选分块（带序号和摘要）、说明 */
+    private static Map<String, Object> evidenceView(KnowledgeFigure f, Map<String, KnowledgeDocumentChunkRepository.ChunkRow> rows) {
+        Map<String, Object> ev = FigureEvidence.read(f.getLinkEvidence());
+        if (ev == null) {
+            return null;
+        }
+        List<Map<String, Object>> cands = new ArrayList<>();
+        if (ev.get("candidates") instanceof List<?> cs) {
+            for (Object c : cs) {
+                if (!(c instanceof Map<?, ?> cm) || !(cm.get("chunkId") instanceof String id)) {
+                    continue;
+                }
+                var r = rows.get(id);
+                Map<String, Object> v = new LinkedHashMap<>();
+                v.put("chunkId", id);
+                v.put("source", cm.get("source"));
+                v.put("score", cm.get("score"));
+                v.put("exists", r != null);
+                v.put("chunkNo", r == null || r.getChunkIndex() == null ? null : r.getChunkIndex() + 1);
+                v.put("contextTitle", r == null ? null : r.getContextTitle());
+                v.put("snippet", r == null || r.getContent() == null ? null
+                        : r.getContent().length() > 160 ? r.getContent().substring(0, 160) + "…" : r.getContent());
+                cands.add(v);
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("rule", ev.get("rule"));
+        out.put("candidates", cands);
+        out.put("notes", ev.get("notes") instanceof List<?> n ? n : List.of());
         return out;
     }
 
@@ -417,6 +461,9 @@ public class KnowledgeFigureService {
                 linkRepository.save(new KnowledgeChunkFigure(chunkId, figureId, KnowledgeChunkFigure.MANUAL, 1.0));
             }
         }
+        if (req.caption() != null || req.chunkIds() != null) {
+            f.setLinkReview(null);
+        }
         linkRepository.flush();
         boolean linked = !linkRepository.findByFigureIdIn(List.of(figureId)).isEmpty();
         if (linked) {
@@ -451,6 +498,7 @@ public class KnowledgeFigureService {
             }
         }
         f.setLinkStatus(left > 0 ? KnowledgeFigure.LINK_LINKED : KnowledgeFigure.LINK_MANUAL_NONE);
+        f.setLinkReview(null);
         figureRepository.save(f);
         return Map.of("id", f.getId(), "linkStatus", f.getLinkStatus(), "links", left);
     }
@@ -458,6 +506,15 @@ public class KnowledgeFigureService {
     /** 把一张图手动关联到本文档的一个分块（已关联时改为手动） */
     @Transactional
     public Map<String, Object> link(String kbId, String figureId, String chunkId, CurrentActor actor) {
+        return link(kbId, figureId, chunkId, false, actor);
+    }
+
+    /**
+     * replace 为 true：确认图片就属于这一段（待确认里选定候选），其余关联删掉。
+     * 人工确认后清掉「待确认」，以后补处理、重新比对都不再改动。
+     */
+    @Transactional
+    public Map<String, Object> link(String kbId, String figureId, String chunkId, boolean replace, CurrentActor actor) {
         requireManage(kbId, actor);
         KnowledgeFigure f = figureRepository.findById(figureId)
                 .filter(x -> kbId.equals(x.getKnowledgeBaseId()))
@@ -466,7 +523,15 @@ public class KnowledgeFigureService {
         if (!inDoc) {
             throw new IllegalArgumentException("只能关联到同一文档里已启用的分块");
         }
-        KnowledgeChunkFigure existing = linkRepository.findByFigureIdIn(List.of(figureId)).stream()
+        List<KnowledgeChunkFigure> current = linkRepository.findByFigureIdIn(List.of(figureId));
+        if (replace) {
+            List<KnowledgeChunkFigure> others = current.stream().filter(l -> !l.getChunkId().equals(chunkId)).toList();
+            if (!others.isEmpty()) {
+                linkRepository.deleteAll(others);
+                linkRepository.flush();
+            }
+        }
+        KnowledgeChunkFigure existing = current.stream()
                 .filter(l -> l.getChunkId().equals(chunkId)).findFirst().orElse(null);
         if (existing == null) {
             linkRepository.save(new KnowledgeChunkFigure(chunkId, figureId, KnowledgeChunkFigure.MANUAL, 1.0));
@@ -475,6 +540,7 @@ public class KnowledgeFigureService {
             linkRepository.save(existing);
         }
         f.setLinkStatus(KnowledgeFigure.LINK_LINKED);
+        f.setLinkReview(null);
         figureRepository.save(f);
         return Map.of("id", f.getId(), "linkStatus", f.getLinkStatus());
     }

@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -111,6 +112,44 @@ class FigureMatcherTest {
         assertTrue(FigureMatcher.refineByText(before, null, null, chunks, 5).isEmpty());
         // 只有紧后正文时也可以
         assertEquals("a", FigureMatcher.refineByText(null, "发布记录页面显示每次发布的终端和结果。", "a", chunks, 5).orElseThrow());
+    }
+
+    @Test
+    void decidePositionMarksUncertainFiguresForReview() {
+        List<FigureMatcher.ChunkText> chunks = List.of(
+                new FigureMatcher.ChunkText("a", null, 10, "手册 › 节目列表\n在节目列表中选择节目，点击发布按钮。", 5),
+                new FigureMatcher.ChunkText("b", null, 11, "手册 › 发布记录\n发布记录页面显示每次发布的终端和结果。", 5),
+                new FigureMatcher.ChunkText("far", null, 40, "手册 › 系统日志\n日志页面显示操作记录。", 30));
+        String before = "在节目列表中选择节目，点击发布按钮。";
+        String after = "发布记录页面显示每次发布的终端和结果。";
+        FigureMatcher.MatchResult none = new FigureMatcher.MatchResult(List.of(), "NO_MATCH", 0.1, 0.1, "a");
+        FigureMatcher.MatchResult toB = new FigureMatcher.MatchResult(List.of(new FigureMatcher.Scored("b", 0.3)), null, 0.3, 0.1, "b");
+        FigureMatcher.MatchResult toFar = new FigureMatcher.MatchResult(List.of(new FigureMatcher.Scored("far", 0.3)), null, 0.3, 0.1, "far");
+
+        // 紧前紧后落在两段、文字分不出来：先挂紧前，列入待确认，两段都是候选
+        FigureMatcher.PositionDecision split = FigureMatcher.decidePosition(before, after, none, chunks, 5);
+        assertEquals("a", split.chunkId());
+        assertEquals(FigureMatcher.REVIEW_SPLIT, split.review());
+        assertEquals(List.of("a", "b"), split.candidates().stream().map(FigureMatcher.Candidate::chunkId).toList());
+
+        // 文字命中在旁边：取文字，不用确认
+        FigureMatcher.PositionDecision byText = FigureMatcher.decidePosition(before, after, toB, chunks, 5);
+        assertEquals("b", byText.chunkId());
+        assertEquals("TEXT_NEAR", byText.rule());
+        assertNull(byText.review());
+
+        // 文字命中离得远：不采用，记下原因，仍待确认
+        FigureMatcher.PositionDecision far = FigureMatcher.decidePosition(before, after, toFar, chunks, 5);
+        assertEquals("a", far.chunkId());
+        assertEquals(FigureMatcher.REVIEW_SPLIT, far.review());
+        assertFalse(far.notes().isEmpty());
+
+        // 紧前紧后在同一段：不用确认
+        assertNull(FigureMatcher.decidePosition(before, "在节目列表中选择节目，点击", none, chunks, 5).review());
+        // 只找到紧后正文：待确认
+        assertEquals(FigureMatcher.REVIEW_NO_BEFORE, FigureMatcher.decidePosition(null, after, null, chunks, 5).review());
+        // 都找不到：没有位置
+        assertNull(FigureMatcher.decidePosition(null, null, null, chunks, 5).chunkId());
     }
 
     @Test

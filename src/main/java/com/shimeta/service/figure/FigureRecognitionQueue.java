@@ -280,7 +280,7 @@ public class FigureRecognitionQueue {
                     || KnowledgeFigure.LINK_MANUAL_NONE.equals(f.getLinkStatus());
             boolean positionOnly = !links.isEmpty() && links.stream().allMatch(l -> KnowledgeChunkFigure.POSITION.equals(l.getRelationType()))
                     && !KnowledgeFigure.LINK_MANUAL_NONE.equals(f.getLinkStatus());
-            if (positionOnly && KnowledgeFigure.REC_TEXT.equals(f.getRecognitionStatus())) {
+            if (positionOnly) {
                 refinePosition(f, links, chunks);
             }
             if (!strongLink) {
@@ -297,8 +297,13 @@ public class FigureRecognitionQueue {
                     } else {
                         f.setLinkStatus("NO_TEXT".equals(m.reason()) ? KnowledgeFigure.LINK_NO_TEXT : KnowledgeFigure.LINK_NO_MATCH);
                     }
+                    // 取到了紧前紧后正文却找不到所在分块、只靠图里文字关联的，列入待确认
+                    boolean hasAnchors = f.getAnchorBefore() != null || f.getAnchorAfter() != null;
+                    FigureEvidence.recordText(f, m, m.matched() && hasAnchors && pipeline.positionLinkEnabled()
+                            ? FigureMatcher.REVIEW_NO_BEFORE : null);
                 } else if (KnowledgeFigure.REC_NO_TEXT.equals(f.getRecognitionStatus())) {
                     f.setLinkStatus(KnowledgeFigure.LINK_NO_TEXT);
+                    FigureEvidence.record(f, "NONE", null, List.of(), List.of("没有图注，找不到所在位置，图里也没识别出文字"));
                 }
                 figureRepository.save(f);
             }
@@ -318,13 +323,18 @@ public class FigureRecognitionQueue {
      * 每次都从紧前紧后正文重新算位置，界面词变了（文档识别完后重比）也能得到稳定结果。
      */
     private void refinePosition(KnowledgeFigure f, List<KnowledgeChunkFigure> links, List<FigureMatcher.ChunkText> chunks) {
-        FigureMatcher.MatchResult m = FigureMatcher.matchRecognized(f.getRecognizedText(), f.getDescription(),
-                chunks, minScore, minRatio, chromeTokens(f.getDocumentId()), f.getPageIndex());
-        String target = FigureMatcher.refineByText(f.getAnchorBefore(), f.getAnchorAfter(),
-                        m.matched() ? m.bestChunkId() : null, chunks, f.getPageIndex())
-                .or(() -> FigureMatcher.positionChunk(f.getAnchorBefore(), f.getAnchorAfter(), chunks, f.getPageIndex()))
-                .orElse(null);
-        if (target == null || links.size() == 1 && target.equals(links.get(0).getChunkId())) {
+        FigureMatcher.MatchResult m = KnowledgeFigure.REC_TEXT.equals(f.getRecognitionStatus())
+                ? FigureMatcher.matchRecognized(f.getRecognizedText(), f.getDescription(),
+                        chunks, minScore, minRatio, chromeTokens(f.getDocumentId()), f.getPageIndex())
+                : null;
+        FigureMatcher.PositionDecision d = FigureMatcher.decidePosition(f.getAnchorBefore(), f.getAnchorAfter(), m, chunks, f.getPageIndex());
+        String target = d.chunkId();
+        if (target == null) {
+            return;
+        }
+        FigureEvidence.record(f, d);
+        figureRepository.save(f);
+        if (links.size() == 1 && target.equals(links.get(0).getChunkId())) {
             return;
         }
         linkRepository.deleteAll(links);

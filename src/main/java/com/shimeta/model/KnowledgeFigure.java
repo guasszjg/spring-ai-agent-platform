@@ -130,6 +130,19 @@ public class KnowledgeFigure {
     @Column(name = "anchor_after", length = 200)
     private String anchorAfter;
 
+    /** 待确认原因（V77）：NO_BEFORE / SPLIT；空为不用确认。人工关联或取消后清空 */
+    @Column(name = "link_review", length = 16)
+    private String linkReview;
+
+    /** 关联依据（V77，JSON）：规则、候选分块（来源、分数）、没采用的原因 */
+    @Column(name = "link_evidence", columnDefinition = "TEXT")
+    private String linkEvidence;
+
+    public String getLinkReview() { return linkReview; }
+    public void setLinkReview(String linkReview) { this.linkReview = linkReview; }
+    public String getLinkEvidence() { return linkEvidence; }
+    public void setLinkEvidence(String linkEvidence) { this.linkEvidence = linkEvidence; }
+
     public Double getPosTop() { return posTop; }
     public void setPosTop(Double posTop) { this.posTop = posTop; }
     public Double getPosBottom() { return posBottom; }

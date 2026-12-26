@@ -1,0 +1,77 @@
+package com.shimeta.service.figure;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.shimeta.model.KnowledgeFigure;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 图片关联依据（knowledge_figures.link_evidence）的读写。
+ * rule：MANUAL / CAPTION / TEXT_NEAR / BEFORE / AFTER / TEXT / NONE；candidates：[{chunkId, source, score}]；notes：没采用的原因等。
+ */
+final class FigureEvidence {
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private FigureEvidence() {
+    }
+
+    static void record(KnowledgeFigure f, String rule, String review, List<FigureMatcher.Candidate> candidates, List<String> notes) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("rule", rule);
+        List<Map<String, Object>> cs = new ArrayList<>();
+        for (FigureMatcher.Candidate c : candidates == null ? List.<FigureMatcher.Candidate>of() : candidates) {
+            Map<String, Object> cm = new LinkedHashMap<>();
+            cm.put("chunkId", c.chunkId());
+            cm.put("source", c.source());
+            cm.put("score", c.score());
+            cs.add(cm);
+        }
+        m.put("candidates", cs);
+        m.put("notes", notes == null ? List.of() : notes);
+        try {
+            f.setLinkEvidence(MAPPER.writeValueAsString(m));
+        } catch (Exception e) {
+            f.setLinkEvidence(null);
+        }
+        f.setLinkReview(review);
+    }
+
+    static void record(KnowledgeFigure f, FigureMatcher.PositionDecision d) {
+        record(f, d.rule(), d.review(), d.candidates(), d.notes());
+    }
+
+    /** 按文字比对的结果：关联上的分块和最高分；没关联时记原因 */
+    static void recordText(KnowledgeFigure f, FigureMatcher.MatchResult m, String review) {
+        List<FigureMatcher.Candidate> cs = new ArrayList<>();
+        for (FigureMatcher.Scored s : m.linked()) {
+            cs.add(new FigureMatcher.Candidate(s.chunkId(), "TEXT", s.score()));
+        }
+        if (cs.isEmpty() && m.bestChunkId() != null) {
+            cs.add(new FigureMatcher.Candidate(m.bestChunkId(), "TEXT", m.best()));
+        }
+        List<String> notes = new ArrayList<>();
+        if (!m.matched()) {
+            notes.add("NO_TEXT".equals(m.reason()) ? "图里没有可比对的文字（或只有界面菜单词）"
+                    : String.format("图里文字和各分块都不够像，或最像的两段分不出高下（最高 %.2f，第二 %.2f）", m.best(), m.second()));
+        } else if (review != null) {
+            notes.add("找不到图片紧前紧后的正文，只靠图里文字");
+        }
+        record(f, m.matched() ? "TEXT" : "NONE", review, cs, notes);
+    }
+
+    static Map<String, Object> read(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            return MAPPER.readValue(json, new TypeReference<Map<String, Object>>() { });
+        } catch (Exception e) {
+            return null;
+        }
+    }
+}
