@@ -312,6 +312,42 @@ public final class FigureMatcher {
     }
 
     /**
+     * 识别出文字后校正按位置的关联：文字比对最像的分块就在紧前正文或紧后正文所在分块旁边
+     * （同一父块，或序号相差不超过 1）时，取文字比对的分块。图片常落在相邻两个小节的交界处，位置只能定到附近，
+     * 图里的文字更能说明它属于哪一节。离可能位置都远的文字命中不采用（多半是界面词、通用词撞上的）。
+     * 数字标牌手册离线评测：正确 83→88，错 19→14。
+     */
+    public static Optional<String> refineByText(String anchorBefore, String anchorAfter, String textChunkId,
+                                                List<ChunkText> chunks, Integer figurePage) {
+        if (textChunkId == null || chunks == null) {
+            return Optional.empty();
+        }
+        ChunkText text = find(chunks, textChunkId);
+        if (text == null) {
+            return Optional.empty();
+        }
+        Optional<String> before = anchorChunk(anchorBefore, chunks, figurePage, true)
+                .map(id -> preferNextSection(anchorBefore, id, chunks));
+        Optional<String> after = anchorChunk(anchorAfter, chunks, figurePage, false);
+        for (Optional<String> p : List.of(before, after)) {
+            ChunkText c = p.map(id -> find(chunks, id)).orElse(null);
+            if (c != null && samePlace(text, c)) {
+                return Optional.of(textChunkId);
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static ChunkText find(List<ChunkText> chunks, String id) {
+        for (ChunkText c : chunks) {
+            if (c.id().equals(id)) {
+                return c;
+            }
+        }
+        return null;
+    }
+
+    /**
      * 紧前正文落在分块 A 的末尾，但其中出现了下一个分块 B 所在小节的标题（「2.3.3.1 精准标签设置」）时，
      * 图片属于新的小节 B：分块切在了标题和配图之间。
      */

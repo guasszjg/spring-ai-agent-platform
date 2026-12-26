@@ -278,6 +278,11 @@ public class FigureRecognitionQueue {
                     || KnowledgeChunkFigure.MANUAL.equals(l.getRelationType())
                     || KnowledgeChunkFigure.POSITION.equals(l.getRelationType()))
                     || KnowledgeFigure.LINK_MANUAL_NONE.equals(f.getLinkStatus());
+            boolean positionOnly = !links.isEmpty() && links.stream().allMatch(l -> KnowledgeChunkFigure.POSITION.equals(l.getRelationType()))
+                    && !KnowledgeFigure.LINK_MANUAL_NONE.equals(f.getLinkStatus());
+            if (positionOnly && KnowledgeFigure.REC_TEXT.equals(f.getRecognitionStatus())) {
+                refinePosition(f, links, chunks);
+            }
             if (!strongLink) {
                 linkRepository.deleteAutoLinks(figureId);
                 if (KnowledgeFigure.REC_TEXT.equals(f.getRecognitionStatus())) {
@@ -306,6 +311,25 @@ public class FigureRecognitionQueue {
                 derived.sync(kb, doc, f);
             }
         });
+    }
+
+    /**
+     * 按位置关联的图识别出文字后：文字比对最像的分块就在紧前 / 紧后正文所在分块旁边时，改关联到它。
+     * 每次都从紧前紧后正文重新算位置，界面词变了（文档识别完后重比）也能得到稳定结果。
+     */
+    private void refinePosition(KnowledgeFigure f, List<KnowledgeChunkFigure> links, List<FigureMatcher.ChunkText> chunks) {
+        FigureMatcher.MatchResult m = FigureMatcher.matchRecognized(f.getRecognizedText(), f.getDescription(),
+                chunks, minScore, minRatio, chromeTokens(f.getDocumentId()), f.getPageIndex());
+        String target = FigureMatcher.refineByText(f.getAnchorBefore(), f.getAnchorAfter(),
+                        m.matched() ? m.bestChunkId() : null, chunks, f.getPageIndex())
+                .or(() -> FigureMatcher.positionChunk(f.getAnchorBefore(), f.getAnchorAfter(), chunks, f.getPageIndex()))
+                .orElse(null);
+        if (target == null || links.size() == 1 && target.equals(links.get(0).getChunkId())) {
+            return;
+        }
+        linkRepository.deleteAll(links);
+        linkRepository.flush();
+        linkRepository.save(new KnowledgeChunkFigure(target, f.getId(), KnowledgeChunkFigure.POSITION, 1.0));
     }
 
     static boolean retryable(RuntimeException e) {

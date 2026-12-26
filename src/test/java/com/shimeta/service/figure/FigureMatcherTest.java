@@ -97,6 +97,23 @@ class FigureMatcherTest {
     }
 
     @Test
+    void textNearAnchorRefinesPosition() {
+        List<FigureMatcher.ChunkText> chunks = List.of(
+                new FigureMatcher.ChunkText("a", null, 10, "手册 › 节目列表\n在节目列表中选择节目，点击发布按钮。", 5),
+                new FigureMatcher.ChunkText("b", null, 11, "手册 › 发布记录\n发布记录页面显示每次发布的终端和结果。", 5),
+                new FigureMatcher.ChunkText("far", null, 40, "手册 › 系统日志\n日志页面显示操作记录。", 30));
+        String before = "在节目列表中选择节目，点击发布按钮。";
+        // 文字命中的分块紧挨着紧前正文所在分块：取文字命中
+        assertEquals("b", FigureMatcher.refineByText(before, null, "b", chunks, 5).orElseThrow());
+        // 离可能位置很远的文字命中不采用
+        assertTrue(FigureMatcher.refineByText(before, null, "far", chunks, 5).isEmpty());
+        // 没有文字命中
+        assertTrue(FigureMatcher.refineByText(before, null, null, chunks, 5).isEmpty());
+        // 只有紧后正文时也可以
+        assertEquals("a", FigureMatcher.refineByText(null, "发布记录页面显示每次发布的终端和结果。", "a", chunks, 5).orElseThrow());
+    }
+
+    @Test
     void headingBeforeFigureMovesToNextSection() {
         List<FigureMatcher.ChunkText> chunks = List.of(
                 new FigureMatcher.ChunkText("a", null, 33, "手册 › 信息发布 › 节目预览与保存\n保存后可以发布。2.3.3.1 精准标签设置 可在节目列表点击标签进行设置。", 18),
