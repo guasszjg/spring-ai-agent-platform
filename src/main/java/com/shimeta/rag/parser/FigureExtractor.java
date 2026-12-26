@@ -205,22 +205,50 @@ public final class FigureExtractor {
         String text = p.getText() == null ? "" : p.getText().strip();
         boolean captionStyle = isCaptionStyle(doc, p);
         boolean caption = !text.isEmpty() && (isCaption(text) || captionStyle && text.length() <= 160);
-        List<XWPFPicture> pictures = new ArrayList<>();
+        boolean hasPicture = false;
         for (XWPFRun run : p.getRuns()) {
-            pictures.addAll(run.getEmbeddedPictures());
+            hasPicture |= !run.getEmbeddedPictures().isEmpty();
         }
-        if (pictures.isEmpty()) {
+        if (!hasPicture) {
             if (!text.isEmpty()) {
                 items.add(new DocxItem(null, text, caption, section));
             }
             return;
         }
-        // 图片和图注写在同一段里（「[图] 图 2 设备外观」）
-        for (XWPFPicture pic : pictures) {
-            items.add(new DocxItem(pic, null, false, section));
-        }
         if (caption) {
+            // 图片和图注写在同一段里（「[图] 图 2 设备外观」）
+            for (XWPFRun run : p.getRuns()) {
+                for (XWPFPicture pic : run.getEmbeddedPictures()) {
+                    items.add(new DocxItem(pic, null, false, section));
+                }
+            }
             items.add(new DocxItem(null, text, true, section));
+            return;
+        }
+        // 正文里嵌的按钮图（「点击 [图] 按钮保存」）：按运行片段顺序拆开，图前的字算紧前、图后的字算紧后
+        StringBuilder pending = new StringBuilder();
+        for (XWPFRun run : p.getRuns()) {
+            List<XWPFPicture> pics = run.getEmbeddedPictures();
+            String runText = run.text();
+            if (pics.isEmpty()) {
+                if (runText != null) {
+                    pending.append(runText);
+                }
+                continue;
+            }
+            if (!pending.toString().isBlank()) {
+                items.add(new DocxItem(null, pending.toString().strip(), false, section));
+            }
+            pending.setLength(0);
+            for (XWPFPicture pic : pics) {
+                items.add(new DocxItem(pic, null, false, section));
+            }
+            if (runText != null) {
+                pending.append(runText);
+            }
+        }
+        if (!pending.toString().isBlank()) {
+            items.add(new DocxItem(null, pending.toString().strip(), false, section));
         }
     }
 

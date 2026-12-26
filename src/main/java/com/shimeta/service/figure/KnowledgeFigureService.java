@@ -406,6 +406,113 @@ public class KnowledgeFigureService {
         return out;
     }
 
+    private static final Map<String, String> RULE_TEXT = Map.of("TEXT_NEAR", "按位置，图里文字校正", "BEFORE", "按紧前正文",
+            "AFTER", "按紧后正文", "TEXT", "按图里文字", "CAPTION", "按图注", "MANUAL", "人工", "NONE", "未关联");
+    private static final Map<String, String> SOURCE_TEXT = Map.of("BEFORE", "紧前", "AFTER", "紧后", "TEXT", "文字",
+            "CAPTION", "图注", "MANUAL", "人工");
+    private static final Map<String, String> RELATION_TEXT = Map.of("CAPTION", "图注", "OCR", "OCR", "VLM", "模型识别",
+            "MANUAL", "手动", "POSITION", "按位置");
+    private static final Map<String, String> REC_TEXT = Map.of("NONE", "未识别", "PENDING", "识别中", "TEXT", "有文字",
+            "NO_TEXT", "无文字", "FAILED", "识别失败", "SKIPPED", "已跳过");
+    private static final Map<String, String> LINK_TEXT = Map.of("LINKED", "已关联", "PENDING", "处理中",
+            "NO_CAPTION_NO_RECOGNIZER", "无图注、无识别方式", "NO_TEXT", "未识别到文字", "NO_MATCH", "未匹配",
+            "SKIPPED_LIMIT", "超出上限", "FAILED", "识别失败", "MANUAL_NONE", "已手动取消关联");
+    private static final Map<String, String> REVIEW_TEXT = Map.of(FigureMatcher.REVIEW_NO_BEFORE, "找不到紧前正文",
+            FigureMatcher.REVIEW_SPLIT, "两段交界");
+
+    /**
+     * 逐页对照表（CSV，Excel 可直接打开）：每张图一行，按页码、页内位置排，列出位置、前后文字、当前关联、依据和候选，
+     * 便于逐页核对和标注。识别文字截前 200 字。
+     */
+    @Transactional(readOnly = true)
+    public byte[] exportDocumentFigures(String kbId, String documentId, CurrentActor actor) {
+        List<Map<String, Object>> views = listDocumentFigures(kbId, documentId, actor);
+        Map<String, KnowledgeFigure> byId = new HashMap<>();
+        for (KnowledgeFigure f : figureRepository.findByDocumentIdOrderByFigureNoAsc(documentId)) {
+            byId.put(f.getId(), f);
+        }
+        List<Map<String, Object>> rows = new ArrayList<>(views);
+        rows.sort((a, b) -> {
+            KnowledgeFigure x = byId.get((String) a.get("id"));
+            KnowledgeFigure y = byId.get((String) b.get("id"));
+            int px = x == null || x.getPageIndex() == null ? Integer.MAX_VALUE : x.getPageIndex();
+            int py = y == null || y.getPageIndex() == null ? Integer.MAX_VALUE : y.getPageIndex();
+            if (px != py) {
+                return Integer.compare(px, py);
+            }
+            double tx = x == null || x.getPosTop() == null ? 0 : x.getPosTop();
+            double ty = y == null || y.getPosTop() == null ? 0 : y.getPosTop();
+            return tx != ty ? Double.compare(tx, ty)
+                    : Integer.compare((Integer) a.get("figureNo"), (Integer) b.get("figureNo"));
+        });
+        StringBuilder sb = new StringBuilder("\uFEFF图片编号,页码,页内位置,宽,高,章节,图注,紧前正文,紧后正文,识别状态,关联状态,待确认,关联依据,"
+                + "当前关联分块,候选分块,说明,启用,识别文字\n");
+        for (Map<String, Object> v : rows) {
+            KnowledgeFigure f = byId.get((String) v.get("id"));
+            StringBuilder links = new StringBuilder();
+            if (v.get("links") instanceof List<?> ls) {
+                for (Object o : ls) {
+                    if (o instanceof Map<?, ?> l) {
+                        links.append(links.isEmpty() ? "" : "；").append('#').append(l.get("chunkNo") == null ? "?" : l.get("chunkNo"))
+                                .append(' ').append(RELATION_TEXT.getOrDefault(String.valueOf(l.get("relationType")), String.valueOf(l.get("relationType"))));
+                    }
+                }
+            }
+            StringBuilder cands = new StringBuilder();
+            String rule = "";
+            String notes = "";
+            if (v.get("evidence") instanceof Map<?, ?> ev) {
+                rule = RULE_TEXT.getOrDefault(String.valueOf(ev.get("rule")), ev.get("rule") == null ? "" : String.valueOf(ev.get("rule")));
+                if (ev.get("candidates") instanceof List<?> cs) {
+                    for (Object o : cs) {
+                        if (o instanceof Map<?, ?> c) {
+                            cands.append(cands.isEmpty() ? "" : "；").append('#').append(c.get("chunkNo") == null ? "?" : c.get("chunkNo"))
+                                    .append(' ').append(SOURCE_TEXT.getOrDefault(String.valueOf(c.get("source")), String.valueOf(c.get("source"))));
+                            if (c.get("score") instanceof Number n) {
+                                cands.append(String.format(" %.2f", n.doubleValue()));
+                            }
+                        }
+                    }
+                }
+                if (ev.get("notes") instanceof List<?> ns) {
+                    notes = String.join("；", ns.stream().map(String::valueOf).toList());
+                }
+            }
+            String text = f == null || f.getRecognizedText() == null ? "" : f.getRecognizedText();
+            sb.append(v.get("figureNo")).append(',')
+                    .append(v.get("pageNumber") == null ? "" : v.get("pageNumber")).append(',')
+                    .append(f == null || f.getPosTop() == null ? "" : Math.round(f.getPosTop() * 100) + "%").append(',')
+                    .append(v.get("width") == null ? "" : v.get("width")).append(',')
+                    .append(v.get("height") == null ? "" : v.get("height")).append(',')
+                    .append(csv(v.get("sectionTitle"))).append(',')
+                    .append(csv(v.get("caption"))).append(',')
+                    .append(csv(f == null ? null : f.getAnchorBefore())).append(',')
+                    .append(csv(f == null ? null : f.getAnchorAfter())).append(',')
+                    .append(csv(REC_TEXT.getOrDefault(String.valueOf(v.get("recognitionStatus")), String.valueOf(v.get("recognitionStatus"))))).append(',')
+                    .append(csv(LINK_TEXT.getOrDefault(String.valueOf(v.get("linkStatus")), String.valueOf(v.get("linkStatus"))))).append(',')
+                    .append(csv(v.get("linkReview") == null ? "" : REVIEW_TEXT.getOrDefault(String.valueOf(v.get("linkReview")), String.valueOf(v.get("linkReview"))))).append(',')
+                    .append(csv(rule)).append(',')
+                    .append(csv(links)).append(',')
+                    .append(csv(cands)).append(',')
+                    .append(csv(notes)).append(',')
+                    .append(Boolean.TRUE.equals(v.get("enabled")) ? "是" : "否").append(',')
+                    .append(csv(text.length() > 200 ? text.substring(0, 200) + "…" : text)).append('\n');
+        }
+        return sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    /** CSV 单元格：有逗号、引号、换行时加引号；以 = + - @ 开头时前面加单引号，防止 Excel 当公式执行 */
+    static String csv(Object value) {
+        String s = value == null ? "" : String.valueOf(value);
+        if (!s.isEmpty() && "=+-@".indexOf(s.charAt(0)) >= 0) {
+            s = "'" + s;
+        }
+        if (s.contains(",") || s.contains("\"") || s.contains("\n") || s.contains("\r")) {
+            s = "\"" + s.replace("\"", "\"\"") + "\"";
+        }
+        return s;
+    }
+
     /** 关联依据：规则、候选分块（带序号和摘要）、说明 */
     private static Map<String, Object> evidenceView(KnowledgeFigure f, Map<String, KnowledgeDocumentChunkRepository.ChunkRow> rows) {
         Map<String, Object> ev = FigureEvidence.read(f.getLinkEvidence());

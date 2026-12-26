@@ -56,6 +56,23 @@ public class KnowledgeFigureController {
         return wrap(() -> service.listDocumentFigures(id, docId, CurrentActor.get()), null);
     }
 
+    /** 逐页对照表 CSV：每张图的位置、前后文字、当前关联、依据和候选 */
+    @GetMapping("/api/knowledge-bases/{id}/documents/{docId}/figures/export")
+    public ResponseEntity<byte[]> export(@PathVariable String id, @PathVariable String docId) {
+        try {
+            byte[] body = service.exportDocumentFigures(id, docId, CurrentActor.get());
+            org.springframework.http.HttpHeaders h = new org.springframework.http.HttpHeaders();
+            h.setContentType(new MediaType("text", "csv", java.nio.charset.StandardCharsets.UTF_8));
+            h.setContentDisposition(org.springframework.http.ContentDisposition.attachment()
+                    .filename("图片对照表-" + docId + ".csv", java.nio.charset.StandardCharsets.UTF_8).build());
+            return new ResponseEntity<>(body, h, HttpStatus.OK);
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().build();
+        }
+    }
+
     @PatchMapping("/api/knowledge-bases/{id}/figures/{figureId}")
     public ResponseEntity<ApiResponse<Map<String, Object>>> patch(@PathVariable String id, @PathVariable String figureId,
                                                                   @RequestBody KnowledgeFigureService.FigurePatch body) {

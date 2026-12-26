@@ -81,6 +81,26 @@ class FigureExtractorTest {
     }
 
     @Test
+    void docxInlineButtonKeepsSentenceAroundIt() throws Exception {
+        byte[] bytes;
+        try (XWPFDocument doc = new XWPFDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            doc.createParagraph().createRun().setText("节目制作完成后：");
+            XWPFParagraph p = doc.createParagraph();
+            p.createRun().setText("点击");
+            p.createRun().addPicture(new ByteArrayInputStream(png(60, 30, Color.GREEN)), Document.PICTURE_TYPE_PNG, "b.png",
+                    Units.toEMU(60), Units.toEMU(30));
+            p.createRun().setText("按钮即可保存节目。");
+            doc.createParagraph().createRun().setText("一键发布：选择设备后下发。");
+            doc.write(out);
+            bytes = out.toByteArray();
+        }
+        FigureExtractor.ExtractedFigure f = FigureExtractor.extract(bytes, "a.docx", 10).figures().get(0);
+        // 同一段里图前的字算紧前、图后的字算紧后，不再整段丢掉
+        assertEquals("节目制作完成后：点击", f.anchorBefore());
+        assertEquals("按钮即可保存节目。一键发布：选择设备后下发。", f.anchorAfter());
+    }
+
+    @Test
     void sameImageTwiceKeptAsTwoOccurrences() throws Exception {
         byte[] bytes;
         byte[] img = png(120, 120, Color.ORANGE);
