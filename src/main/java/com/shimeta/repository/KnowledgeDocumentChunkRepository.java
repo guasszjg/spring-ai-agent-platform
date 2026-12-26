@@ -100,9 +100,11 @@ public interface KnowledgeDocumentChunkRepository extends JpaRepository<Knowledg
         String getId();
         Integer getPageStart();
         Integer getPageEnd();
+        /** 图片派生切片、补充索引项的来源图片；正文分块为空 */
+        String getFigureId();
     }
 
-    @Query("SELECT c.id AS id, c.pageStart AS pageStart, c.pageEnd AS pageEnd FROM KnowledgeDocumentChunk c "
+    @Query("SELECT c.id AS id, c.pageStart AS pageStart, c.pageEnd AS pageEnd, c.figureId AS figureId FROM KnowledgeDocumentChunk c "
             + "WHERE c.documentId = :documentId")
     List<PageRow> findPagesByDocumentId(@Param("documentId") String documentId);
 

@@ -375,6 +375,7 @@ public class FigurePipeline {
         }
 
         pageCache.remove(doc.getExternalDocId());
+        java.util.Set<String> chunkIdsAtStart = chunkIdSet(doc.getExternalDocId());
         List<FigureMatcher.ChunkText> chunks = chunkTexts(doc.getExternalDocId());
         boolean recognizerAvailable = recognizers.plan(kb).available();
         List<String> toRecognize = new ArrayList<>();
@@ -411,7 +412,16 @@ public class FigurePipeline {
             }
         }
         Map<String, Integer> numberCounts = FigureMatcher.figureNumberCounts(created.stream().map(KnowledgeFigure::getCaption).toList());
-        tx.executeWithoutResult(status -> {
+        // 先把新图片、新关联都算好，最后在一个事务里替换。写入前核对分块没变（取图期间文档又重建了就放弃这次，
+        // 重建事件会再排一次），失败时删掉这次上传的文件，旧图片和人工决定原样保留
+        boolean[] switched = {false};
+        try {
+            tx.executeWithoutResult(status -> {
+            if (!chunkIdsAtStart.equals(chunkIdSet(doc.getExternalDocId()))) {
+                log.info("取图期间分块变了，放弃这次结果 doc={}", doc.getName());
+                return;
+            }
+            switched[0] = true;
             List<String> oldIds = old.stream().map(KnowledgeFigure::getId).toList();
             if (!oldIds.isEmpty()) {
                 linkRepository.deleteByFigureIdIn(oldIds);
@@ -475,7 +485,16 @@ public class FigurePipeline {
                     toRecognize.add(f.getId());
                 }
             }
-        });
+            });
+        } catch (RuntimeException e) {
+            switched[0] = false;
+            created.forEach(this::deleteFiles);
+            throw e;
+        }
+        if (!switched[0]) {
+            created.forEach(this::deleteFiles);
+            return;
+        }
         for (KnowledgeFigure f : old) {
             deleteFiles(f);
         }
@@ -487,6 +506,16 @@ public class FigurePipeline {
             }
         }
         queue.enqueue(toRecognize);
+    }
+
+    private java.util.Set<String> chunkIdSet(String chunkDocumentId) {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        if (chunkDocumentId != null) {
+            // 只看正文分块：图片派生切片在识别线程里随时会增删，不算分块变了
+            chunkRepository.findPagesByDocumentId(chunkDocumentId).stream()
+                    .filter(r -> r.getFigureId() == null).forEach(r -> out.add(r.getId()));
+        }
+        return out;
     }
 
     void deleteFiles(KnowledgeFigure f) {
