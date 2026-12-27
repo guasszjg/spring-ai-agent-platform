@@ -35,6 +35,11 @@ public class KnowledgeFigure {
     public static final String LINK_NO_MATCH = "NO_MATCH";
     public static final String LINK_SKIPPED_LIMIT = "SKIPPED_LIMIT";
     public static final String LINK_FAILED = "FAILED";
+    /** 知识库里直接上传的图片（M2b）：不关联文档切片，自己就是一条知识 */
+    public static final String LINK_STANDALONE = "STANDALONE";
+    public static final String SOURCE_DOCUMENT = "DOCUMENT";
+    public static final String SOURCE_UPLOAD = "UPLOAD";
+
     /** 管理员取消了全部关联：以后不再自动关联 */
     public static final String LINK_MANUAL_NONE = "MANUAL_NONE";
 
@@ -116,6 +121,13 @@ public class KnowledgeFigure {
     @Column(nullable = false)
     private Boolean enabled = true;
 
+    /** DOCUMENT：文档内嵌图片；UPLOAD：知识库里直接上传的图片 */
+    @Column(nullable = false, length = 16)
+    private String source = SOURCE_DOCUMENT;
+
+    @Column(name = "description_edited", nullable = false)
+    private Boolean descriptionEdited = false;
+
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 
@@ -181,6 +193,11 @@ public class KnowledgeFigure {
     public void setLinkStatus(String linkStatus) { this.linkStatus = linkStatus; }
     public String getErrorMessage() { return errorMessage; }
     public void setErrorMessage(String errorMessage) { this.errorMessage = errorMessage; }
+    public String getSource() { return source; }
+    public void setSource(String source) { this.source = source; }
+    public Boolean getDescriptionEdited() { return descriptionEdited; }
+    public void setDescriptionEdited(Boolean descriptionEdited) { this.descriptionEdited = descriptionEdited; }
+    public boolean standalone() { return SOURCE_UPLOAD.equals(source); }
     public Boolean getEnabled() { return enabled; }
     public void setEnabled(Boolean enabled) { this.enabled = enabled; }
     public LocalDateTime getCreatedAt() { return createdAt; }

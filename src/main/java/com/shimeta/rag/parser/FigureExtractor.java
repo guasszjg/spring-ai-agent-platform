@@ -453,6 +453,18 @@ public final class FigureExtractor {
         }
     }
 
+    /** 直接上传的图片（M2b）：统一成 PNG / JPEG；读不了或太小返回空。不过滤装饰图，也不做重复判断 */
+    public static ExtractedFigure normalizeUpload(byte[] data) {
+        if (data == null || data.length == 0) {
+            return null;
+        }
+        Normalized n = normalize(data);
+        if (n == null || n.width() < MIN_SIDE || n.height() < MIN_SIDE) {
+            return null;
+        }
+        return new ExtractedFigure(n.bytes(), n.mimeType(), n.width(), n.height(), null, null, null, sha256(n.bytes()));
+    }
+
     /** png / jpg / other */
     public static String sniffFormat(byte[] d) {
         return d == null ? "other" : sniff(d);

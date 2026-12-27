@@ -15,6 +15,9 @@ public interface KnowledgeFigureRepository extends JpaRepository<KnowledgeFigure
 
     List<KnowledgeFigure> findByKnowledgeBaseId(String knowledgeBaseId);
 
+    /** 知识库里直接上传的图片（M2b），新的在前 */
+    List<KnowledgeFigure> findByKnowledgeBaseIdAndSourceOrderByCreatedAtDesc(String knowledgeBaseId, String source);
+
     List<KnowledgeFigure> findByIdIn(Collection<String> ids);
 
     List<KnowledgeFigure> findByRecognitionStatus(String recognitionStatus);

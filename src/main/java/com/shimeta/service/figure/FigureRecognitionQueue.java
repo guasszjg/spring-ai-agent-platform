@@ -176,7 +176,9 @@ public class FigureRecognitionQueue {
         boolean hasText = (result.text() != null && !result.text().isBlank())
                 || (result.description() != null && !result.description().isBlank());
         f.setRecognizedText(result.text());
-        f.setDescription(result.description());
+        if (!Boolean.TRUE.equals(f.getDescriptionEdited())) {
+            f.setDescription(result.description());
+        }
         f.setRecognizer(used.kind());
         f.setRecognizerModel(truncate(used.model(), 200));
         f.setPromptVersion(used.promptVersion());
@@ -274,6 +276,19 @@ public class FigureRecognitionQueue {
                 return;
             }
             List<KnowledgeChunkFigure> links = linkRepository.findByFigureIdIn(List.of(figureId));
+            if (f.standalone()) {
+                // 图片数据集里的图不关联文档切片，识别完只更新它自己的检索内容
+                f.setLinkStatus(KnowledgeFigure.LINK_STANDALONE);
+                figureRepository.save(f);
+                if (syncDerived) {
+                    KnowledgeBase skb = kbRepository.findById(f.getKnowledgeBaseId()).orElse(null);
+                    KnowledgeDocument sdoc = documentRepository.findById(f.getDocumentId()).orElse(null);
+                    if (skb != null) {
+                        derived.sync(skb, sdoc, f);
+                    }
+                }
+                return;
+            }
             boolean strongLink = links.stream().anyMatch(l -> KnowledgeChunkFigure.CAPTION.equals(l.getRelationType())
                     || KnowledgeChunkFigure.MANUAL.equals(l.getRelationType()))
                     || KnowledgeFigure.LINK_MANUAL_NONE.equals(f.getLinkStatus());

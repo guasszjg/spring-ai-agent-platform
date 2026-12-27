@@ -44,6 +44,12 @@ public class FigureDerivedChunks {
     }
 
     static boolean wanted(KnowledgeBase kb, KnowledgeFigure f) {
+        if (f.standalone()) {
+            // 图片数据集：图片本身就是一条知识，不受「检索图片文字」开关影响；有说明、识别文字或描述才有可检索的内容
+            return kb.textImageMode() && !Boolean.FALSE.equals(f.getEnabled())
+                    && (blankToNull(f.getCaption()) != null || blankToNull(f.getRecognizedText()) != null
+                    || blankToNull(f.getDescription()) != null);
+        }
         return kb.textImageMode() && Boolean.TRUE.equals(kb.getImageTextRetrievalEnabled())
                 && !Boolean.FALSE.equals(f.getEnabled())
                 && (KnowledgeFigure.REC_TEXT.equals(f.getRecognitionStatus())
@@ -55,6 +61,16 @@ public class FigureDerivedChunks {
      * 作为占位，让描述索引项有可指向的目标（描述本身不交给模型）。
      */
     static String content(KnowledgeBase kb, KnowledgeFigure f) {
+        if (f.standalone()) {
+            // 人工写的说明在前，图中原样文字在后；都没有时用描述占位（描述本身不交给模型）
+            String caption = blankToNull(f.getCaption());
+            String text = blankToNull(f.getRecognizedText());
+            String joined = caption == null ? text : text == null ? caption : caption.strip() + "\n" + text.strip();
+            if (joined != null) {
+                return joined.length() > 1500 ? joined.substring(0, 1500) : joined;
+            }
+            return blankToNull(f.getDescription()) != null ? "图片：" + label(f) : null;
+        }
         String text = blankToNull(f.getRecognizedText());
         if (text != null) {
             return text.length() > 1500 ? text.substring(0, 1500) : text;
@@ -76,7 +92,7 @@ public class FigureDerivedChunks {
         if (f.getPageIndex() != null) {
             sb.append(sb.isEmpty() ? "" : " · ").append("第 ").append(f.getPageIndex() + 1).append(" 页");
         }
-        return sb.isEmpty() ? "文档插图" : sb.toString();
+        return sb.isEmpty() ? (f.standalone() ? "上传图片" : "文档插图") : sb.toString();
     }
 
     static String contextTitle(KnowledgeDocument doc, KnowledgeFigure f) {
