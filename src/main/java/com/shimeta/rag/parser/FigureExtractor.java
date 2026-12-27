@@ -18,6 +18,11 @@ import org.apache.pdfbox.pdmodel.graphics.form.PDFormXObject;
 import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.apache.pdfbox.util.Matrix;
+import org.apache.poi.xslf.usermodel.XMLSlideShow;
+import org.apache.poi.xslf.usermodel.XSLFGroupShape;
+import org.apache.poi.xslf.usermodel.XSLFPictureShape;
+import org.apache.poi.xslf.usermodel.XSLFShape;
+import org.apache.poi.xslf.usermodel.XSLFSlide;
 import org.apache.poi.xwpf.usermodel.IBodyElement;
 import org.apache.poi.xwpf.usermodel.XWPFDocument;
 import org.apache.poi.xwpf.usermodel.XWPFParagraph;
@@ -47,7 +52,8 @@ import java.util.regex.Pattern;
 
 /**
  * 图文知识库：从 Word / 文字层 PDF 里取出内嵌位图，过滤装饰图，找明确图注（「图 3-2 …」「Figure 2 …」、Word 题注样式）。
- * 不改动正文解析结果。矢量图、扫描件、Markdown / HTML 本期不处理。
+ * 不改动正文解析结果。矢量图、扫描件本期不处理。
+ * M1b：PPTX 取每张幻灯片上的图片（幻灯片标题当图注、章节），Markdown / HTML 以 zip 包（文档 + 图片）上传时取包内本地图片。
  */
 public final class FigureExtractor {
 
@@ -81,7 +87,7 @@ public final class FigureExtractor {
 
     public static boolean supports(String filename) {
         String ext = ext(filename);
-        return "docx".equals(ext) || "pdf".equals(ext);
+        return "docx".equals(ext) || "pdf".equals(ext) || "pptx".equals(ext) || "zip".equals(ext);
     }
 
     public static Extraction extract(byte[] bytes, String filename, int maxFigures) {
@@ -92,6 +98,8 @@ public final class FigureExtractor {
             return switch (ext(filename)) {
                 case "docx" -> fromDocx(bytes, maxFigures);
                 case "pdf" -> fromPdf(bytes, maxFigures);
+                case "pptx" -> fromPptx(bytes, maxFigures);
+                case "zip" -> fromZip(bytes, maxFigures);
                 default -> Extraction.empty();
             };
         } catch (Exception e) {
@@ -212,6 +220,62 @@ public final class FigureExtractor {
         List<String> tail = parts.size() > 2 ? parts.subList(parts.size() - 2, parts.size()) : parts;
         String s = String.join(" › ", tail);
         return s.length() > 280 ? s.substring(0, 280) : s;
+    }
+
+    // ==================== PPTX（M1b） ====================
+
+    private static Extraction fromPptx(byte[] bytes, int maxFigures) throws IOException {
+        List<Raw> raws = new ArrayList<>();
+        Map<String, java.util.Set<Integer>> slidesBySha = new HashMap<>();
+        try (XMLSlideShow show = new XMLSlideShow(new ByteArrayInputStream(bytes))) {
+            int index = 0;
+            for (XSLFSlide slide : show.getSlides()) {
+                String title = slide.getTitle() == null ? null : slide.getTitle().strip().replaceAll("\\s+", " ");
+                if (title != null && title.isEmpty()) {
+                    title = null;
+                }
+                List<byte[]> pics = new ArrayList<>();
+                collectPictures(slide.getShapes(), pics);
+                for (byte[] data : pics) {
+                    slidesBySha.computeIfAbsent(sha256(data), k -> new java.util.HashSet<>()).add(index);
+                    raws.add(new Raw(data, index, title, title, 1));
+                }
+                index++;
+            }
+        }
+        Map<String, Integer> pagesBySha = new HashMap<>();
+        slidesBySha.forEach((sha, slides) -> pagesBySha.put(sha, slides.size()));
+        return finish(raws, pagesBySha, 0, maxFigures);
+    }
+
+    private static void collectPictures(List<XSLFShape> shapes, List<byte[]> out) {
+        for (XSLFShape shape : shapes) {
+            if (shape instanceof XSLFPictureShape pic) {
+                try {
+                    if (pic.getPictureData() != null) {
+                        out.add(pic.getPictureData().getData());
+                    }
+                } catch (Exception e) {
+                    log.debug("读取幻灯片图片失败: {}", e.getMessage());
+                }
+            } else if (shape instanceof XSLFGroupShape group) {
+                collectPictures(group.getShapes(), out);
+            }
+        }
+    }
+
+    // ==================== Markdown / HTML 的 zip 包（M1b） ====================
+
+    private static Extraction fromZip(byte[] bytes, int maxFigures) throws IOException {
+        ZipDocument zip = ZipDocument.read(bytes);
+        if (!zip.hasMain()) {
+            return Extraction.empty();
+        }
+        List<Raw> raws = new ArrayList<>();
+        for (ZipDocument.Ref ref : zip.references()) {
+            raws.add(new Raw(ref.data(), null, ref.section(), ref.caption(), 1));
+        }
+        return finish(raws, Map.of(), 0, maxFigures);
     }
 
     // ==================== PDF ====================

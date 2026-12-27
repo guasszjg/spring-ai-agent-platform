@@ -136,6 +136,8 @@ public class DocumentParsingService {
                 case "docx" -> parseDocx(fileBytes);
                 case "xlsx", "xls" -> parseSpreadsheet(fileBytes, ext);
                 case "html", "htm" -> parseHtml(fileBytes);
+                case "pptx" -> parsePptx(fileBytes);
+                case "zip" -> parseZip(fileBytes);
                 case "pdf" -> pdfOcr ? parsePdfByOcr(fileBytes, filename, ocrPageProgress) : parsePdf(fileBytes, filename);
                 case "png", "jpg", "jpeg", "bmp", "webp" -> parseImage(fileBytes, filename, ext);
                 case "json" -> parseJson(fileBytes);
@@ -513,6 +515,95 @@ public class DocumentParsingService {
         return cells.stream().allMatch(v -> v.length() <= 16 && !v.matches(".*\\d.*") && v.matches(".*\\p{L}.*"));
     }
 
+    /**
+     * PPTX 解析（M1b）：按幻灯片输出，每页以「## 第 N 页 标题」开头，再接文本框、表格和备注里的文字。
+     */
+    private ParseResult parsePptx(byte[] bytes) throws java.io.IOException {
+        StringBuilder sb = new StringBuilder();
+        int slideCount = 0;
+        try (org.apache.poi.xslf.usermodel.XMLSlideShow show =
+                     new org.apache.poi.xslf.usermodel.XMLSlideShow(new ByteArrayInputStream(bytes))) {
+            for (org.apache.poi.xslf.usermodel.XSLFSlide slide : show.getSlides()) {
+                slideCount++;
+                String title = slide.getTitle() == null ? "" : slide.getTitle().strip().replaceAll("\\s+", " ");
+                sb.append("## 第 ").append(slideCount).append(" 页");
+                if (!title.isEmpty()) {
+                    sb.append(' ').append(title);
+                }
+                sb.append("\n\n");
+                StringBuilder body = new StringBuilder();
+                appendPptxShapes(body, slide.getShapes(), title);
+                if (slide.getNotes() != null) {
+                    StringBuilder notes = new StringBuilder();
+                    appendPptxShapes(notes, slide.getNotes().getShapes(), "");
+                    String n = notes.toString().strip();
+                    if (!n.isEmpty() && !n.matches("\\d+")) {
+                        body.append("备注：").append(n).append("\n");
+                    }
+                }
+                sb.append(body.toString().strip()).append("\n\n");
+            }
+        }
+        String text = sb.toString().replaceAll("\\n{3,}", "\n\n").trim();
+        boolean empty = text.replaceAll("(?m)^## 第 \\d+ 页.*$", "").isBlank();
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("slideCount", slideCount);
+        return ParseResult.ofText(empty ? "" : text, "PPTX", "PPTX_POI_PARSER", meta);
+    }
+
+    private static void appendPptxShapes(StringBuilder sb, List<org.apache.poi.xslf.usermodel.XSLFShape> shapes, String skipTitle) {
+        for (org.apache.poi.xslf.usermodel.XSLFShape shape : shapes) {
+            if (shape instanceof org.apache.poi.xslf.usermodel.XSLFGroupShape group) {
+                appendPptxShapes(sb, group.getShapes(), skipTitle);
+            } else if (shape instanceof org.apache.poi.xslf.usermodel.XSLFTable table) {
+                for (org.apache.poi.xslf.usermodel.XSLFTableRow row : table.getRows()) {
+                    List<String> cells = new ArrayList<>();
+                    for (org.apache.poi.xslf.usermodel.XSLFTableCell cell : row.getCells()) {
+                        String c = cell.getText() == null ? "" : cell.getText().strip().replaceAll("\\s+", " ");
+                        if (!c.isEmpty()) {
+                            cells.add(c);
+                        }
+                    }
+                    if (!cells.isEmpty()) {
+                        sb.append(String.join(" | ", cells)).append('\n');
+                    }
+                }
+                sb.append('\n');
+            } else if (shape instanceof org.apache.poi.xslf.usermodel.XSLFTextShape textShape) {
+                for (org.apache.poi.xslf.usermodel.XSLFTextParagraph p : textShape.getTextParagraphs()) {
+                    String line = p.getText() == null ? "" : p.getText().strip();
+                    if (line.isEmpty() || line.equals(skipTitle)) {
+                        continue;
+                    }
+                    sb.append(p.isBullet() ? "- " : "").append(line).append('\n');
+                }
+                sb.append('\n');
+            }
+        }
+    }
+
+    /**
+     * zip 包解析（M1b）：包里放一份 Markdown 或 HTML 和它引用的本地图片。只解析主文档正文，
+     * 包内图片的图注（alt、figcaption）留在正文里，图片本身由 {@link FigureExtractor} 处理。
+     */
+    private ParseResult parseZip(byte[] bytes) throws java.io.IOException {
+        ZipDocument zip = ZipDocument.read(bytes);
+        if (!zip.hasMain()) {
+            String desc = "【压缩包里没有 Markdown 或 HTML 文档】请把 .md / .html 文件和它引用的图片一起打成 zip 再上传。";
+            return new ParseResult(desc, "ZIP", "ZIP_NO_DOCUMENT", false, desc.length(), 0, Map.of("unreadable", true));
+        }
+        Map<String, Object> extra = new LinkedHashMap<>();
+        ParseResult inner;
+        if (zip.isHtml()) {
+            inner = parseHtml(zip.htmlTextBytes());
+        } else {
+            inner = parsePlainText(zip.markdownText().getBytes(StandardCharsets.UTF_8), "md");
+        }
+        extra.putAll(inner.metadata());
+        extra.put("zipMainDocument", zip.mainName());
+        extra.put("zipImageCount", zip.imageCount());
+        return ParseResult.ofText(inner.text(), inner.format(), inner.parserType(), extra);
+    }
     private static final Set<String> HTML_BLOCK_TAGS = Set.of(
             "p", "div", "section", "article", "main", "header", "footer", "aside", "nav", "ul", "ol", "li", "dl", "dt", "dd",
             "table", "thead", "tbody", "tfoot", "tr", "pre", "blockquote", "figure", "figcaption", "form", "fieldset",

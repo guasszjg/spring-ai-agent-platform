@@ -88,7 +88,7 @@ public class KnowledgeBaseService {
      * Dify RAG 官方支持的文件扩展名
      */
     private static final Set<String> ALLOWED_EXTENSIONS = Set.of(
-            "markdown", "pdf", "vtt", "properties", "csv", "html", "htm", "xlsx", "xls", "mdx", "docx", "txt", "md"
+            "markdown", "pdf", "vtt", "properties", "csv", "html", "htm", "xlsx", "xls", "mdx", "docx", "txt", "md", "pptx", "zip"
     );
 
     private static final long MAX_FILE_SIZE_BYTES = 15L * 1024 * 1024; // 15MB
@@ -1621,6 +1621,8 @@ public class KnowledgeBaseService {
                     doc.setParserType(switch (extStr) {
                         case "csv", "tsv" -> "CSV_HEADER_ATTACH";
                         case "docx" -> "DOCX_OOXML";
+                        case "pptx" -> "PPTX_POI_PARSER";
+                        case "zip" -> "ZIP_MARKDOWN_HTML";
                         case "pdf" -> "PDF_STREAM";
                         case "png", "jpg", "jpeg", "bmp", "webp" -> "IMAGE_OCR";
                         case "json" -> "JSON_PARSER";
@@ -1746,6 +1748,8 @@ public class KnowledgeBaseService {
                 doc.setParserType(switch (extStr) {
                     case "csv", "tsv" -> "CSV_HEADER_ATTACH";
                     case "docx" -> "DOCX_OOXML";
+                        case "pptx" -> "PPTX_POI_PARSER";
+                        case "zip" -> "ZIP_MARKDOWN_HTML";
                     case "pdf" -> chunkSettings != null && chunkSettings.pdfOcr() ? "PDF_FORCE_OCR" : "PDF_STREAM";
                     case "png", "jpg", "jpeg", "bmp", "webp" -> "IMAGE_OCR";
                     case "json" -> "JSON_PARSER";
@@ -2655,7 +2659,7 @@ public class KnowledgeBaseService {
         String ext = getFileExtension(file.getOriginalFilename()).toLowerCase();
         if (!ALLOWED_EXTENSIONS.contains(ext)) {
             throw new IllegalArgumentException("文件「" + file.getOriginalFilename() + "」格式「." + ext +
-                    "」不受支持。仅支持: MARKDOWN, PDF, VTT, PROPERTIES, CSV, HTML, HTM, XLSX, XLS, MDX, DOCX, TXT, MD");
+                    "」不受支持。仅支持: MARKDOWN, PDF, VTT, PROPERTIES, CSV, HTML, HTM, XLSX, XLS, MDX, DOCX, PPTX, TXT, MD, ZIP（Markdown / HTML 加图片的压缩包）");
         }
     }
 
