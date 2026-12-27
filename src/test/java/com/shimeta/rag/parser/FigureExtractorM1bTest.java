@@ -83,18 +83,21 @@ class FigureExtractorM1bTest {
     void pptxPicturesGetSlideNumberAndLogoIsDecorative() throws Exception {
         FigureExtractor.Extraction ex = FigureExtractor.extract(pptx(), "deck.pptx", 50);
         assertEquals(2, ex.figures().size());
-        assertEquals(3, ex.decorative() + 0 * ex.tooSmall(), "三页都有的 Logo 是装饰图");
+        assertEquals(3, ex.decorative(), "三页都有的 Logo 是装饰图");
         assertEquals(0, ex.figures().get(0).pageIndex());
         assertEquals(0, ex.figures().get(1).pageIndex());
+        // 没有标题占位符：用第一个文本框当标题；图注带页码标记
+        assertEquals("【第 1 页】 设备接线说明", ex.figures().get(0).caption());
+        assertEquals("设备接线说明", ex.figures().get(0).sectionTitle());
     }
 
     @Test
     void pptxTextIsParsedPerSlide() throws Exception {
         DocumentParsingService.ParseResult r = new DocumentParsingService(null).parse(pptx(), "deck.pptx");
         assertEquals("PPTX", r.format());
-        assertTrue(r.text().contains("## 第 1 页"), r.text());
-        assertTrue(r.text().contains("设备接线说明"), r.text());
-        assertTrue(r.text().contains("## 第 4 页"), r.text());
+        assertTrue(r.text().contains("## 【第 1 页】 设备接线说明"), r.text());
+        assertEquals(1, r.text().split("设备接线说明", -1).length - 1, "标题只出现在页标题里，不在正文里重复：" + r.text());
+        assertTrue(r.text().contains("## 【第 4 页】 第4页内容文字"), r.text());
         assertEquals(4, r.metadata().get("slideCount"));
     }
 
@@ -170,5 +173,102 @@ class FigureExtractorM1bTest {
         assertTrue(FigureExtractor.supports("a.PPTX"));
         assertTrue(FigureExtractor.supports("a.zip"));
         assertFalse(FigureExtractor.supports("a.md"));
+    }
+
+    // ---------- review 修复 ----------
+
+    private static byte[] zip(java.nio.charset.Charset names, Map<String, byte[]> files) throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (ZipOutputStream zos = new ZipOutputStream(out, names)) {
+            for (var e : files.entrySet()) {
+                zos.putNextEntry(new ZipEntry(e.getKey()));
+                zos.write(e.getValue());
+                zos.closeEntry();
+            }
+        }
+        return out.toByteArray();
+    }
+
+    @Test
+    void gbkFileNamesAndGbkMarkdownAreReadable() throws Exception {
+        java.nio.charset.Charset gbk = java.nio.charset.Charset.forName("GBK");
+        byte[] bytes = zip(gbk, new LinkedHashMap<>(Map.of(
+                "说明书/安装.md", "# 设备安装\n\n![电源接线图](图片/接线.png)\n".getBytes(gbk),
+                "说明书/图片/接线.png", png(200, 120, Color.BLUE))));
+        DocumentParsingService.ParseResult r = new DocumentParsingService(null).parse(bytes, "pkg.zip");
+        assertTrue(r.text().contains("设备安装"), r.text());
+        assertTrue(r.text().contains("电源接线图"), r.text());
+        assertEquals("说明书/安装.md", r.metadata().get("zipMainDocument"));
+        FigureExtractor.Extraction ex = FigureExtractor.extract(bytes, "pkg.zip", 50);
+        assertEquals(1, ex.figures().size());
+        assertEquals("电源接线图", ex.figures().get(0).caption());
+    }
+
+    @Test
+    void brokenZipAndPptxAreNotIndexedAsText() {
+        DocumentParsingService s = new DocumentParsingService(null);
+        DocumentParsingService.ParseResult z = s.parse("PK\u0003\u0004 not really".getBytes(StandardCharsets.ISO_8859_1), "a.zip");
+        assertTrue(Boolean.TRUE.equals(z.metadata().get("unreadable")), z.parserType());
+        assertFalse(z.text().contains("PK"), z.text());
+        DocumentParsingService.ParseResult p = s.parse(utf8("not a pptx"), "a.pptx");
+        assertEquals("PPTX_UNREADABLE", p.parserType());
+        assertTrue(p.text().startsWith("【PPT 无法读取】"), p.text());
+    }
+
+    @Test
+    void skippedEntriesCountTowardsTotalSize() throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (ZipOutputStream zos = new ZipOutputStream(out)) {
+            zos.putNextEntry(new ZipEntry("a.md"));
+            zos.write(utf8("# x"));
+            zos.closeEntry();
+            zos.putNextEntry(new ZipEntry("big.bin"));
+            byte[] zeros = new byte[1 << 20];
+            for (int i = 0; i < (ZipDocument.MAX_TOTAL_BYTES >> 20) + 2; i++) {
+                zos.write(zeros);
+            }
+            zos.closeEntry();
+        }
+        DocumentParsingService.ParseResult r = new DocumentParsingService(null).parse(out.toByteArray(), "bomb.zip");
+        assertEquals("ZIP_UNREADABLE", r.parserType());
+        assertTrue(r.text().contains("解压后太大"), r.text());
+        assertTrue(FigureExtractor.extract(out.toByteArray(), "bomb.zip", 50).figures().isEmpty());
+    }
+
+    @Test
+    void codeFencesAreLeftAlone() throws Exception {
+        String md = "# T\n\n```\n![示例](a.png)\n```\n\n![真实图片](a.png)\n";
+        byte[] bytes = zip(new LinkedHashMap<>(Map.of("a.md", utf8(md), "a.png", png(100, 100, Color.BLUE))));
+        DocumentParsingService.ParseResult r = new DocumentParsingService(null).parse(bytes, "f.zip");
+        assertTrue(r.text().contains("![示例](a.png)"), "代码块原样保留：" + r.text());
+        FigureExtractor.Extraction ex = FigureExtractor.extract(bytes, "f.zip", 50);
+        assertEquals(1, ex.figures().size());
+        assertEquals("真实图片", ex.figures().get(0).caption());
+    }
+
+    @Test
+    void sameTitleOnTwoSlidesLinksEachPictureToItsOwnSlide() throws Exception {
+        byte[] bytes;
+        try (XMLSlideShow show = new XMLSlideShow(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            for (int i = 0; i < 2; i++) {
+                XSLFSlide s = show.createSlide();
+                XSLFTextBox t = s.createTextBox();
+                t.setAnchor(new Rectangle2D.Double(20, 20, 400, 40));
+                t.setText("产品优势");
+                var pic = show.addPicture(png(200 + i * 10, 120, i == 0 ? Color.BLUE : Color.RED), PictureData.PictureType.PNG);
+                s.createPicture(pic).setAnchor(new Rectangle2D.Double(20, 80, 200, 120));
+            }
+            show.write(out);
+            bytes = out.toByteArray();
+        }
+        FigureExtractor.Extraction ex = FigureExtractor.extract(bytes, "d.pptx", 50);
+        assertEquals(2, ex.figures().size());
+        var chunks = java.util.List.of(
+                new com.shimeta.service.figure.FigureMatcher.ChunkText("c1", null, 0, "## 【第 1 页】 产品优势\n\n第一页正文"),
+                new com.shimeta.service.figure.FigureMatcher.ChunkText("c2", null, 1, "## 【第 2 页】 产品优势\n\n第二页正文"));
+        assertEquals(java.util.List.of("c1"),
+                com.shimeta.service.figure.FigureMatcher.captionMatches(ex.figures().get(0).caption(), chunks));
+        assertEquals(java.util.List.of("c2"),
+                com.shimeta.service.figure.FigureMatcher.captionMatches(ex.figures().get(1).caption(), chunks));
     }
 }

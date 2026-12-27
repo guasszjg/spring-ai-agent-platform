@@ -39,6 +39,13 @@ public class KnowledgeFigure {
     public static final String LINK_STANDALONE = "STANDALONE";
     public static final String SOURCE_DOCUMENT = "DOCUMENT";
     public static final String SOURCE_UPLOAD = "UPLOAD";
+    /** 图片库里每张图对应的文档记录：外部文档 ID 的前缀、解析方式 */
+    public static final String IMAGE_ITEM_DOC_PREFIX = "img-";
+    public static final String IMAGE_ITEM_PARSER = "IMAGE_ITEM";
+
+    public static boolean isImageItemDoc(String externalDocId) {
+        return externalDocId != null && externalDocId.startsWith(IMAGE_ITEM_DOC_PREFIX);
+    }
 
     /** 管理员取消了全部关联：以后不再自动关联 */
     public static final String LINK_MANUAL_NONE = "MANUAL_NONE";

@@ -51,7 +51,7 @@ public record KnowledgeCostStatsDto(
         long savedTokens = Math.max(0, retrievalTokens * 3);
 
         Map<String, Object> formatSupport = Map.of(
-                "supportedFormats", new String[]{"TXT", "MD", "CSV", "TSV", "JSON", "DOCX", "PDF", "PNG", "JPG"},
+                "supportedFormats", new String[]{"TXT", "MD", "CSV", "TSV", "JSON", "DOCX", "PPTX", "PDF", "ZIP", "PNG", "JPG"},
                 "tableHeaderAttachment", true,
                 "docxOoxmlParser", true,
                 "pdfStreamParser", true

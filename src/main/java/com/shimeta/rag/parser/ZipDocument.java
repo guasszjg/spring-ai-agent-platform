@@ -1,8 +1,10 @@
 package com.shimeta.rag.parser;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.URLDecoder;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -18,14 +20,17 @@ import java.util.zip.ZipInputStream;
 /**
  * Markdown / HTML 文档加本地图片的 zip 包（M1b）：安全解压，找出主文档，按相对路径找图片。
  * <ul>
+ *   <li>文件名先按 UTF-8 读，读不了再按 GB18030（Windows 自带压缩工具打的包）；</li>
  *   <li>阻止路径穿越（含 ".."、绝对路径、盘符）的条目；</li>
- *   <li>限制条目数、单个图片大小和解压后总大小；</li>
- *   <li>只收常见图片格式；外网图片地址（http、https、data:）不取，保持正文里原样显示为链接。</li>
+ *   <li>限制条目数、单个文件大小和解压后总大小（跳过的条目也计入，防止解压炸弹耗尽 CPU）；</li>
+ *   <li>只收常见图片格式；外网图片地址（http、https、data:）不取，保持正文里原样显示为链接；</li>
+ *   <li>正文按 BOM / UTF-8 / GB18030 自动识别编码，和直接上传 .md、.html 一致。</li>
  * </ul>
  */
 final class ZipDocument {
 
     static final int MAX_ENTRIES = 1000;
+    /** 解压后总字节数上限（含跳过的条目） */
     static final long MAX_TOTAL_BYTES = 150L * 1024 * 1024;
     static final long MAX_IMAGE_BYTES = 20L * 1024 * 1024;
     static final long MAX_DOC_BYTES = 10L * 1024 * 1024;
@@ -33,6 +38,7 @@ final class ZipDocument {
     private static final Set<String> IMAGE_EXT = Set.of("png", "jpg", "jpeg", "gif", "webp", "bmp");
     private static final Set<String> MARKDOWN_EXT = Set.of("md", "markdown", "mdx");
     private static final Set<String> HTML_EXT = Set.of("html", "htm");
+    private static final Pattern MD_HEADING = Pattern.compile("^(#{1,6})\\s+(.+?)\\s*#*$");
 
     /** ![alt](path "title")，路径可以用 <> 包起来 */
     static final Pattern MD_IMAGE = Pattern.compile(
@@ -40,34 +46,48 @@ final class ZipDocument {
     private static final Pattern GENERIC_ALT = Pattern.compile(
             "(?i)^(?:image|img|picture|photo|screenshot|图片|图像|截图|图)\\s*[-_]?\\d*$");
 
-    /** 主文档名（含目录）、类型（md / html）和内容；没有主文档时 mainName 为空 */
+    /** 包太大、条目太多等：整包拒绝 */
+    static final class LimitException extends IOException {
+        LimitException(String message) {
+            super(message);
+        }
+    }
+
+    /** 主文档名（含目录）、类型（md / html）和解码后的正文；没有主文档时 mainName 为空 */
     private final String mainName;
     private final boolean html;
-    private final byte[] mainBytes;
+    private final String mainText;
+    /** 包里一共有几份 md / html（只处理 mainName 这一份） */
+    private final int documentCount;
     /** 规范化后的小写路径 → 图片内容 */
     private final Map<String, byte[]> images;
 
-    private ZipDocument(String mainName, boolean html, byte[] mainBytes, Map<String, byte[]> images) {
+    private ZipDocument(String mainName, boolean html, String mainText, int documentCount, Map<String, byte[]> images) {
         this.mainName = mainName;
         this.html = html;
-        this.mainBytes = mainBytes;
+        this.mainText = mainText;
+        this.documentCount = documentCount;
         this.images = images;
     }
 
     boolean hasMain() {
-        return mainName != null && mainBytes != null;
+        return mainName != null && mainText != null;
     }
 
     boolean isHtml() {
         return html;
     }
 
-    byte[] mainBytes() {
-        return mainBytes;
-    }
-
     String mainName() {
         return mainName;
+    }
+
+    String mainText() {
+        return mainText;
+    }
+
+    int documentCount() {
+        return documentCount;
     }
 
     int imageCount() {
@@ -75,54 +95,62 @@ final class ZipDocument {
     }
 
     static ZipDocument read(byte[] zipBytes) throws IOException {
+        try {
+            return read(zipBytes, StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException e) {
+            // ZipInputStream 遇到不是 UTF-8 的文件名（没设 UTF-8 标志的中文名）会抛 IllegalArgumentException
+            return read(zipBytes, Charset.forName("GB18030"));
+        }
+    }
+
+    private static ZipDocument read(byte[] zipBytes, Charset names) throws IOException {
         Map<String, byte[]> images = new HashMap<>();
         String bestName = null;
         byte[] bestBytes = null;
         boolean bestHtml = false;
+        int docs = 0;
         int entries = 0;
-        long total = 0;
-        try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zipBytes), StandardCharsets.UTF_8)) {
+        long[] total = {0};
+        try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zipBytes), names)) {
             ZipEntry entry;
             while ((entry = zis.getNextEntry()) != null) {
                 if (++entries > MAX_ENTRIES) {
-                    throw new IOException("压缩包里的文件太多（超过 " + MAX_ENTRIES + " 个）");
+                    throw new LimitException("压缩包里的文件太多（超过 " + MAX_ENTRIES + " 个）");
                 }
                 if (entry.isDirectory()) {
                     continue;
                 }
                 String name = safeName(entry.getName());
-                if (name == null) {
-                    continue;
-                }
-                String ext = ext(name);
+                String ext = name == null ? "" : ext(name);
                 boolean isImage = IMAGE_EXT.contains(ext);
                 boolean isMd = MARKDOWN_EXT.contains(ext);
                 boolean isHtml = HTML_EXT.contains(ext);
                 if (!isImage && !isMd && !isHtml) {
+                    // 不要的条目也要读完才能到下一个条目：读的字节一样计入总量
+                    drain(zis, total);
                     continue;
                 }
-                long limit = isImage ? MAX_IMAGE_BYTES : MAX_DOC_BYTES;
-                byte[] data = readLimited(zis, limit);
+                byte[] data = readLimited(zis, isImage ? MAX_IMAGE_BYTES : MAX_DOC_BYTES, total);
                 if (data == null) {
                     continue; // 单个文件超限：跳过这个文件
                 }
-                total += data.length;
-                if (total > MAX_TOTAL_BYTES) {
-                    throw new IOException("压缩包解压后太大（超过 " + (MAX_TOTAL_BYTES >> 20) + " MB）");
-                }
                 if (isImage) {
                     images.put(name.toLowerCase(Locale.ROOT), data);
-                } else if (bestName == null || better(name, bestName)) {
-                    bestName = name;
-                    bestBytes = data;
-                    bestHtml = isHtml;
+                } else {
+                    docs++;
+                    if (bestName == null || better(name, bestName)) {
+                        bestName = name;
+                        bestBytes = data;
+                        bestHtml = isHtml;
+                    }
                 }
             }
         }
-        return new ZipDocument(bestName, bestHtml, bestBytes, images);
+        String text = bestBytes == null ? null : DocumentParsingService.decodeBestEffort(bestBytes);
+        return new ZipDocument(bestName, bestHtml, text, docs, images);
     }
 
-    /** 目录更浅的优先，同深度按名字；readme、index 不特别处理 */
+    /** 目录更浅的优先，同深度按名字 */
     private static boolean better(String a, String b) {
         int da = depth(a);
         int db = depth(b);
@@ -164,27 +192,37 @@ final class ZipDocument {
         return String.join("/", parts);
     }
 
-    /** 读不超过 limit 字节；超过返回空（并读完剩余内容，让流继续往下走） */
-    private static byte[] readLimited(ZipInputStream zis, long limit) throws IOException {
-        java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+    private static void count(long[] total, int n) throws LimitException {
+        total[0] += n;
+        if (total[0] > MAX_TOTAL_BYTES) {
+            throw new LimitException("压缩包解压后太大（超过 " + (MAX_TOTAL_BYTES >> 20) + " MB）");
+        }
+    }
+
+    private static void drain(ZipInputStream zis, long[] total) throws IOException {
         byte[] buf = new byte[8192];
-        long n = 0;
-        boolean over = false;
         int r;
         while ((r = zis.read(buf)) > 0) {
+            count(total, r);
+        }
+    }
+
+    /** 读不超过 limit 字节；超过返回空（剩余内容照样读完并计入总量，让流继续往下走） */
+    private static byte[] readLimited(ZipInputStream zis, long limit, long[] total) throws IOException {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        long n = 0;
+        int r;
+        while ((r = zis.read(buf)) > 0) {
+            count(total, r);
             n += r;
             if (n > limit) {
-                over = true;
-                bos = null;
-                // 不再保存，但继续读完这个条目
-                while (zis.read(buf) > 0) {
-                    // skip
-                }
-                break;
+                drain(zis, total);
+                return null;
             }
             bos.write(buf, 0, r);
         }
-        return over ? null : bos.toByteArray();
+        return bos.toByteArray();
     }
 
     /** 外网、data: 等不在包里的地址 */
@@ -262,22 +300,31 @@ final class ZipDocument {
         return html ? htmlRefs() : markdownRefs();
     }
 
+    private String[] lines() {
+        String text = mainText.startsWith("\uFEFF") ? mainText.substring(1) : mainText;
+        return text.split("\\r?\\n", -1);
+    }
+
+    private static boolean isFence(String line) {
+        String t = line.strip();
+        return t.startsWith("```") || t.startsWith("~~~");
+    }
+
     private List<Ref> markdownRefs() {
         List<Ref> out = new ArrayList<>();
-        String[] lines = new String(mainBytes, StandardCharsets.UTF_8).split("\\r?\\n", -1);
+        String[] lines = lines();
         String[] headings = new String[7];
         boolean fence = false;
         for (int i = 0; i < lines.length; i++) {
             String line = lines[i];
-            String t = line.strip();
-            if (t.startsWith("```") || t.startsWith("~~~")) {
+            if (isFence(line)) {
                 fence = !fence;
                 continue;
             }
             if (fence) {
                 continue;
             }
-            Matcher h = Pattern.compile("^(#{1,6})\\s+(.+?)\\s*#*$").matcher(t);
+            Matcher h = MD_HEADING.matcher(line.strip());
             if (h.matches()) {
                 int level = h.group(1).length();
                 headings[level] = h.group(2);
@@ -319,7 +366,7 @@ final class ZipDocument {
 
     private List<Ref> htmlRefs() {
         List<Ref> out = new ArrayList<>();
-        org.jsoup.nodes.Document doc = parseHtmlDoc();
+        org.jsoup.nodes.Document doc = org.jsoup.Jsoup.parse(mainText);
         String[] headings = new String[7];
         for (org.jsoup.nodes.Element el : doc.select("h1, h2, h3, h4, h5, h6, img")) {
             String tag = el.normalName();
@@ -357,14 +404,9 @@ final class ZipDocument {
         return out;
     }
 
-    private org.jsoup.nodes.Document parseHtmlDoc() {
-        String s = new String(mainBytes, StandardCharsets.UTF_8);
-        return org.jsoup.Jsoup.parse(s);
-    }
-
     /** HTML 正文：包内图片有用的 alt 写成一段文字放在图前（图已有 figcaption 的不加），其余解析不变 */
     byte[] htmlTextBytes() {
-        org.jsoup.nodes.Document doc = parseHtmlDoc();
+        org.jsoup.nodes.Document doc = org.jsoup.Jsoup.parse(mainText);
         for (org.jsoup.nodes.Element img : doc.select("img")) {
             if (resolve(img.attr("src")) == null || !usefulAlt(img.attr("alt"))) {
                 continue;
@@ -394,26 +436,41 @@ final class ZipDocument {
     }
 
     /**
-     * Markdown 正文：包内图片的语法换成它的图注文字（有用的 alt），没有就删掉；外网图片保持原样。
-     * 这样图注留在正文里，图片能按图注关联到切片。
+     * Markdown 正文：包内图片的语法换成它的图注文字（有用的 alt），没有就删掉；外网图片保持原样；
+     * 代码块里的内容不动（和 {@link #references()} 一致）。这样图注留在正文里，图片能按图注关联到切片。
      */
     String markdownText() {
-        String text = new String(mainBytes, StandardCharsets.UTF_8);
-        if (text.startsWith("\uFEFF")) {
-            text = text.substring(1);
-        }
-        Matcher m = MD_IMAGE.matcher(text);
-        StringBuilder sb = new StringBuilder();
-        while (m.find()) {
-            String repl;
-            if (resolve(m.group(2)) == null) {
-                repl = m.group(0);
-            } else {
-                repl = usefulAlt(m.group(1)) ? "\n\n" + m.group(1).strip() + "\n\n" : "";
+        String[] lines = lines();
+        StringBuilder out = new StringBuilder();
+        boolean fence = false;
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i];
+            if (i > 0) {
+                out.append('\n');
             }
-            m.appendReplacement(sb, Matcher.quoteReplacement(repl));
+            if (isFence(line)) {
+                fence = !fence;
+                out.append(line);
+                continue;
+            }
+            if (fence) {
+                out.append(line);
+                continue;
+            }
+            Matcher m = MD_IMAGE.matcher(line);
+            StringBuilder sb = new StringBuilder();
+            while (m.find()) {
+                String repl;
+                if (resolve(m.group(2)) == null) {
+                    repl = m.group(0);
+                } else {
+                    repl = usefulAlt(m.group(1)) ? "\n\n" + m.group(1).strip() + "\n\n" : "";
+                }
+                m.appendReplacement(sb, Matcher.quoteReplacement(repl));
+            }
+            m.appendTail(sb);
+            out.append(sb);
         }
-        m.appendTail(sb);
-        return sb.toString();
+        return out.toString();
     }
 }

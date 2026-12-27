@@ -199,6 +199,9 @@ public class KnowledgeDocumentDetailService {
             throw new IllegalArgumentException("Dify 知识库由 Dify 分块，不支持重新解析");
         }
         KnowledgeDocument doc = document(kb, docId);
+        if (com.shimeta.model.KnowledgeFigure.isImageItemDoc(doc.getExternalDocId())) {
+            throw new IllegalArgumentException("这是图片库里的图片，请到「图片库」里修改说明或重新识别");
+        }
         if (!originalAvailable(doc)) {
             throw new IllegalArgumentException("找不到上传时保存的原件，无法重新解析，请删除后重新上传");
         }

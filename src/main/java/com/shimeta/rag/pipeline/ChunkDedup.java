@@ -21,6 +21,22 @@ public final class ChunkDedup {
         return content == null ? "" : content.replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
     }
 
+    /**
+     * 一条检索结果的去重键：正文；图片库的图（metadata.imageItem）再加上图片 ID，
+     * 两张图写了一样的说明也是两条知识，不能并掉
+     */
+    public static String key(RetrievedChunk chunk) {
+        if (chunk == null) {
+            return "";
+        }
+        String k = key(chunk.content());
+        if (!k.isEmpty() && chunk.metadata() != null && Boolean.TRUE.equals(chunk.metadata().get("imageItem"))
+                && chunk.metadata().get("figureId") != null) {
+            k = k + "#figure:" + chunk.metadata().get("figureId");
+        }
+        return k;
+    }
+
     /** 按正文去重，保留先出现的；调用前应已按分数从高到低排好 */
     public static List<RetrievedChunk> distinctByContent(List<RetrievedChunk> chunks) {
         if (chunks == null || chunks.size() < 2) {
@@ -29,7 +45,7 @@ public final class ChunkDedup {
         Set<String> seen = new HashSet<>();
         List<RetrievedChunk> out = new ArrayList<>(chunks.size());
         for (RetrievedChunk chunk : chunks) {
-            String k = chunk == null ? "" : key(chunk.content());
+            String k = key(chunk);
             if (k.isEmpty() || seen.add(k)) {
                 out.add(chunk);
             }

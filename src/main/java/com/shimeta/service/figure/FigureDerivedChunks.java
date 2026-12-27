@@ -26,7 +26,8 @@ public class FigureDerivedChunks {
         this.provider = provider;
     }
 
-    public void sync(KnowledgeBase kb, KnowledgeDocument doc, KnowledgeFigure f) {
+    /** @return 这张图现在有检索切片（建成功了）返回 true；不需要或失败返回 false */
+    public boolean sync(KnowledgeBase kb, KnowledgeDocument doc, KnowledgeFigure f) {
         try {
             String content = wanted(kb, f) ? content(kb, f) : null;
             String description = content != null && Boolean.TRUE.equals(kb.getImageDescriptionRetrievalEnabled())
@@ -34,9 +35,18 @@ public class FigureDerivedChunks {
             Integer page = f.getPageIndex() == null ? null : f.getPageIndex() + 1;
             provider.replaceFigureChunks(kb.getId(), f.getChunkDocumentId(), f.getId(),
                     doc == null ? null : doc.getName(), contextTitle(doc, f), page, content, description, true);
+            return content != null;
         } catch (RuntimeException e) {
             log.warn("更新图片派生切片失败 figure={}: {}", f.getId(), e.getMessage());
+            return false;
         }
+    }
+
+    /** 图片库的图（一张图一条文档记录）：按检索切片有没有建成，更新文档的分块数 */
+    static void updateImageItemCounts(KnowledgeDocument doc, KnowledgeFigure f, boolean indexed) {
+        long n = indexed ? 1L : 0L;
+        doc.setChunkCount(n);
+        doc.setEnabledChunkCount(indexed && !Boolean.FALSE.equals(f.getEnabled()) ? n : 0L);
     }
 
     public void delete(String kbId, Collection<String> figureIds) {

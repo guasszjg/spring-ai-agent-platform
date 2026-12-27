@@ -423,6 +423,10 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
     @Transactional
     public int rebuildDocument(String externalDatasetId, String docId, String fileName, byte[] fileBytes,
                                EmbeddingConfig embeddingConfig, ChunkSettings chunkSettings) {
+        if (com.shimeta.model.KnowledgeFigure.isImageItemDoc(docId)) {
+            // 图片库的图没有正文切片，检索内容是图片的说明和识别结果（由图片库自己重建）
+            throw new IllegalArgumentException("图片库里的图片不能按文档重新解析");
+        }
         String kbId = resolveKnowledgeBaseId(externalDatasetId);
         if (kbId == null) {
             kbId = externalDatasetId;
@@ -1158,7 +1162,12 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
             if (ch.getFigureId() != null) {
                 // 图文知识库 M2：图片派生切片（或经由图片描述索引项命中），回答时带出这张图
                 metadata.put("figureId", ch.getFigureId());
-                metadata.put("figureText", true);
+                if (com.shimeta.model.KnowledgeFigure.isImageItemDoc(ch.getIndexDocumentId())) {
+                    // M2b 图片库：图片本身就是一条知识，按正文算预算，不受「最多 2 条图片识别切片」限制
+                    metadata.put("imageItem", true);
+                } else {
+                    metadata.put("figureText", true);
+                }
             }
             if (isImage) {
                 metadata.put("isImage", true);

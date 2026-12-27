@@ -5,6 +5,7 @@ import com.shimeta.model.KnowledgeDocument;
 import com.shimeta.model.KnowledgeFigure;
 import com.shimeta.rag.parser.FigureExtractor;
 import com.shimeta.repository.KnowledgeBaseRepository;
+import com.shimeta.repository.KnowledgeDocumentChunkRepository;
 import com.shimeta.repository.KnowledgeDocumentRepository;
 import com.shimeta.repository.KnowledgeFigureRepository;
 import com.shimeta.security.CurrentActor;
@@ -60,12 +61,14 @@ public class KnowledgeImageItemService {
     private final FigureUrlSigner signer;
     private final KnowledgeBaseService knowledgeBaseService;
     private final TransactionTemplate tx;
+    private final KnowledgeDocumentChunkRepository chunkRepository;
 
     public KnowledgeImageItemService(KnowledgeBaseRepository kbRepository, KnowledgeDocumentRepository documentRepository,
                                      KnowledgeFigureRepository figureRepository, ObjectStorageService storage,
                                      ResourceAuthorizationService authorization, FigureRecognizers recognizers,
                                      FigureRecognitionQueue queue, FigureDerivedChunks derived, FigureUrlSigner signer,
-                                     @Lazy KnowledgeBaseService knowledgeBaseService, TransactionTemplate tx) {
+                                     @Lazy KnowledgeBaseService knowledgeBaseService, TransactionTemplate tx,
+                                     KnowledgeDocumentChunkRepository chunkRepository) {
         this.kbRepository = kbRepository;
         this.documentRepository = documentRepository;
         this.figureRepository = figureRepository;
@@ -77,6 +80,7 @@ public class KnowledgeImageItemService {
         this.signer = signer;
         this.knowledgeBaseService = knowledgeBaseService;
         this.tx = tx;
+        this.chunkRepository = chunkRepository;
     }
 
     private KnowledgeBase requireKb(String kbId) {
@@ -219,7 +223,7 @@ public class KnowledgeImageItemService {
                 KnowledgeDocument d = new KnowledgeDocument();
                 d.setId(docId);
                 d.setKnowledgeBaseId(kb.getId());
-                d.setExternalDocId("img-" + UUID.randomUUID().toString().replace("-", "").substring(0, 20));
+                d.setExternalDocId(KnowledgeFigure.IMAGE_ITEM_DOC_PREFIX + UUID.randomUUID().toString().replace("-", "").substring(0, 20));
                 d.setName(name);
                 d.setExtension(ext);
                 d.setFileSize((long) img.bytes().length);
@@ -227,7 +231,7 @@ public class KnowledgeImageItemService {
                 d.setWordCount(caption == null ? 0L : (long) caption.length());
                 d.setEnabled(true);
                 d.setFileFormat("IMAGE");
-                d.setParserType("IMAGE_ITEM");
+                d.setParserType(KnowledgeFigure.IMAGE_ITEM_PARSER);
                 d.setIsScanned(false);
                 d.setSha256(img.sha256());
                 d.setObjectKey(key);
@@ -253,8 +257,11 @@ public class KnowledgeImageItemService {
                 f.setRecognitionStatus(canRecognize ? KnowledgeFigure.REC_PENDING : KnowledgeFigure.REC_NONE);
                 f = figureRepository.save(f);
 
-                kb.setDocumentCount((int) documentRepository.countByKnowledgeBaseId(kb.getId()));
-                kbRepository.save(kb);
+                // 重新读一次知识库再改计数，不覆盖别人同时改的设置
+                kbRepository.findById(kb.getId()).ifPresent(fresh -> {
+                    fresh.setDocumentCount((int) documentRepository.countByKnowledgeBaseId(fresh.getId()));
+                    kbRepository.save(fresh);
+                });
                 return new Object[]{f, d};
             });
             saved = (KnowledgeFigure) ((Object[]) result)[0];
@@ -264,7 +271,7 @@ public class KnowledgeImageItemService {
             throw e;
         }
         // 有说明就先能被检索到；识别完成后队列会再更新一次
-        derived.sync(kb, doc, saved);
+        syncIndex(kb, doc, saved);
         return saved;
     }
 
@@ -293,6 +300,8 @@ public class KnowledgeImageItemService {
         for (KnowledgeDocument d : documentRepository.findByKnowledgeBaseId(kbId)) {
             docs.put(d.getId(), d);
         }
+        Set<String> indexed = all.isEmpty() ? Set.of()
+                : new HashSet<>(chunkRepository.findIndexedFigureIds(all.stream().map(KnowledgeFigure::getId).toList()));
         long pending = 0;
         long failed = 0;
         long noResult = 0;
@@ -300,7 +309,7 @@ public class KnowledgeImageItemService {
         for (KnowledgeFigure f : all) {
             pending += KnowledgeFigure.REC_PENDING.equals(f.getRecognitionStatus()) ? 1 : 0;
             failed += KnowledgeFigure.REC_FAILED.equals(f.getRecognitionStatus()) ? 1 : 0;
-            noResult += searchable(f) ? 0 : 1;
+            noResult += indexed.contains(f.getId()) || Boolean.FALSE.equals(f.getEnabled()) ? 0 : 1;
             disabled += Boolean.FALSE.equals(f.getEnabled()) ? 1 : 0;
         }
         String kw = keyword == null ? "" : keyword.strip().toLowerCase(Locale.ROOT);
@@ -315,7 +324,7 @@ public class KnowledgeImageItemService {
             boolean ok = switch (st) {
                 case "PENDING" -> KnowledgeFigure.REC_PENDING.equals(f.getRecognitionStatus());
                 case "FAILED" -> KnowledgeFigure.REC_FAILED.equals(f.getRecognitionStatus());
-                case "NO_RESULT" -> !searchable(f);
+                case "NO_RESULT" -> !indexed.contains(f.getId()) && !Boolean.FALSE.equals(f.getEnabled());
                 case "DISABLED" -> Boolean.FALSE.equals(f.getEnabled());
                 default -> true;
             };
@@ -329,7 +338,7 @@ public class KnowledgeImageItemService {
         int to = Math.min(from + sz, filtered.size());
         List<Map<String, Object>> items = new ArrayList<>();
         for (KnowledgeFigure f : filtered.subList(from, to)) {
-            items.add(view(f, docs.get(f.getDocumentId())));
+            items.add(view(f, docs.get(f.getDocumentId()), indexed.contains(f.getId())));
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("total", filtered.size());
@@ -351,7 +360,7 @@ public class KnowledgeImageItemService {
     }
 
     /** 有说明、识别文字或描述，才有可检索的内容 */
-    private static boolean searchable(KnowledgeFigure f) {
+    private static boolean hasContent(KnowledgeFigure f) {
         return notBlank(f.getCaption()) || notBlank(f.getRecognizedText()) || notBlank(f.getDescription());
     }
 
@@ -359,7 +368,32 @@ public class KnowledgeImageItemService {
         return s != null && !s.isBlank();
     }
 
+    /** 重建检索切片，并按结果更新文档记录的分块数（文件文档库列表里显示） */
+    private void syncIndex(KnowledgeBase kb, KnowledgeDocument doc, KnowledgeFigure f) {
+        boolean ok = derived.sync(kb, doc, f);
+        if (doc == null) {
+            return;
+        }
+        tx.executeWithoutResult(s -> documentRepository.findById(doc.getId()).ifPresent(d -> {
+            FigureDerivedChunks.updateImageItemCounts(d, f, ok);
+            documentRepository.save(d);
+        }));
+    }
+
+    /** 重建索引时用：按现在的说明和识别结果重新建这张图的检索切片（重新向量化），不重新识别 */
+    public void reindex(KnowledgeBase kb, KnowledgeDocument doc) {
+        for (KnowledgeFigure f : figureRepository.findByDocumentIdOrderByFigureNoAsc(doc.getId())) {
+            if (f.standalone()) {
+                syncIndex(kb, doc, f);
+            }
+        }
+    }
+
     private Map<String, Object> view(KnowledgeFigure f, KnowledgeDocument doc) {
+        return view(f, doc, !chunkRepository.findIndexedFigureIds(List.of(f.getId())).isEmpty());
+    }
+
+    private Map<String, Object> view(KnowledgeFigure f, KnowledgeDocument doc, boolean indexed) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", f.getId());
         m.put("documentId", f.getDocumentId());
@@ -372,7 +406,9 @@ public class KnowledgeImageItemService {
         m.put("recognizer", f.getRecognizer());
         m.put("recognizerModel", f.getRecognizerModel());
         m.put("errorMessage", f.getErrorMessage());
-        m.put("searchable", searchable(f));
+        // 真正建好了检索切片才算能被检索到（向量化失败时为 false）；停用的图不算
+        m.put("searchable", indexed);
+        m.put("hasContent", hasContent(f));
         m.put("enabled", !Boolean.FALSE.equals(f.getEnabled()));
         m.put("width", f.getWidth());
         m.put("height", f.getHeight());
@@ -412,20 +448,22 @@ public class KnowledgeImageItemService {
             doc.setEnabled(req.enabled());
             documentRepository.save(doc);
         }
-        derived.sync(kb, doc, saved);
+        syncIndex(kb, doc, saved);
         return view(saved, doc);
     }
 
-    /** 删除图片：连同它的文档记录、派生切片、文件一起删 */
+    /** 删除图片：连同它的文档记录、派生切片、文件一起删。先检查全部 ID，再在一个事务里删，要么全删要么都不删 */
     public Map<String, Object> delete(String kbId, List<String> figureIds, CurrentActor actor) {
         requireManage(kbId, actor);
-        int deleted = 0;
-        for (String id : figureIds == null ? List.<String>of() : figureIds) {
-            KnowledgeFigure f = requireItem(kbId, id);
-            knowledgeBaseService.deleteDocument(kbId, f.getDocumentId(), actor);
-            deleted++;
+        if (figureIds == null || figureIds.isEmpty()) {
+            throw new IllegalArgumentException("请选择要删除的图片");
         }
-        return Map.of("deleted", deleted);
+        List<String> docIds = new ArrayList<>();
+        for (String id : new java.util.LinkedHashSet<>(figureIds)) {
+            docIds.add(requireItem(kbId, id).getDocumentId());
+        }
+        tx.executeWithoutResult(s -> docIds.forEach(docId -> knowledgeBaseService.deleteDocument(kbId, docId, actor)));
+        return Map.of("deleted", docIds.size());
     }
 
     // ==================== 小工具 ====================

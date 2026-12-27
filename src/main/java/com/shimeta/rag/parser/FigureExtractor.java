@@ -230,15 +230,14 @@ public final class FigureExtractor {
         try (XMLSlideShow show = new XMLSlideShow(new ByteArrayInputStream(bytes))) {
             int index = 0;
             for (XSLFSlide slide : show.getSlides()) {
-                String title = slide.getTitle() == null ? null : slide.getTitle().strip().replaceAll("\\s+", " ");
-                if (title != null && title.isEmpty()) {
-                    title = null;
-                }
+                String title = slideTitle(slide);
+                // 图注 =「【第 N 页】 标题」：正文里每页都以它开头，图片按它关联到本页，标题相同的几页不会串
+                String caption = slideMarker(index + 1) + (title.isEmpty() ? "" : " " + title);
                 List<byte[]> pics = new ArrayList<>();
                 collectPictures(slide.getShapes(), pics);
                 for (byte[] data : pics) {
                     slidesBySha.computeIfAbsent(sha256(data), k -> new java.util.HashSet<>()).add(index);
-                    raws.add(new Raw(data, index, title, title, 1));
+                    raws.add(new Raw(data, index, title.isEmpty() ? null : title, caption, 1));
                 }
                 index++;
             }
@@ -246,6 +245,55 @@ public final class FigureExtractor {
         Map<String, Integer> pagesBySha = new HashMap<>();
         slidesBySha.forEach((sha, slides) -> pagesBySha.put(sha, slides.size()));
         return finish(raws, pagesBySha, 0, maxFigures);
+    }
+
+    /** PPTX 正文和图注共用的页码标记 */
+    public static String slideMarker(int slideNo) {
+        return "【第 " + slideNo + " 页】";
+    }
+
+    /** 幻灯片标题：标题占位符；没有时取第一个文本框的第一行（很多 PPT 用文本框写标题）。都没有返回空字符串 */
+    public static String slideTitle(XSLFSlide slide) {
+        String title = slide.getTitle();
+        if (title == null || title.isBlank()) {
+            title = firstLine(slide.getShapes());
+        }
+        if (title == null) {
+            return "";
+        }
+        title = title.strip().replaceAll("\\s+", " ");
+        return title.length() > 80 ? title.substring(0, 80) : title;
+    }
+
+    private static String firstLine(List<XSLFShape> shapes) {
+        for (XSLFShape shape : shapes) {
+            if (shape instanceof XSLFGroupShape group) {
+                String s = firstLine(group.getShapes());
+                if (s != null) {
+                    return s;
+                }
+            } else if (shape instanceof org.apache.poi.xslf.usermodel.XSLFTextShape ts && !isPptxChrome(ts)) {
+                for (var p : ts.getTextParagraphs()) {
+                    String line = p.getText() == null ? "" : p.getText().strip();
+                    if (!line.isEmpty()) {
+                        return line;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    /** 页脚、页码、日期占位符：不当正文、不当标题 */
+    public static boolean isPptxChrome(org.apache.poi.xslf.usermodel.XSLFTextShape shape) {
+        try {
+            var ph = shape.getPlaceholder();
+            return ph == org.apache.poi.sl.usermodel.Placeholder.FOOTER
+                    || ph == org.apache.poi.sl.usermodel.Placeholder.SLIDE_NUMBER
+                    || ph == org.apache.poi.sl.usermodel.Placeholder.DATETIME;
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     private static void collectPictures(List<XSLFShape> shapes, List<byte[]> out) {
@@ -436,7 +484,7 @@ public final class FigureExtractor {
     static Normalized normalize(byte[] data) {
         try {
             String format = sniff(data);
-            BufferedImage img = ImageIO.read(new ByteArrayInputStream(data));
+            BufferedImage img = safeRead(data);
             if (img == null) {
                 return null;
             }
@@ -463,6 +511,33 @@ public final class FigureExtractor {
             return null;
         }
         return new ExtractedFigure(n.bytes(), n.mimeType(), n.width(), n.height(), null, null, null, sha256(n.bytes()));
+    }
+
+    /**
+     * 先只读图片头里的宽高，超过 {@value #MAX_PIXELS} 像素就不解码：文件很小、像素很多的图（解压炸弹）
+     * 直接解码会占满内存。读不了返回空。
+     */
+    static BufferedImage safeRead(byte[] data) throws IOException {
+        try (javax.imageio.stream.ImageInputStream in = ImageIO.createImageInputStream(new ByteArrayInputStream(data))) {
+            if (in == null) {
+                return null;
+            }
+            var readers = ImageIO.getImageReaders(in);
+            if (!readers.hasNext()) {
+                return null;
+            }
+            javax.imageio.ImageReader reader = readers.next();
+            try {
+                reader.setInput(in, true, true);
+                long pixels = (long) reader.getWidth(0) * reader.getHeight(0);
+                if (pixels <= 0 || pixels > MAX_PIXELS) {
+                    return null;
+                }
+                return reader.read(0);
+            } finally {
+                reader.dispose();
+            }
+        }
     }
 
     /** png / jpg / other */
@@ -509,7 +584,7 @@ public final class FigureExtractor {
     /** 缩略图：长边 360 像素的 JPEG */
     public static byte[] thumbnail(byte[] data, int maxSide) {
         try {
-            BufferedImage img = ImageIO.read(new ByteArrayInputStream(data));
+            BufferedImage img = safeRead(data);
             if (img == null) {
                 return null;
             }
@@ -522,7 +597,7 @@ public final class FigureExtractor {
     /** 发给识别模型前把长边缩到上限，统一成 JPEG（控制 token 和请求体大小） */
     public static byte[] forRecognition(byte[] data, int maxSide) {
         try {
-            BufferedImage img = ImageIO.read(new ByteArrayInputStream(data));
+            BufferedImage img = safeRead(data);
             if (img == null) {
                 return data;
             }

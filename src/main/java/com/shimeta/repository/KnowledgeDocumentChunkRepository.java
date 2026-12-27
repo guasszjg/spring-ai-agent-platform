@@ -12,6 +12,10 @@ import java.util.List;
 @Repository
 public interface KnowledgeDocumentChunkRepository extends JpaRepository<KnowledgeDocumentChunk, String> {
 
+    /** 这些图里已经建好检索切片的（图片库判断「能不能被检索到」用） */
+    @Query("SELECT DISTINCT c.figureId FROM KnowledgeDocumentChunk c WHERE c.figureId IN :figureIds")
+    List<String> findIndexedFigureIds(@Param("figureIds") java.util.Collection<String> figureIds);
+
     /** 只取计算关键词分数要用的字段，不加载向量 */
     interface ChunkText {
         String getId();

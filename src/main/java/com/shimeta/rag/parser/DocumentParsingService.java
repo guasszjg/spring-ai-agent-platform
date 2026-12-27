@@ -146,6 +146,11 @@ public class DocumentParsingService {
         } catch (PdfOcrException e) {
             throw e;
         } catch (Exception e) {
+            // 压缩包和 PPTX 是二进制文件：读不了时不能当纯文本入库（会把乱码存进知识库）
+            if ("zip".equals(ext) || "pptx".equals(ext)) {
+                log.warn("解析失败 filename={}: {}", filename, e.getMessage());
+                return unreadable(ext, e);
+            }
             log.warn("专业解析失败，平滑降级至通用纯文本直读: filename={}, error={}", filename, e.getMessage());
             return parsePlainText(fileBytes, ext);
         }
@@ -516,7 +521,8 @@ public class DocumentParsingService {
     }
 
     /**
-     * PPTX 解析（M1b）：按幻灯片输出，每页以「## 第 N 页 标题」开头，再接文本框、表格和备注里的文字。
+     * PPTX 解析（M1b）：按幻灯片输出，每页以「## 【第 N 页】 标题」开头，再接文本框、表格和备注里的文字。
+     * 页码标记带括号，图片按它关联到本页（标题相同的几页不会互相串）；标题取标题占位符，没有时取第一个文本框的第一行。
      */
     private ParseResult parsePptx(byte[] bytes) throws java.io.IOException {
         StringBuilder sb = new StringBuilder();
@@ -525,8 +531,8 @@ public class DocumentParsingService {
                      new org.apache.poi.xslf.usermodel.XMLSlideShow(new ByteArrayInputStream(bytes))) {
             for (org.apache.poi.xslf.usermodel.XSLFSlide slide : show.getSlides()) {
                 slideCount++;
-                String title = slide.getTitle() == null ? "" : slide.getTitle().strip().replaceAll("\\s+", " ");
-                sb.append("## 第 ").append(slideCount).append(" 页");
+                String title = FigureExtractor.slideTitle(slide);
+                sb.append("## ").append(FigureExtractor.slideMarker(slideCount));
                 if (!title.isEmpty()) {
                     sb.append(' ').append(title);
                 }
@@ -545,7 +551,8 @@ public class DocumentParsingService {
             }
         }
         String text = sb.toString().replaceAll("\\n{3,}", "\n\n").trim();
-        boolean empty = text.replaceAll("(?m)^## 第 \\d+ 页.*$", "").isBlank();
+        // 只有页码标记、没有任何标题和文字时算空（标题也是正文）
+        boolean empty = text.replaceAll("(?m)^## 【第 \\d+ 页】\\s*$", "").isBlank();
         Map<String, Object> meta = new LinkedHashMap<>();
         meta.put("slideCount", slideCount);
         return ParseResult.ofText(empty ? "" : text, "PPTX", "PPTX_POI_PARSER", meta);
@@ -570,6 +577,9 @@ public class DocumentParsingService {
                 }
                 sb.append('\n');
             } else if (shape instanceof org.apache.poi.xslf.usermodel.XSLFTextShape textShape) {
+                if (FigureExtractor.isPptxChrome(textShape)) {
+                    continue;
+                }
                 for (org.apache.poi.xslf.usermodel.XSLFTextParagraph p : textShape.getTextParagraphs()) {
                     String line = p.getText() == null ? "" : p.getText().strip();
                     if (line.isEmpty() || line.equals(skipTitle)) {
@@ -580,6 +590,21 @@ public class DocumentParsingService {
                 sb.append('\n');
             }
         }
+    }
+
+    private static ParseResult unreadable(String ext, Exception e) {
+        String desc;
+        String format;
+        if ("zip".equals(ext)) {
+            format = "ZIP";
+            desc = e instanceof ZipDocument.LimitException
+                    ? "【压缩包无法处理】" + e.getMessage() + "。请只放一份 Markdown / HTML 文档和它引用的图片。"
+                    : "【压缩包无法读取】文件已损坏或不是 zip 格式，请重新打包后上传。";
+        } else {
+            format = "PPTX";
+            desc = "【PPT 无法读取】文件已损坏或不是有效的 .pptx。旧版 .ppt 请先用 PowerPoint 另存为 .pptx 再上传。";
+        }
+        return new ParseResult(desc, format, format + "_UNREADABLE", false, desc.length(), 0, Map.of("unreadable", true));
     }
 
     /**
@@ -602,6 +627,10 @@ public class DocumentParsingService {
         extra.putAll(inner.metadata());
         extra.put("zipMainDocument", zip.mainName());
         extra.put("zipImageCount", zip.imageCount());
+        if (zip.documentCount() > 1) {
+            // 一个包只处理一份文档：其余的在上传结果里提示
+            extra.put("zipIgnoredDocuments", zip.documentCount() - 1);
+        }
         return ParseResult.ofText(inner.text(), inner.format(), inner.parserType(), extra);
     }
     private static final Set<String> HTML_BLOCK_TAGS = Set.of(

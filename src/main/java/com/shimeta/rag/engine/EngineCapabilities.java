@@ -32,7 +32,7 @@ public record EngineCapabilities(
         return new EngineCapabilities(
                 EngineType.SPRING_AI,
                 "Spring AI 自研引擎",
-                List.of("TXT", "MARKDOWN", "MD", "PDF", "DOCX", "CSV", "JSON", "HTML"),
+                List.of("TXT", "MARKDOWN", "MD", "PDF", "DOCX", "PPTX", "CSV", "JSON", "HTML", "ZIP"),
                 List.of("hybrid_search", "semantic_search", "full_text_search"),
                 true,
                 true,
