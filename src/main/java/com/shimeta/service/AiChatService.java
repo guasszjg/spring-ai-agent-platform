@@ -182,6 +182,8 @@ public class AiChatService {
     private static final ThreadLocal<List<String>> RETRIEVED_FAQ_VIDEOS = new ThreadLocal<>();
     /** 图文知识库：检索到的文档原图（随回答返回，不交给模型） */
     private static final ThreadLocal<List<com.shimeta.model.ChatAttachment>> RETRIEVED_FIGURES = new ThreadLocal<>();
+    /** v2.3.0：这一轮检索时整理的结构化名单和条目名称，回答后核对用 */
+    private static final ThreadLocal<com.shimeta.service.entity.KnowledgeEntityService.Answer> RETRIEVED_ENTITIES = new ThreadLocal<>();
     private static final com.fasterxml.jackson.databind.ObjectMapper TRACE_MAPPER = new com.fasterxml.jackson.databind.ObjectMapper();
     private ConversationCompactionService compactionService;
 
@@ -228,6 +230,7 @@ public class AiChatService {
         RETRIEVED_FAQ_IMAGES.remove();
         RETRIEVED_FAQ_VIDEOS.remove();
         RETRIEVED_FIGURES.remove();
+        RETRIEVED_ENTITIES.remove();
 
         boolean enableTrace = !Boolean.FALSE.equals(request.getTraceEnabled());
         ChatTraceContext existingTrace = ChatTraceContext.current();
@@ -608,6 +611,8 @@ public class AiChatService {
         RETRIEVED_FIGURES.remove();
 
         reply = cleanAnswer(reply);
+        checkAgainstEntities(reply, RETRIEVED_ENTITIES.get());
+        RETRIEVED_ENTITIES.remove();
 
         long latencyMs = System.currentTimeMillis() - startTime;
         int tokens = promptTokens + completionTokens;
@@ -1323,10 +1328,44 @@ public class AiChatService {
         if (retrieval.figures() != null && !retrieval.figures().isEmpty()) {
             RETRIEVED_FIGURES.set(retrieval.figures());
         }
+        if (retrieval.entities() != null) {
+            RETRIEVED_ENTITIES.set(retrieval.entities());
+        }
         if ((retrieval.text() == null || retrieval.text().isBlank()) && retrieval.noEvidence()) {
             return NO_EVIDENCE_NOTICE;
         }
         return retrieval.text();
+    }
+
+    /**
+     * 答案核对（v2.3.0 第四批）：回答里的名称和知识库的结构化条目对一下。
+     * 名单外的已知名称、名单里漏掉的、资料里找不到的名称，写进调用链「答案核对」一步（只提示，不改回答）。
+     */
+    static com.shimeta.service.entity.EntityQuery.Check checkAgainstEntities(String reply,
+                                                                            com.shimeta.service.entity.KnowledgeEntityService.Answer entities) {
+        if (entities == null || reply == null || reply.isBlank()) {
+            return null;
+        }
+        var check = com.shimeta.service.entity.EntityQuery.check(reply, entities.listedNames(), entities.knownNames());
+        ChatTraceContext traceCtx = ChatTraceContext.current();
+        if (traceCtx != null && (entities.result() != null || !check.unknown().isEmpty())) {
+            java.util.Map<String, Object> detail = new java.util.LinkedHashMap<>();
+            detail.put("listed", entities.listedNames().size());
+            detail.put("extraNames", check.extra());
+            detail.put("missingNames", check.missing().stream().limit(20).toList());
+            detail.put("unknownNames", check.unknown());
+            String summary = check.clean() ? "回答里的名称都在资料里"
+                    : String.join(" · ", java.util.stream.Stream.of(
+                            check.unknown().isEmpty() ? null : "资料里没有：" + String.join("、", check.unknown()),
+                            check.extra().isEmpty() ? null : "名单外：" + String.join("、", check.extra()),
+                            check.missing().isEmpty() ? null : "漏了 " + check.missing().size() + " 个")
+                    .filter(java.util.Objects::nonNull).toList());
+            traceCtx.recordInstantStep("CHECK", "答案核对", check.clean() ? "ok" : "skipped", summary, detail);
+        }
+        if (!check.unknown().isEmpty()) {
+            log.info("答案核对：回答里有资料中没有的名称 {}", check.unknown());
+        }
+        return check;
     }
 
     /** 绑了知识库、检索也正常，但没有相关资料时放进提示词：不让模型编造店名、型号这类只有资料里才有的信息 */

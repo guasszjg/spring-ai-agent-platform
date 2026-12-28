@@ -909,6 +909,20 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
         double[] weights = "hybrid_search".equals(searchMethod)
                 ? fusionWeights(request.vectorWeight(), request.keywordWeight())
                 : new double[]{1.0, 1.0};
+        String weightMode = null;
+        if ("hybrid_search".equals(searchMethod) && isDefaultWeights(request.vectorWeight(), request.keywordWeight())) {
+            boolean nameHit = false;
+            try {
+                nameHit = nameHint != null && nameHint.test(kbId, request.query());
+            } catch (RuntimeException ignored) {
+                // 名称表不可用时按问题本身判断
+            }
+            weightMode = weightMode(request.query(), nameHit);
+            double[] auto = autoWeights(weightMode);
+            if (auto != null) {
+                weights = auto;
+            }
+        }
 
         // P4: 多模态查询支持 (以文搜图、以图搜图)；一次获取生效模型配置，避免重复查库
         boolean isImageQuery = "IMAGE".equalsIgnoreCase(request.queryType())
@@ -1077,14 +1091,34 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
                     vectorScore, keywordScore, null, matchedBy));
         }
 
+        List<String> retryTerms = List.of();
+        int retryHits = 0;
+        if (candidates.isEmpty() && "hybrid_search".equals(searchMethod) && bm25Index != null && !isImageQuery) {
+            try {
+                retryTerms = bm25Index.coreTerms(kbId, effectiveQuery);
+                if (!retryTerms.isEmpty()) {
+                    List<Bm25KeywordIndex.Hit> again = bm25Index.searchAll(kbId, retryTerms, Math.max(10, topK * 3));
+                    Map<String, Double> scoreById = new HashMap<>();
+                    for (Bm25KeywordIndex.Hit h : again) {
+                        scoreById.put(h.id(), h.score());
+                    }
+                    for (KnowledgeDocumentChunk chunk : loadInOrder(again.stream().map(Bm25KeywordIndex.Hit::id).toList())) {
+                        double ks = scoreById.getOrDefault(chunk.getId(), 0.0);
+                        candidates.add(new ScoredChunk(chunk, ks * 0.5, vectorScoreById.getOrDefault(chunk.getId(), 0.0),
+                                ks, null, "RETRY"));
+                        retryHits++;
+                    }
+                }
+            } catch (RuntimeException e) {
+                log.warn("二次检索失败 kbId={}: {}", kbId, e.getMessage());
+            }
+        }
+
         if (searchStepId != null) {
             traceCtx.finishStep(searchStepId,
                     String.format("向量 %d 条 / 关键词 %d 条 → 候选 %d 条", vectorIds.size(), keywordIds.size(), candidates.size()),
-                    Map.of("engine", usedPg ? "PostgreSQL+BM25" : "内存扫描",
-                            "vectorHits", vectorIds.size(),
-                            "keywordHits", keywordIds.size(),
-                            "keywordDroppedByCoverage", keywordDroppedByCoverage,
-                            "candidates", candidates.size()));
+                    searchDetail(usedPg, vectorIds.size(), keywordIds.size(), keywordDroppedByCoverage, candidates.size(),
+                            weights, weightMode, retryTerms, retryHits, kbId, effectiveQuery));
         }
 
         // 排序调用 Rerank 模型；失败时保留融合排序，这次结果也不写缓存，避免降级的排序被复用
@@ -1446,6 +1480,50 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
     }
 
     /** 权重换算成总和为 2：语义和关键词各占 50% 时与未加权的 RRF 得分相同 */
+    /** v2.3.0：问题里是否出现了结构化条目的名称（由结构化条目服务注入；为空时不判断） */
+    private java.util.function.BiPredicate<String, String> nameHint;
+
+    public void setNameHint(java.util.function.BiPredicate<String, String> nameHint) {
+        this.nameHint = nameHint;
+    }
+
+    static final String WEIGHT_NAME = "NAME";
+    static final String WEIGHT_HOWTO = "HOWTO";
+    private static final java.util.regex.Pattern CODE_LIKE = java.util.regex.Pattern.compile(
+            "[A-Za-z]{1,10}[-_ ]?\\d{2,}|[A-Za-z]+\\d+(?:\\.\\d+)+|\\d{4,}|[A-Z]{2,}[0-9A-Z\\-]*");
+    private static final java.util.regex.Pattern HOWTO = java.util.regex.Pattern.compile("怎么|如何|怎样|步骤|操作|设置|方法|流程|为什么|原因");
+
+    static boolean isDefaultWeights(Double vectorWeight, Double keywordWeight) {
+        return (vectorWeight == null || Math.abs(vectorWeight - 0.5) < 1e-6) && (keywordWeight == null || Math.abs(keywordWeight - 0.5) < 1e-6);
+    }
+
+    /**
+     * 自动权重（知识库保持默认 5:5 时才用，手动调过就按手动的）：问店名、品牌、型号、编号时偏关键词 3:7，
+     * 问怎么操作、为什么时偏语义 6:4，其他保持 5:5。数值先按经验定，后续用评测集校准。
+     */
+    static String weightMode(String query, boolean nameHit) {
+        if (query == null) {
+            return null;
+        }
+        if (nameHit || CODE_LIKE.matcher(query).find()) {
+            return WEIGHT_NAME;
+        }
+        if (HOWTO.matcher(query).find() && query.strip().length() >= 6) {
+            return WEIGHT_HOWTO;
+        }
+        return null;
+    }
+
+    static double[] autoWeights(String mode) {
+        if (WEIGHT_NAME.equals(mode)) {
+            return new double[]{0.3, 0.7};
+        }
+        if (WEIGHT_HOWTO.equals(mode)) {
+            return new double[]{0.6, 0.4};
+        }
+        return null;
+    }
+
     private static double[] fusionWeights(Double vectorWeight, Double keywordWeight) {
         double vector = vectorWeight != null ? Math.max(0, vectorWeight) : 0.5;
         double keyword = keywordWeight != null ? Math.max(0, keywordWeight) : 0.5;
@@ -1461,6 +1539,44 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
             return keywordIds;
         }
         return RrfFusion.fuse(vectorIds, keywordIds, RrfFusion.DEFAULT_K, weights[0], weights[1]);
+    }
+
+    /** 检索诊断（调用链「向量与全文召回」）：两路条数、覆盖度过滤、权重和原因、二次检索、长词拆分 */
+    private Map<String, Object> searchDetail(boolean usedPg, int vectorHits, int keywordHits, int dropped, int candidates,
+                                             double[] weights, String weightMode, List<String> retryTerms, int retryHits,
+                                             String kbId, String query) {
+        Map<String, Object> d = new LinkedHashMap<>();
+        d.put("engine", usedPg ? "PostgreSQL+BM25" : "内存扫描");
+        d.put("vectorHits", vectorHits);
+        d.put("keywordHits", keywordHits);
+        d.put("keywordDroppedByCoverage", dropped);
+        d.put("candidates", candidates);
+        d.put("fusionWeights", String.format("%.1f : %.1f", weights[0], weights[1]));
+        if (weightMode != null) {
+            d.put("weightMode", WEIGHT_NAME.equals(weightMode) ? "问名称或型号，偏关键词" : "问操作方法，偏语义");
+        }
+        if (!retryTerms.isEmpty()) {
+            d.put("retryTerms", retryTerms);
+            d.put("retryHits", retryHits);
+        }
+        if (bm25Index != null) {
+            try {
+                Map<String, List<String>> exp = bm25Index.expansions(kbId, query);
+                d.put("queryTokens", new ArrayList<>(exp.keySet()));
+                Map<String, List<String>> split = new LinkedHashMap<>();
+                exp.forEach((k, v) -> {
+                    if (!v.isEmpty()) {
+                        split.put(k, v);
+                    }
+                });
+                if (!split.isEmpty()) {
+                    d.put("subTerms", split);
+                }
+            } catch (RuntimeException ignored) {
+                // 诊断信息取不到不影响检索
+            }
+        }
+        return d;
     }
 
     private List<KnowledgeDocumentChunk> loadInOrder(List<String> ids) {

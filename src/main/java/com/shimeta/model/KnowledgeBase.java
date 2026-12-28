@@ -177,6 +177,13 @@ public class KnowledgeBase {
     @Column(name = "figure_vlm_review", nullable = false)
     private Boolean figureVlmReview = false;
 
+    /** v2.3.0：回答「有哪些」「多少家」时用结构化条目整理名单（V87，默认开，有条目才起作用） */
+    @Column(name = "entity_answer", nullable = false)
+    private Boolean entityAnswer = true;
+
+    public Boolean getEntityAnswer() { return entityAnswer; }
+    public void setEntityAnswer(Boolean entityAnswer) { this.entityAnswer = entityAnswer; }
+
     /** M4 以图检索（V85，默认关）：用图片向量按画面内容找图；门槛为空用默认值 */
     @Column(name = "figure_vector_search", nullable = false)
     private Boolean figureVectorSearch = false;

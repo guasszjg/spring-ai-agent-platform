@@ -114,6 +114,41 @@ public class Bm25KeywordIndex {
         return index.search(ChineseTokenizer.tokenize(query), limit);
     }
 
+    /**
+     * 二次检索用的核心词（v2.3.0 第三批）：问题里在资料中出现、又不是到处都有（出现在不到 10% 的切片里）的词，按稀有程度取前 2 个。
+     * 问题里有资料中完全没有、也拆不出子词的词时返回空：问的东西可能不在库里，不换个词硬找。
+     */
+    public List<String> coreTerms(String knowledgeBaseId, String query) {
+        if (!enabled || knowledgeBaseId == null || query == null || query.isBlank()) {
+            return List.of();
+        }
+        Index index = currentIndex(knowledgeBaseId);
+        return index == null ? List.of() : index.coreTerms(ChineseTokenizer.tokenize(query));
+    }
+
+    /** 同时含有这些词的切片（二次检索），按 BM25 分数排序，最高分归一为 1 */
+    public List<Hit> searchAll(String knowledgeBaseId, List<String> terms, int limit) {
+        if (!enabled || knowledgeBaseId == null || terms == null || terms.isEmpty() || limit <= 0) {
+            return List.of();
+        }
+        Index index = currentIndex(knowledgeBaseId);
+        return index == null ? List.of() : index.searchAll(terms, limit);
+    }
+
+    /** 检索诊断：问题分出的词，以及长词拆出的子词（只列有拆分的） */
+    public Map<String, List<String>> expansions(String knowledgeBaseId, String query) {
+        Map<String, List<String>> out = new java.util.LinkedHashMap<>();
+        if (!enabled || knowledgeBaseId == null || query == null || query.isBlank()) {
+            return out;
+        }
+        Index index = currentIndex(knowledgeBaseId);
+        for (String t : new LinkedHashSet<>(ChineseTokenizer.tokenize(query))) {
+            List<String> subs = index == null ? List.of() : index.subTerms(t);
+            out.put(t, subs);
+        }
+        return out;
+    }
+
     private Index currentIndex(String kbId) {
         KnowledgeDocumentChunkRepository.ChunkFingerprint fp = chunkRepository.fingerprintByKnowledgeBaseId(kbId);
         String fingerprint = fp == null ? "0" : fp.getCount() + "|" + fp.getTotalLength() + "|" + fp.getMinId() + "|" + fp.getMaxId();
@@ -215,6 +250,78 @@ public class Bm25KeywordIndex {
                 }
             }
             return out;
+        }
+
+        static final double CORE_MAX_DF_RATIO = 0.1;
+        /** 资料里没有也无所谓的口语词：不能据此判断「问的东西不在库里」 */
+        static final java.util.Set<String> FILLERS = java.util.Set.of("我想", "我要", "想去", "请问", "找个", "一个", "想要", "想找", "一下", "帮我", "告诉",
+                "知道", "可以", "能不能", "有没有", "哪里", "哪儿", "附近", "推荐", "一些", "东西", "什么", "怎么", "现在", "今天",
+                "我们", "你们", "他们", "这个", "那个", "一起", "好吃", "好玩", "适合");
+
+        List<String> coreTerms(List<String> queryTokens) {
+            int n = ids.size();
+            if (n == 0) {
+                return List.of();
+            }
+            Map<String, Integer> df = new java.util.LinkedHashMap<>();
+            for (String t : new LinkedHashSet<>(queryTokens)) {
+                int[][] full = postings.get(t);
+                if (full != null) {
+                    df.put(t, full.length);
+                    continue;
+                }
+                List<String> subs = subTerms(t);
+                if (subs.isEmpty()) {
+                    if (t.length() >= 2 && (hasCjk(t) || t.length() >= 3) && !FILLERS.contains(t)) {
+                        return List.of();
+                    }
+                    continue;
+                }
+                for (String sub : subs) {
+                    df.put(sub, postings.get(sub).length);
+                }
+            }
+            return df.entrySet().stream()
+                    .filter(e -> e.getValue() < Math.max(1, n * CORE_MAX_DF_RATIO))
+                    .sorted(Map.Entry.comparingByValue())
+                    .limit(2)
+                    .map(Map.Entry::getKey)
+                    .toList();
+        }
+
+        List<Hit> searchAll(List<String> terms, int limit) {
+            int n = ids.size();
+            double[] scores = new double[n];
+            int[] matched = new int[n];
+            int wanted = 0;
+            for (String term : new LinkedHashSet<>(terms)) {
+                int[][] list = postings.get(term);
+                if (list == null) {
+                    return List.of();
+                }
+                wanted++;
+                java.util.Set<Integer> docs = new java.util.HashSet<>();
+                addScores(list, idf(list.length), 1.0, scores, docs);
+                for (int d : docs) {
+                    matched[d]++;
+                }
+            }
+            List<Integer> order = new ArrayList<>();
+            for (int i = 0; i < n; i++) {
+                if (matched[i] == wanted && scores[i] > 0) {
+                    order.add(i);
+                }
+            }
+            if (order.isEmpty()) {
+                return List.of();
+            }
+            order.sort((a, b) -> Double.compare(scores[b], scores[a]));
+            double top = scores[order.get(0)];
+            List<Hit> hits = new ArrayList<>();
+            for (int i = 0; i < order.size() && hits.size() < limit; i++) {
+                hits.add(new Hit(ids.get(order.get(i)), scores[order.get(i)] / top, 1.0));
+            }
+            return hits;
         }
 
         private static boolean hasCjk(String s) {

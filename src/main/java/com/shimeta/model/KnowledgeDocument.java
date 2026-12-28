@@ -85,6 +85,13 @@ public class KnowledgeDocument {
     @Column(name = "figure_task", length = 16)
     private String figureTask;
 
+    /** v2.3.0：上次提取结构化条目的时间；为空表示还没提取（后台会补） */
+    @Column(name = "entity_scanned_at")
+    private java.time.LocalDateTime entityScannedAt;
+
+    public java.time.LocalDateTime getEntityScannedAt() { return entityScannedAt; }
+    public void setEntityScannedAt(java.time.LocalDateTime entityScannedAt) { this.entityScannedAt = entityScannedAt; }
+
     public String getFigureTask() { return figureTask; }
     public void setFigureTask(String figureTask) { this.figureTask = figureTask; }
 

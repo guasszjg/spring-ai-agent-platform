@@ -51,4 +51,7 @@ public interface KnowledgeDocumentRepository extends JpaRepository<KnowledgeDocu
     long countByKnowledgeBaseId(String knowledgeBaseId);
 
     void deleteByKnowledgeBaseId(String knowledgeBaseId);
+
+    /** v2.3.0：已入库、还没提取过结构化条目的文档 */
+    List<com.shimeta.model.KnowledgeDocument> findByEntityScannedAtIsNullAndIndexingStatus(String indexingStatus);
 }
