@@ -186,6 +186,25 @@ class SpringAiKnowledgeBaseProviderRerankTest {
     }
 
     @Test
+    void lowCoverageBm25HitsDoNotFallBackToDatabaseKeywordMatching() {
+        com.shimeta.rag.pipeline.PgChunkSearch pg = org.mockito.Mockito.mock(com.shimeta.rag.pipeline.PgChunkSearch.class);
+        SpringAiKnowledgeBaseProvider withPg = providerWithPg(pg, List.of(new com.shimeta.rag.pipeline.PgChunkSearch.Hit("a", 1.0)));
+        com.shimeta.rag.pipeline.Bm25KeywordIndex bm25 = org.mockito.Mockito.mock(com.shimeta.rag.pipeline.Bm25KeywordIndex.class);
+        // BM25 有结果，但都只命中背景词（覆盖度 0.2）：混合检索时全部过滤
+        when(bm25.search(anyString(), anyString(), org.mockito.ArgumentMatchers.anyInt()))
+                .thenReturn(List.of(new com.shimeta.rag.pipeline.Bm25KeywordIndex.Hit("a", 1.0, 0.2)));
+        when(bm25.fusionMinScore()).thenReturn(0.6);
+        when(bm25.fusionMinCoverage()).thenReturn(0.4);
+        withPg.setBm25Index(bm25);
+
+        withPg.retrieve(KB_ID, hybridRequest("hybrid_search", 0.5, 0.5));
+
+        // 过滤掉的条目不能再经数据库关键词匹配、按词打分补位带回来
+        verify(pg, never()).keywordSearch(anyString(), anyString(), org.mockito.ArgumentMatchers.anyInt());
+        verify(chunkRepository, never()).findTextByKnowledgeBaseId(anyString());
+    }
+
+    @Test
     void hybridFillsKeywordRouteWhenDatabaseFindsNothing() {
         com.shimeta.rag.pipeline.PgChunkSearch pg = org.mockito.Mockito.mock(com.shimeta.rag.pipeline.PgChunkSearch.class);
         SpringAiKnowledgeBaseProvider withPg = providerWithPg(pg, List.of());

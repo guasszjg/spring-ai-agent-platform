@@ -977,7 +977,9 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
                     keywordIds.add(hit.id());
                     keywordScoreById.put(hit.id(), hit.score());
                 }
-            } else if (!"semantic_search".equals(searchMethod)) {
+            } else if (!"semantic_search".equals(searchMethod) && keywordDroppedByCoverage == 0) {
+                // BM25 有结果、只是全部因为只命中背景词被过滤时，不再退回数据库关键词匹配和按词打分补位：
+                // 那两种方式没有覆盖度判断，会把刚过滤掉的无关条目（如只含「商场」的）重新带回来
                 List<PgChunkSearch.Hit> kHits = pgChunkSearch.keywordSearch(kbId, effectiveQuery, recallK);
                 for (PgChunkSearch.Hit hit : kHits) {
                     keywordIds.add(hit.id());
