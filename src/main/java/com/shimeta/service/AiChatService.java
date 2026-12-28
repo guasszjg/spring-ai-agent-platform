@@ -140,6 +140,9 @@ public class AiChatService {
         String channel;
         /** 智能体选的通道不能用、已改用平台默认时的说明 */
         String routeNotice;
+        /** 调试页按需看图草稿（为空用智能体已发布的设置） */
+        Boolean visionDraft;
+        Integer visionLimitDraft;
     }
 
     /**
@@ -450,6 +453,8 @@ public class AiChatService {
         }
 
         RouteTrace trace = new RouteTrace();
+        trace.visionDraft = request.getVisionAnswerDraft();
+        trace.visionLimitDraft = request.getVisionDailyLimitDraft();
         StringBuilder streamedText = new StringBuilder();
         StreamSink trackedSink = sink == null ? null : new StreamSink() {
             @Override
@@ -1069,7 +1074,8 @@ public class AiChatService {
         }
         com.shimeta.service.figure.VisionAnswerService.Decision decision;
         try {
-            decision = visionAnswerService.decide(agent, userMessage, RETRIEVED_FIGURES.get());
+            decision = visionAnswerService.decide(agent, trace.visionDraft, trace.visionLimitDraft,
+                    userMessage, RETRIEVED_FIGURES.get());
         } catch (RuntimeException e) {
             log.warn("按需看图判断失败: {}", e.getMessage());
             return null;
@@ -1103,7 +1109,7 @@ public class AiChatService {
                 detail.put("promptTokens", r.promptTokens());
                 detail.put("completionTokens", r.completionTokens());
                 detail.put("usedToday", visionAnswerService.usedToday(agent.getId()));
-                detail.put("dailyLimit", com.shimeta.service.figure.VisionAnswerService.dailyLimit(agent));
+                detail.put("dailyLimit", com.shimeta.service.figure.VisionAnswerService.dailyLimit(agent, trace.visionLimitDraft));
                 traceCtx.finishStep(stepId, "已看图回答（" + r.model() + "）", detail);
             }
             if (sink != null && !sink.cancelled()) {

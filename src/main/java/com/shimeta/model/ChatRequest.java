@@ -231,6 +231,25 @@ public class ChatRequest {
     private List<PromptVariable> promptVariablesDraft;
     private Integer memoryTurnsDraft;
     private Boolean memoryCompressionDraft;
+    /** 按需看图（M3）草稿：开关和每天最多看图次数 */
+    private Boolean visionAnswerDraft;
+    private Integer visionDailyLimitDraft;
+
+    public Boolean getVisionAnswerDraft() {
+        return visionAnswerDraft;
+    }
+
+    public void setVisionAnswerDraft(Boolean visionAnswerDraft) {
+        this.visionAnswerDraft = visionAnswerDraft;
+    }
+
+    public Integer getVisionDailyLimitDraft() {
+        return visionDailyLimitDraft;
+    }
+
+    public void setVisionDailyLimitDraft(Integer visionDailyLimitDraft) {
+        this.visionDailyLimitDraft = visionDailyLimitDraft;
+    }
 
     public List<String> getKnowledgeBaseIdsDraft() {
         return knowledgeBaseIdsDraft;

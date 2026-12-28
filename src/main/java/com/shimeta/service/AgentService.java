@@ -312,6 +312,13 @@ public class AgentService {
         if (agentUpdate.getFaqDirectMissReply() != null) {
             existing.setFaqDirectMissReply(normalizeFaqMissReply(agentUpdate.getFaqDirectMissReply()));
         }
+        // 按需看图（M3）：调试页草稿随「发布上线」写入
+        if (agentUpdate.getVisionAnswer() != null) {
+            existing.setVisionAnswer(Boolean.TRUE.equals(agentUpdate.getVisionAnswer()));
+        }
+        if (agentUpdate.getVisionDailyLimit() != null) {
+            existing.setVisionDailyLimit(Math.max(1, Math.min(100000, agentUpdate.getVisionDailyLimit())));
+        }
         if (agentUpdate.getTags() != null) {
             existing.getTags().clear();
             existing.getTags().addAll(agentUpdate.getTags());
@@ -456,6 +463,8 @@ public class AgentService {
         clone.setFaqDirectSkipOnPrompt(Boolean.TRUE.equals(source.getFaqDirectSkipOnPrompt()));
         clone.setFaqDirectMissMode(Agent.normalizeFaqMissMode(source.getFaqDirectMissMode()));
         clone.setFaqDirectMissReply(source.getFaqDirectMissReply());
+        clone.setVisionAnswer(Boolean.TRUE.equals(source.getVisionAnswer()));
+        clone.setVisionDailyLimit(source.getVisionDailyLimit());
         clone.setThinkingMode(Agent.normalizeThinkingMode(source.getThinkingMode()));
         clone.setKnowledgeMode(Agent.normalizeKnowledgeMode(source.getKnowledgeMode()));
         clone.setPrimaryProviderId(source.getPrimaryProviderId());

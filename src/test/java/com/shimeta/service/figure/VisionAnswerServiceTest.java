@@ -82,6 +82,20 @@ class VisionAnswerServiceTest {
     }
 
     @Test
+    void debugDraftOverridesPublishedSetting() {
+        route("http://127.0.0.1:8002/v1");
+        // 已发布是关，调试页草稿打开：本页调试会看图
+        assertTrue(service.decide(agent(false, null), true, null, "电源键在哪", List.of(figure())).use());
+        // 已发布是开，草稿关掉：不看图
+        assertNull(service.decide(agent(true, null), false, null, "电源键在哪", List.of(figure())));
+        // 草稿里的次数优先
+        Agent a = agent(true, 100);
+        service.addUsage(a.getId(), 3);
+        assertFalse(service.decide(a, null, 3, "电源键在哪", List.of(figure())).use());
+        assertEquals(3, VisionAnswerService.dailyLimit(a, 3));
+    }
+
+    @Test
     void respectsDailyLimit() {
         route("http://127.0.0.1:8002/v1");
         Agent a = agent(true, 2);

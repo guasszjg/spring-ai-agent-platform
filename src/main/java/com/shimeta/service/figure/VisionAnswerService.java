@@ -84,7 +84,12 @@ public class VisionAnswerService {
     }
 
     public static int dailyLimit(Agent agent) {
-        Integer n = agent.getVisionDailyLimit();
+        return dailyLimit(agent, null);
+    }
+
+    /** limitDraft：调试页草稿里的次数，为空用智能体已发布的 */
+    public static int dailyLimit(Agent agent, Integer limitDraft) {
+        Integer n = limitDraft != null ? limitDraft : agent.getVisionDailyLimit();
         return n == null || n < 1 ? DEFAULT_DAILY_LIMIT : n;
     }
 
@@ -96,9 +101,17 @@ public class VisionAnswerService {
 
     /** 判断这一轮要不要看图；不看时 reason 说明原因（智能体没开时返回 null，不记链路） */
     public Decision decide(Agent agent, String question, List<ChatAttachment> figures) {
-        if (agent == null || !Boolean.TRUE.equals(agent.getVisionAnswer())) {
+        return decide(agent, null, null, question, figures);
+    }
+
+    /** enabledDraft / limitDraft：调试页草稿（未发布），为空时用智能体已发布的设置 */
+    public Decision decide(Agent agent, Boolean enabledDraft, Integer limitDraft, String question,
+                           List<ChatAttachment> figures) {
+        boolean enabled = agent != null && (enabledDraft != null ? enabledDraft : Boolean.TRUE.equals(agent.getVisionAnswer()));
+        if (!enabled) {
             return null;
         }
+        int limit = dailyLimit(agent, limitDraft);
         ChatAttachment figure = figures == null ? null : figures.stream()
                 .filter(f -> ChatAttachment.KNOWLEDGE_FIGURE.equals(f.type()) && f.figureId() != null)
                 .findFirst().orElse(null);
@@ -108,8 +121,8 @@ public class VisionAnswerService {
         if (!needsImage(question)) {
             return Decision.skip("问题不像要看图才答得出");
         }
-        if (usedToday(agent.getId()) >= dailyLimit(agent)) {
-            return Decision.skip("今天看图次数已满（" + dailyLimit(agent) + " 次），只用文字回答");
+        if (usedToday(agent.getId()) >= limit) {
+            return Decision.skip("今天看图次数已满（" + limit + " 次），只用文字回答");
         }
         LlmGatewayService.VisionRoute route;
         try {
