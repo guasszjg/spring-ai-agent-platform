@@ -91,7 +91,11 @@ public class KnowledgeBaseService {
             "markdown", "pdf", "vtt", "properties", "csv", "html", "htm", "xlsx", "xls", "mdx", "docx", "txt", "md", "pptx", "zip"
     );
 
+    /** Dify 知识库单个文件上限（Dify 自己的默认限制） */
     private static final long MAX_FILE_SIZE_BYTES = 15L * 1024 * 1024; // 15MB
+    /** 自研知识库单个文件上限，app.knowledge.max-file-mb（默认 50） */
+    @org.springframework.beans.factory.annotation.Value("${app.knowledge.max-file-mb:50}")
+    private long springAiMaxFileMb = 50;
     private static final int MAX_BATCH_COUNT = 5;
     public static final int MAX_FAQ_IMAGES = 9;
     public static final int MAX_FAQ_VIDEOS = 3;
@@ -2664,9 +2668,12 @@ public class KnowledgeBaseService {
         if (file.isEmpty()) {
             throw new IllegalArgumentException("文件「" + file.getOriginalFilename() + "」内容为空");
         }
-        if (file.getSize() > MAX_FILE_SIZE_BYTES) {
+        boolean springAi = kb == null || "SPRING_AI".equalsIgnoreCase(kb.getProvider());
+        long limit = springAi ? Math.max(1, springAiMaxFileMb) * 1024 * 1024 : MAX_FILE_SIZE_BYTES;
+        if (file.getSize() > limit) {
             double mb = Math.round((file.getSize() / (1024.0 * 1024.0)) * 100.0) / 100.0;
-            throw new IllegalArgumentException("文件「" + file.getOriginalFilename() + "」大小为 " + mb + "MB，超过 15 MB 限制");
+            throw new IllegalArgumentException("文件「" + file.getOriginalFilename() + "」大小为 " + mb + "MB，超过 "
+                    + (limit >> 20) + " MB 限制" + (springAi ? "" : "（Dify 知识库）"));
         }
         String ext = getFileExtension(file.getOriginalFilename()).toLowerCase();
         if (!ALLOWED_EXTENSIONS.contains(ext)) {

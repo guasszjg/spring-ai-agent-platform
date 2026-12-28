@@ -301,11 +301,21 @@ public final class FigureExtractor {
                 String title = slideTitle(slide);
                 // 图注 =「【第 N 页】 标题」：正文里每页都以它开头，图片按它关联到本页，标题相同的几页不会串
                 String caption = slideMarker(index + 1) + (title.isEmpty() ? "" : " " + title);
-                List<byte[]> pics = new ArrayList<>();
+                List<Object[]> pics = new ArrayList<>();
                 collectPictures(slide.getShapes(), pics);
-                for (byte[] data : pics) {
+                for (Object[] pic : pics) {
+                    byte[] data = (byte[]) pic[0];
+                    String alt = (String) pic[1];
                     slidesBySha.computeIfAbsent(sha256(data), k -> new java.util.HashSet<>()).add(index);
-                    raws.add(new Raw(data, index, title.isEmpty() ? null : title, caption, 1));
+                    // 图片写了替代文字时接在页标记后面当图注，比只用幻灯片标题更具体
+                    raws.add(new Raw(data, index, title.isEmpty() ? null : title, alt == null ? caption : caption + PPTX_CAPTION_SEP + alt, 1));
+                }
+                // 有图表或 SmartArt 的页：整页渲染成一张图（图表本身取不出来）
+                if (PptxExtras.hasGraphic(slide)) {
+                    byte[] shot = PptxExtras.snapshot(show, slide);
+                    if (shot != null) {
+                        raws.add(new Raw(shot, index, title.isEmpty() ? null : title, caption + PPTX_CAPTION_SEP + "整页截图", 1));
+                    }
                 }
                 index++;
             }
@@ -316,6 +326,14 @@ public final class FigureExtractor {
     }
 
     /** PPTX 正文和图注共用的页码标记 */
+    /** 图表、SmartArt 的文字，给正文用 */
+    public static String pptxGraphicText(XSLFSlide slide) {
+        return PptxExtras.graphicText(slide);
+    }
+
+    /** PPTX 图注里页标记 + 标题之后接替代文字、「整页截图」的分隔；关联时只按前半段（页标记 + 标题）找本页 */
+    public static final String PPTX_CAPTION_SEP = " · ";
+
     public static String slideMarker(int slideNo) {
         return "【第 " + slideNo + " 页】";
     }
@@ -364,12 +382,13 @@ public final class FigureExtractor {
         }
     }
 
-    private static void collectPictures(List<XSLFShape> shapes, List<byte[]> out) {
+    /** {图片内容, 替代文字（可能为空）} */
+    private static void collectPictures(List<XSLFShape> shapes, List<Object[]> out) {
         for (XSLFShape shape : shapes) {
             if (shape instanceof XSLFPictureShape pic) {
                 try {
                     if (pic.getPictureData() != null) {
-                        out.add(pic.getPictureData().getData());
+                        out.add(new Object[]{pic.getPictureData().getData(), PptxExtras.pictureAlt(pic)});
                     }
                 } catch (Exception e) {
                     log.debug("读取幻灯片图片失败: {}", e.getMessage());
@@ -388,8 +407,14 @@ public final class FigureExtractor {
             return Extraction.empty();
         }
         List<Raw> raws = new ArrayList<>();
-        for (ZipDocument.Ref ref : zip.references()) {
-            raws.add(new Raw(ref.data(), null, ref.section(), ref.caption(), 1));
+        boolean many = zip.documents().size() > 1;
+        for (ZipDocument d : zip.documents()) {
+            String title = DocumentParsingService.fileTitle(d.mainName());
+            for (ZipDocument.Ref ref : d.references()) {
+                // 多份文档时章节前加上文件名，和正文里每份文档的一级标题对应
+                String section = !many ? ref.section() : ref.section() == null ? title : title + " › " + ref.section();
+                raws.add(new Raw(ref.data(), null, section, ref.caption(), 1));
+            }
         }
         return finish(raws, Map.of(), 0, maxFigures);
     }

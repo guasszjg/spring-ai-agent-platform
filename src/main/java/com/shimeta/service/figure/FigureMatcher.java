@@ -188,6 +188,10 @@ public final class FigureMatcher {
             return out;
         }
         String cap = compact(caption);
+        // PPTX：「【第 N 页】 标题 · 替代文字」只按页标记和标题找本页
+        if (caption.startsWith("【第") && caption.contains(com.shimeta.rag.parser.FigureExtractor.PPTX_CAPTION_SEP)) {
+            cap = compact(caption.substring(0, caption.indexOf(com.shimeta.rag.parser.FigureExtractor.PPTX_CAPTION_SEP)));
+        }
         Optional<String> no = figureNumber(caption);
         List<ChunkText> byNumber = new ArrayList<>();
         for (ChunkText c : chunks) {

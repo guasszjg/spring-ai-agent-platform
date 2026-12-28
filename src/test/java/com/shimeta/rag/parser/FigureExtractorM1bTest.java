@@ -101,6 +101,67 @@ class FigureExtractorM1bTest {
         assertEquals(4, r.metadata().get("slideCount"));
     }
 
+    @Test
+    void pptxAltTextAndChartSlides() throws Exception {
+        byte[] bytes;
+        try (XMLSlideShow show = new XMLSlideShow(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            XSLFSlide s1 = show.createSlide();
+            XSLFTextBox t1 = s1.createTextBox();
+            t1.setAnchor(new Rectangle2D.Double(20, 20, 400, 40));
+            t1.setText("背面接口");
+            var pic = s1.createPicture(show.addPicture(png(300, 200, Color.BLUE), PictureData.PictureType.PNG));
+            pic.setAnchor(new Rectangle2D.Double(20, 80, 300, 200));
+            ((org.openxmlformats.schemas.presentationml.x2006.main.CTPicture) pic.getXmlObject())
+                    .getNvPicPr().getCNvPr().setDescr("HDMI 和 USB 接口位置");
+            XSLFSlide s2 = show.createSlide();
+            XSLFTextBox t2 = s2.createTextBox();
+            t2.setAnchor(new Rectangle2D.Double(20, 20, 400, 40));
+            t2.setText("销量统计");
+            org.apache.poi.xslf.usermodel.XSLFChart chart = show.createChart();
+            var bottom = chart.createCategoryAxis(org.apache.poi.xddf.usermodel.chart.AxisPosition.BOTTOM);
+            var left = chart.createValueAxis(org.apache.poi.xddf.usermodel.chart.AxisPosition.LEFT);
+            var data = chart.createData(org.apache.poi.xddf.usermodel.chart.ChartTypes.BAR, bottom, left);
+            data.addSeries(org.apache.poi.xddf.usermodel.chart.XDDFDataSourcesFactory.fromArray(new String[]{"一月", "二月"}),
+                    org.apache.poi.xddf.usermodel.chart.XDDFDataSourcesFactory.fromArray(new Double[]{10.0, 20.0}));
+            chart.plot(data);
+            chart.setTitleText("月度销量");
+            s2.addChart(chart, new Rectangle2D.Double(20, 80, 400, 300));
+            show.write(out);
+            bytes = out.toByteArray();
+        }
+        FigureExtractor.Extraction ex = FigureExtractor.extract(bytes, "deck.pptx", 50);
+        var captions = ex.figures().stream().map(FigureExtractor.ExtractedFigure::caption).toList();
+        // 替代文字接在页标记和标题后面
+        assertTrue(captions.contains("【第 1 页】 背面接口 · HDMI 和 USB 接口位置"), captions.toString());
+        // 有图表的页整页截图
+        assertTrue(captions.contains("【第 2 页】 销量统计 · 整页截图"), captions.toString());
+        // 图表里的字进正文
+        DocumentParsingService.ParseResult r = new DocumentParsingService(null).parse(bytes, "deck.pptx");
+        assertTrue(r.text().contains("图表：") && r.text().contains("月度销量"), r.text());
+        // 图注按页标记和标题关联到本页
+        var chunks = java.util.List.of(new com.shimeta.service.figure.FigureMatcher.ChunkText("c1", null, 0, "## 【第 1 页】 背面接口\n说明"),
+                new com.shimeta.service.figure.FigureMatcher.ChunkText("c2", null, 1, "## 【第 2 页】 销量统计\n图表"));
+        assertEquals(java.util.List.of("c1"), com.shimeta.service.figure.FigureMatcher.captionMatches("【第 1 页】 背面接口 · HDMI 和 USB 接口位置", chunks));
+        assertEquals(java.util.List.of("c2"), com.shimeta.service.figure.FigureMatcher.captionMatches("【第 2 页】 销量统计 · 整页截图", chunks));
+    }
+
+    @Test
+    void zipWithSeveralDocumentsKeepsAll() throws Exception {
+        byte[] bytes = zip(new LinkedHashMap<>(Map.of(
+                "安装.md", utf8("## 接线\n\n![电源接线示意图](img/a.png)\n"),
+                "维护/清洁.md", utf8("## 清洁\n\n![滤网位置](b.png)\n"),
+                "img/a.png", png(200, 120, Color.BLUE),
+                "维护/b.png", png(180, 110, Color.RED))));
+        DocumentParsingService.ParseResult r = new DocumentParsingService(null).parse(bytes, "docs.zip");
+        assertTrue(r.text().contains("# 安装") && r.text().contains("# 清洁"), r.text());
+        assertTrue(r.text().contains("电源接线示意图") && r.text().contains("滤网位置"), r.text());
+        assertFalse(r.metadata().containsKey("zipIgnoredDocuments"));
+        FigureExtractor.Extraction ex = FigureExtractor.extract(bytes, "docs.zip", 50);
+        assertEquals(2, ex.figures().size());
+        var sections = ex.figures().stream().map(FigureExtractor.ExtractedFigure::sectionTitle).toList();
+        assertTrue(sections.contains("安装 › 接线") && sections.contains("清洁 › 清洁"), sections.toString());
+    }
+
     // ---------- zip ----------
 
     @Test

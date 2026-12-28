@@ -34,6 +34,8 @@ final class ZipDocument {
     static final long MAX_TOTAL_BYTES = 150L * 1024 * 1024;
     static final long MAX_IMAGE_BYTES = 20L * 1024 * 1024;
     static final long MAX_DOC_BYTES = 10L * 1024 * 1024;
+    /** 一个包最多处理几份 md / html，超出的不处理（在上传结果里提示） */
+    static final int MAX_DOCUMENTS = 50;
 
     private static final Set<String> IMAGE_EXT = Set.of("png", "jpg", "jpeg", "gif", "webp", "bmp");
     private static final Set<String> MARKDOWN_EXT = Set.of("md", "markdown", "mdx");
@@ -62,12 +64,29 @@ final class ZipDocument {
     /** 规范化后的小写路径 → 图片内容 */
     private final Map<String, byte[]> images;
 
+    /** 包里的全部文档（按目录深浅、名字排好），第一份就是本对象表示的主文档 */
+    private final List<ZipDocument> documents;
+
     private ZipDocument(String mainName, boolean html, String mainText, int documentCount, Map<String, byte[]> images) {
+        this(mainName, html, mainText, documentCount, images, null);
+    }
+
+    private ZipDocument(String mainName, boolean html, String mainText, int documentCount, Map<String, byte[]> images,
+                        List<ZipDocument> documents) {
         this.mainName = mainName;
         this.html = html;
         this.mainText = mainText;
         this.documentCount = documentCount;
         this.images = images;
+        this.documents = documents == null ? (mainName == null ? List.of() : List.of(this)) : documents;
+    }
+
+    /**
+     * 包里的每一份文档（最多 {@link #MAX_DOCUMENTS} 份），各自按自己所在目录找图片。
+     * 只有一份时就是本对象。
+     */
+    List<ZipDocument> documents() {
+        return documents;
     }
 
     boolean hasMain() {
@@ -105,9 +124,8 @@ final class ZipDocument {
 
     private static ZipDocument read(byte[] zipBytes, Charset names) throws IOException {
         Map<String, byte[]> images = new HashMap<>();
-        String bestName = null;
-        byte[] bestBytes = null;
-        boolean bestHtml = false;
+        // 名字 → {内容, 是否 HTML}
+        Map<String, Object[]> found = new HashMap<>();
         int docs = 0;
         int entries = 0;
         long[] total = {0};
@@ -138,16 +156,24 @@ final class ZipDocument {
                     images.put(name.toLowerCase(Locale.ROOT), data);
                 } else {
                     docs++;
-                    if (bestName == null || better(name, bestName)) {
-                        bestName = name;
-                        bestBytes = data;
-                        bestHtml = isHtml;
-                    }
+                    found.put(name, new Object[]{data, isHtml});
                 }
             }
         }
-        String text = bestBytes == null ? null : DocumentParsingService.decodeBestEffort(bestBytes);
-        return new ZipDocument(bestName, bestHtml, text, docs, images);
+        List<String> docNames = new ArrayList<>(found.keySet());
+        docNames.sort((a, b) -> a.equals(b) ? 0 : better(a, b) ? -1 : 1);
+        if (docNames.isEmpty()) {
+            return new ZipDocument(null, false, null, 0, images);
+        }
+        List<ZipDocument> all = new ArrayList<>();
+        for (String n : docNames.subList(0, Math.min(MAX_DOCUMENTS, docNames.size()))) {
+            Object[] v = found.get(n);
+            all.add(new ZipDocument(n, (Boolean) v[1], DocumentParsingService.decodeBestEffort((byte[]) v[0]), docs, images));
+        }
+        ZipDocument first = all.get(0);
+        ZipDocument root = new ZipDocument(first.mainName, first.html, first.mainText, docs, images, all);
+        all.set(0, root);
+        return root;
     }
 
     /** 目录更浅的优先，同深度按名字 */

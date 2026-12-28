@@ -539,6 +539,11 @@ public class DocumentParsingService {
                 sb.append("\n\n");
                 StringBuilder body = new StringBuilder();
                 appendPptxShapes(body, slide.getShapes(), title);
+                // 图表、SmartArt 里的字（标题、系列、类目、数值、每个框的字）
+                String graphic = FigureExtractor.pptxGraphicText(slide);
+                if (!graphic.isEmpty()) {
+                    body.append(graphic).append("\n\n");
+                }
                 if (slide.getNotes() != null) {
                     StringBuilder notes = new StringBuilder();
                     appendPptxShapes(notes, slide.getNotes().getShapes(), "");
@@ -618,21 +623,38 @@ public class DocumentParsingService {
             return new ParseResult(desc, "ZIP", "ZIP_NO_DOCUMENT", false, desc.length(), 0, Map.of("unreadable", true));
         }
         Map<String, Object> extra = new LinkedHashMap<>();
-        ParseResult inner;
-        if (zip.isHtml()) {
-            inner = parseHtml(zip.htmlTextBytes());
-        } else {
-            inner = parsePlainText(zip.markdownText().getBytes(StandardCharsets.UTF_8), "md");
+        List<ZipDocument> docs = zip.documents();
+        StringBuilder text = new StringBuilder();
+        ParseResult inner = null;
+        for (ZipDocument d : docs) {
+            ParseResult r = d.isHtml() ? parseHtml(d.htmlTextBytes())
+                    : parsePlainText(d.markdownText().getBytes(StandardCharsets.UTF_8), "md");
+            if (inner == null) {
+                inner = r;
+            }
+            if (docs.size() > 1) {
+                // 多份文档按顺序拼在一起，每份前面用文件名做一级标题，章节和来源不串
+                text.append(text.isEmpty() ? "" : "\n\n").append("# ").append(fileTitle(d.mainName())).append("\n\n");
+            }
+            text.append(r.text() == null ? "" : r.text().strip());
         }
         extra.putAll(inner.metadata());
         extra.put("zipMainDocument", zip.mainName());
+        extra.put("zipDocuments", docs.stream().map(ZipDocument::mainName).toList());
         extra.put("zipImageCount", zip.imageCount());
-        if (zip.documentCount() > 1) {
-            // 一个包只处理一份文档：其余的在上传结果里提示
-            extra.put("zipIgnoredDocuments", zip.documentCount() - 1);
+        if (zip.documentCount() > docs.size()) {
+            // 超过上限的文档没处理：在上传结果里提示
+            extra.put("zipIgnoredDocuments", zip.documentCount() - docs.size());
         }
-        return ParseResult.ofText(inner.text(), inner.format(), inner.parserType(), extra);
+        return ParseResult.ofText(text.toString(), inner.format(), inner.parserType(), extra);
     }
+    /** zip 里文档的标题：去掉目录和扩展名 */
+    static String fileTitle(String name) {
+        String n = name == null ? "" : name.substring(name.lastIndexOf('/') + 1);
+        int dot = n.lastIndexOf('.');
+        return dot > 0 ? n.substring(0, dot) : n;
+    }
+
     private static final Set<String> HTML_BLOCK_TAGS = Set.of(
             "p", "div", "section", "article", "main", "header", "footer", "aside", "nav", "ul", "ol", "li", "dl", "dt", "dd",
             "table", "thead", "tbody", "tfoot", "tr", "pre", "blockquote", "figure", "figcaption", "form", "fieldset",
