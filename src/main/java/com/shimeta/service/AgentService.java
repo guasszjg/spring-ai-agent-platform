@@ -215,6 +215,7 @@ public class AgentService {
         agent.setMemoryCompression(Boolean.TRUE.equals(agent.getMemoryCompression()));
         // 新建一律关闭，只能在「访问入口 → API」里单独打开
         agent.setApiPromptOverride(false);
+        agent.setVisionAnswer(false);
         agent.setFaqDirectAnswer(Boolean.TRUE.equals(agent.getFaqDirectAnswer()));
         agent.setFaqDirectSkipOnPrompt(Boolean.TRUE.equals(agent.getFaqDirectSkipOnPrompt()));
         agent.setFaqDirectMissMode(Agent.normalizeFaqMissMode(agent.getFaqDirectMissMode()));
@@ -405,6 +406,23 @@ public class AgentService {
             throw new IllegalStateException("权限不足：只有智能体的管理者可以修改接口提示词覆盖设置");
         }
         existing.setApiPromptOverride(enabled);
+        return agentRepository.save(existing);
+    }
+
+    /** 按需看图（M3）开关和每日上限：只有智能体的管理者能改 */
+    public Agent updateVisionAnswer(String id, boolean enabled, Integer dailyLimit, CurrentActor actor) {
+        Agent existing = agentRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("智能体不存在: " + id));
+        if (!resourceAuthService.canManageAgent(actor, existing)) {
+            throw new IllegalStateException("权限不足：只有智能体的管理者可以修改按需看图");
+        }
+        if (dailyLimit != null && (dailyLimit < 1 || dailyLimit > 100000)) {
+            throw new IllegalArgumentException("每天最多看图次数在 1～100000 之间");
+        }
+        existing.setVisionAnswer(enabled);
+        if (dailyLimit != null) {
+            existing.setVisionDailyLimit(dailyLimit);
+        }
         return agentRepository.save(existing);
     }
 

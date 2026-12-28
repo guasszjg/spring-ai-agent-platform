@@ -58,6 +58,12 @@ public class Agent {
     /** 是否允许开放接口在对话请求里用 system_prompt 覆盖本智能体的提示词，默认关闭；只能通过专用接口修改 */
     @Column(name = "api_prompt_override")
     private Boolean apiPromptOverride;
+    /** 按需看图（M3，V84）：要看图才答得出的问题，把资料里的原图交给图片理解模型回答；默认关，只能通过专用接口改 */
+    @Column(name = "vision_answer")
+    private Boolean visionAnswer;
+    /** 按需看图每天最多几次（超过后只用文字回答），默认 200 */
+    @Column(name = "vision_daily_limit")
+    private Integer visionDailyLimit;
     /** FAQ 优先直答：问题与知识库 FAQ 匹配得足够准时直接返回 FAQ 标准答案，不调用模型；默认关闭，null 表示更新请求未修改 */
     @Column(name = "faq_direct_answer")
     private Boolean faqDirectAnswer;
@@ -324,6 +330,11 @@ public class Agent {
     public void setApiPromptOverride(Boolean apiPromptOverride) {
         this.apiPromptOverride = apiPromptOverride;
     }
+    public Boolean getVisionAnswer() { return visionAnswer; }
+    public void setVisionAnswer(Boolean visionAnswer) { this.visionAnswer = visionAnswer; }
+    public Integer getVisionDailyLimit() { return visionDailyLimit; }
+    public void setVisionDailyLimit(Integer visionDailyLimit) { this.visionDailyLimit = visionDailyLimit; }
+
     public boolean isApiPromptOverrideEnabled() {
         return Boolean.TRUE.equals(apiPromptOverride);
     }
@@ -536,6 +547,9 @@ public class Agent {
         }
         if (apiPromptOverride == null) {
             apiPromptOverride = false;
+        }
+        if (visionAnswer == null) {
+            visionAnswer = false;
         }
         if (faqDirectAnswer == null) {
             faqDirectAnswer = false;

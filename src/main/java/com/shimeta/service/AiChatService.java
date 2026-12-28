@@ -51,6 +51,14 @@ public class AiChatService {
     private final KnowledgeBaseService knowledgeBaseService;
     private final ResourceAuthorizationService resourceAuthorizationService;
 
+    /** 按需看图（M3）；测试里手工构造本类时为空，不看图 */
+    private com.shimeta.service.figure.VisionAnswerService visionAnswerService;
+
+    @Autowired(required = false)
+    public void setVisionAnswerService(com.shimeta.service.figure.VisionAnswerService visionAnswerService) {
+        this.visionAnswerService = visionAnswerService;
+    }
+
     public AiChatService(AgentService agentService,
                          AgentConversationService conversationService,
                          LlmGatewayService gatewayService,
@@ -1013,6 +1021,13 @@ public class AiChatService {
             trace.estimatedPromptTokens = messages.stream()
                     .mapToInt(m -> estimateTokens(String.valueOf(m.get("content"))))
                     .sum() + estimateTokens(toolsJson(primaryToolDefs));
+            if (retrieveFirst) {
+                OpenAiCompatibleClient.ChatResult viaVision = tryVisionAnswer(agent, userMessage, layout,
+                        callGeneration, route.timeoutMs(), routedModel, sink, trace);
+                if (viaVision != null) {
+                    return viaVision;
+                }
+            }
             OpenAiCompatibleClient.ChatResult result = callProvider(route.primary(), route.primaryKey(),
                     requestedModel, callGeneration, route.timeoutMs(), route.maxRetries(), messages, primaryToolDefs,
                     routedModel, sink, trace);
@@ -1040,6 +1055,70 @@ public class AiChatService {
             }
             return null;
         }).orElse(null);
+    }
+
+    /**
+     * 按需看图（M3）：智能体开了开关、检索到配图、问题要看图才答得出、今天还有次数时，把原图和这一轮的提示词交给图片理解模型回答。
+     * 不满足或失败返回 null，照常用文字模型；链路里记一步「按需看图」说明用没用、为什么。
+     */
+    private OpenAiCompatibleClient.ChatResult tryVisionAnswer(Agent agent, String userMessage, PromptLayout layout,
+                                                              ChatGeneration generation, int timeoutMs,
+                                                              String[] routedModel, StreamSink sink, RouteTrace trace) {
+        if (visionAnswerService == null) {
+            return null;
+        }
+        com.shimeta.service.figure.VisionAnswerService.Decision decision;
+        try {
+            decision = visionAnswerService.decide(agent, userMessage, RETRIEVED_FIGURES.get());
+        } catch (RuntimeException e) {
+            log.warn("按需看图判断失败: {}", e.getMessage());
+            return null;
+        }
+        if (decision == null) {
+            return null;
+        }
+        ChatTraceContext traceCtx = ChatTraceContext.current();
+        if (!decision.use()) {
+            if (traceCtx != null) {
+                traceCtx.recordInstantStep("VISION", "按需看图", "skipped", "没有看图：" + decision.reason(),
+                        java.util.Map.of("reason", decision.reason()));
+            }
+            return null;
+        }
+        java.util.Map<String, Object> detail = new java.util.LinkedHashMap<>();
+        detail.put("figureId", decision.figure().figureId());
+        if (decision.figure().caption() != null) {
+            detail.put("caption", decision.figure().caption());
+        }
+        detail.put("visionModel", decision.route().provider().getName() + " / " + decision.route().model());
+        String stepId = traceCtx == null ? null : traceCtx.startStep("VISION", "按需看图", "把原图交给图片理解模型", detail);
+        try {
+            String prompt = layout.system() + "\n\n" + layout.user();
+            int maxTokens = generation != null && generation.getMaxTokens() != null ? generation.getMaxTokens() : 1024;
+            var r = visionAnswerService.answer(agent, decision, prompt, maxTokens, Math.max(timeoutMs, 90000));
+            routedModel[0] = r.model();
+            trace.channel = r.providerName();
+            if (traceCtx != null) {
+                traceCtx.setRouteMeta(r.providerName(), r.model(), null, trace.routeNotice);
+                detail.put("promptTokens", r.promptTokens());
+                detail.put("completionTokens", r.completionTokens());
+                detail.put("usedToday", visionAnswerService.usedToday(agent.getId()));
+                detail.put("dailyLimit", com.shimeta.service.figure.VisionAnswerService.dailyLimit(agent));
+                traceCtx.finishStep(stepId, "已看图回答（" + r.model() + "）", detail);
+            }
+            if (sink != null && !sink.cancelled()) {
+                sink.onDelta(r.content());
+            }
+            return new OpenAiCompatibleClient.ChatResult(r.content(), r.promptTokens(), r.completionTokens(),
+                    r.promptTokens() + r.completionTokens(), null);
+        } catch (RuntimeException e) {
+            log.warn("按需看图失败，改用文字回答: {}", e.getMessage());
+            if (traceCtx != null) {
+                detail.put("error", String.valueOf(e.getMessage()));
+                traceCtx.failStep(stepId, "看图失败，改用文字回答：" + e.getMessage(), detail);
+            }
+            return null;
+        }
     }
 
     /** 知识库内容外面的说明文字和每条资料的序号、来源，检索预算里不包含这部分 */

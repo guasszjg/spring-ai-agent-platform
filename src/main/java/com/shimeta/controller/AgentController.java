@@ -159,6 +159,25 @@ public class AgentController {
         }
     }
 
+    /** 按需看图（M3）：{"enabled": true, "daily_limit": 200} */
+    @PatchMapping("/{id}/vision-answer")
+    public ResponseEntity<ApiResponse<Agent>> updateVisionAnswer(@PathVariable String id,
+                                                                 @RequestBody java.util.Map<String, Object> body) {
+        Object enabled = body == null ? null : body.get("enabled");
+        if (!(enabled instanceof Boolean flag)) {
+            return ResponseEntity.badRequest().body(ApiResponse.error("enabled 必须是 true 或 false"));
+        }
+        Object limit = body.get("daily_limit") != null ? body.get("daily_limit") : body.get("dailyLimit");
+        try {
+            Agent updated = agentService.updateVisionAnswer(id, flag, limit instanceof Number n ? n.intValue() : null, CurrentActor.get());
+            return ResponseEntity.ok(ApiResponse.ok(flag ? "已开启按需看图" : "已关闭按需看图", updated));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(e.getMessage()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
+        }
+    }
+
     @PostMapping("/{id}/regenerate-api-key")
     public ResponseEntity<ApiResponse<java.util.Map<String, Object>>> regenerateApiKey(@PathVariable String id) {
         return agentService.getById(id).map(agent -> {
