@@ -452,6 +452,63 @@ public class KnowledgeImageItemService {
         return view(saved, doc);
     }
 
+    /**
+     * 批量修改：enabled 不为空时一起启停；caption 不为空时按 captionMode 改说明：
+     * REPLACE 换成这句、PREFIX 加在原说明前面、APPEND 加在后面、CLEAR 清空。先检查全部 ID，一次最多 200 张。
+     */
+    public record BatchPatch(List<String> ids, Boolean enabled, String caption, String captionMode) {
+    }
+
+    public Map<String, Object> batch(String kbId, BatchPatch req, CurrentActor actor) {
+        KnowledgeBase kb = requireManage(kbId, actor);
+        if (req == null || req.ids() == null || req.ids().isEmpty()) {
+            throw new IllegalArgumentException("请选择图片");
+        }
+        if (req.ids().size() > 200) {
+            throw new IllegalArgumentException("一次最多改 200 张");
+        }
+        String mode = req.captionMode() == null ? "REPLACE" : req.captionMode().strip().toUpperCase(Locale.ROOT);
+        boolean changeCaption = "CLEAR".equals(mode) || req.caption() != null && !req.caption().isBlank();
+        if (req.enabled() == null && !changeCaption) {
+            throw new IllegalArgumentException("没有要改的内容");
+        }
+        if (!List.of("REPLACE", "PREFIX", "APPEND", "CLEAR").contains(mode)) {
+            throw new IllegalArgumentException("不支持的说明修改方式：" + req.captionMode());
+        }
+        List<KnowledgeFigure> targets = new ArrayList<>();
+        for (String id : new java.util.LinkedHashSet<>(req.ids())) {
+            targets.add(requireItem(kbId, id));
+        }
+        String add = req.caption() == null ? "" : req.caption().strip();
+        int changed = 0;
+        for (KnowledgeFigure f : targets) {
+            if (changeCaption) {
+                String old = f.getCaption() == null ? "" : f.getCaption();
+                String next = switch (mode) {
+                    case "CLEAR" -> null;
+                    case "PREFIX" -> old.isEmpty() ? add : add + " " + old;
+                    case "APPEND" -> old.isEmpty() ? add : old + " " + add;
+                    default -> add;
+                };
+                String c = cleanCaption(next);
+                f.setCaption(c);
+                f.setCaptionEdited(c != null);
+            }
+            if (req.enabled() != null) {
+                f.setEnabled(req.enabled());
+            }
+            KnowledgeFigure saved = figureRepository.save(f);
+            KnowledgeDocument doc = documentRepository.findById(saved.getDocumentId()).orElse(null);
+            if (doc != null && req.enabled() != null) {
+                doc.setEnabled(req.enabled());
+                documentRepository.save(doc);
+            }
+            syncIndex(kb, doc, saved);
+            changed++;
+        }
+        return Map.of("changed", changed);
+    }
+
     /** 删除图片：连同它的文档记录、派生切片、文件一起删。先检查全部 ID，再在一个事务里删，要么全删要么都不删 */
     public Map<String, Object> delete(String kbId, List<String> figureIds, CurrentActor actor) {
         requireManage(kbId, actor);

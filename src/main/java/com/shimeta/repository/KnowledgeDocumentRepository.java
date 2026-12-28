@@ -24,13 +24,21 @@ public interface KnowledgeDocumentRepository extends JpaRepository<KnowledgeDocu
     @Query("UPDATE KnowledgeDocument d SET d.figureStats = :stats WHERE d.id = :id")
     int updateFigureStats(@Param("id") String id, @Param("stats") String stats);
 
+    @org.springframework.data.jpa.repository.Modifying
+    @Query("UPDATE KnowledgeDocument d SET d.figureTask = :state WHERE d.id = :id")
+    int updateFigureTask(@Param("id") String id, @Param("state") String state);
+
+    List<KnowledgeDocument> findByFigureTaskIsNotNull();
+
     List<KnowledgeDocument> findByKnowledgeBaseId(String knowledgeBaseId);
 
     Page<KnowledgeDocument> findByKnowledgeBaseId(String knowledgeBaseId, Pageable pageable);
 
     @Query("SELECT d FROM KnowledgeDocument d WHERE d.knowledgeBaseId = :kbId AND " +
            "(:keyword IS NULL OR :keyword = '' OR LOWER(d.name) LIKE LOWER(CONCAT('%', :keyword, '%'))) AND " +
-           "(:status IS NULL OR :status = '' OR d.indexingStatus = :status)")
+           "(:status IS NULL OR :status = '' OR d.indexingStatus = :status) AND " +
+           // 图片库的图在「图片库」页签管理，不出现在文件文档列表里
+           "(d.parserType IS NULL OR d.parserType <> 'IMAGE_ITEM')")
     Page<KnowledgeDocument> searchDocuments(@Param("kbId") String kbId,
                                             @Param("keyword") String keyword,
                                             @Param("status") String status,

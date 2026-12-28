@@ -86,17 +86,64 @@ public class FigurePipeline {
         return extracting.contains(documentId);
     }
 
+    /** 排队中被取消的文档：轮到它时直接跳过；正在取的，替换前放弃 */
+    private final java.util.Set<String> cancelled = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     public void submit(String kbId, String documentId) {
         extracting.add(documentId);
+        cancelled.remove(documentId);
+        markTask(documentId, "QUEUED");
         executor.submit(() -> {
             try {
+                if (cancelled.remove(documentId)) {
+                    log.info("取图已取消 doc={}", documentId);
+                    return;
+                }
+                markTask(documentId, "RUNNING");
                 process(kbId, documentId);
             } catch (Exception e) {
                 log.warn("处理文档图片失败 kb={} doc={}: {}", kbId, documentId, e.getMessage(), e);
             } finally {
                 extracting.remove(documentId);
+                markTask(documentId, null);
             }
         });
+    }
+
+    /** 取消排队或正在取图的文档；返回取消了几个 */
+    public int cancel(java.util.Collection<String> documentIds) {
+        int n = 0;
+        for (String id : documentIds) {
+            if (extracting.contains(id)) {
+                cancelled.add(id);
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /** 取图任务状态存库（QUEUED / RUNNING / 空），进程重启后把没做完的重新排队 */
+    private void markTask(String documentId, String state) {
+        try {
+            tx.executeWithoutResult(s -> documentRepository.updateFigureTask(documentId, state));
+        } catch (RuntimeException e) {
+            log.debug("记取图任务状态失败 doc={}: {}", documentId, e.getMessage());
+        }
+    }
+
+    @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
+    public void resumeUnfinished() {
+        try {
+            List<KnowledgeDocument> docs = documentRepository.findByFigureTaskIsNotNull();
+            for (KnowledgeDocument d : docs) {
+                submit(d.getKnowledgeBaseId(), d.getId());
+            }
+            if (!docs.isEmpty()) {
+                log.info("重启后继续取图：{} 个文档", docs.size());
+            }
+        } catch (RuntimeException e) {
+            log.warn("恢复取图任务失败: {}", e.getMessage());
+        }
     }
 
     private FigureStats stats;
@@ -333,9 +380,15 @@ public class FigurePipeline {
         }
         List<KnowledgeFigure> created = new ArrayList<>();
         int no = 0;
+        // 同一张图的同一次出现沿用原来的图片 ID：历史对话、分享页里保存的配图重新取图后仍能打开
+        Map<String, String> oldIdByKey = new HashMap<>();
+        occurrenceKeys(old).forEach((id, key) -> oldIdByKey.put(key, id));
+        Map<String, Integer> seenSha = new HashMap<>();
         for (FigureExtractor.ExtractedFigure ef : extraction.figures()) {
             KnowledgeFigure f = new KnowledgeFigure();
-            f.setId("fig-" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 20));
+            int nth = seenSha.merge(ef.sha256(), 1, Integer::sum);
+            String keep = oldIdByKey.get(ef.sha256() + "#" + nth);
+            f.setId(keep != null ? keep : "fig-" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 20));
             f.setKnowledgeBaseId(kbId);
             f.setDocumentId(documentId);
             f.setChunkDocumentId(doc.getExternalDocId());
@@ -352,7 +405,9 @@ public class FigurePipeline {
             f.setPosBottom(ef.posBottom());
             f.setAnchorBefore(ef.anchorBefore());
             f.setAnchorAfter(ef.anchorAfter());
-            String base = "kb/" + kbId + "/docs/" + documentId + "/figures/" + f.getId();
+            // 文件名带随机后缀：沿用 ID 时新旧文件不重名，换完再删旧文件不会删到新的
+            String base = "kb/" + kbId + "/docs/" + documentId + "/figures/" + f.getId() + "-"
+                    + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 8);
             String ext = "image/png".equals(ef.mimeType()) ? ".png" : ".jpg";
             storage.putObject(base + ext, new ByteArrayInputStream(ef.bytes()), ef.bytes().length, ef.mimeType());
             f.setObjectKey(base + ext);
@@ -423,6 +478,11 @@ public class FigurePipeline {
         // 先把新图片、新关联都算好，最后在一个事务里替换。写入前核对分块没变（取图期间文档又重建了就放弃这次，
         // 重建事件会再排一次），失败时删掉这次上传的文件，旧图片和人工决定原样保留
         boolean[] switched = {false};
+        if (cancelled.remove(documentId)) {
+            created.forEach(this::deleteFiles);
+            log.info("取图已取消，保留原来的图片 doc={}", doc.getName());
+            return;
+        }
         try {
             tx.executeWithoutResult(status -> {
             if (!chunkIdsAtStart.equals(chunkIdSet(doc.getExternalDocId()))) {
@@ -435,6 +495,9 @@ public class FigurePipeline {
                 linkRepository.deleteByFigureIdIn(oldIds);
                 derived.delete(kbId, oldIds);
                 figureRepository.deleteAllById(oldIds);
+                // 新图可能沿用旧 ID：先把删除落库，再插入
+                figureRepository.flush();
+                linkRepository.flush();
             }
             for (KnowledgeFigure f : created) {
                 String key = keyOfNew.get(f.getId());

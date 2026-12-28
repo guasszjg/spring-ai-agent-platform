@@ -870,6 +870,77 @@ public class KnowledgeFigureService {
         return Map.of("confirmed", confirmed, "skipped", skipped);
     }
 
+    /** 原页预览：渲染时的分辨率；整页最大边长 */
+    static final float PREVIEW_DPI = 110f;
+
+    /**
+     * PDF 原页预览：把图片所在页渲染成 PNG，图片所在的上下范围用蓝色半透明带框出（只记了上下边，所以框整行宽）。
+     * 只支持 PDF；没有页码或位置时返回 null。
+     */
+    @Transactional(readOnly = true)
+    public byte[] pagePreview(String kbId, String figureId, CurrentActor actor) {
+        requireView(kbId, actor);
+        KnowledgeFigure f = figureRepository.findById(figureId)
+                .filter(x -> kbId.equals(x.getKnowledgeBaseId()))
+                .orElseThrow(() -> new IllegalArgumentException("图片不存在"));
+        KnowledgeDocument doc = documentRepository.findById(f.getDocumentId()).orElse(null);
+        if (doc == null || f.getPageIndex() == null || doc.getObjectKey() == null
+                || doc.getName() == null || !doc.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".pdf")) {
+            return null;
+        }
+        try (InputStream in = storage.getObject(doc.getObjectKey());
+             var pdf = org.apache.pdfbox.Loader.loadPDF(in.readAllBytes())) {
+            if (f.getPageIndex() < 0 || f.getPageIndex() >= pdf.getNumberOfPages()) {
+                return null;
+            }
+            java.awt.image.BufferedImage img = new org.apache.pdfbox.rendering.PDFRenderer(pdf)
+                    .renderImageWithDPI(f.getPageIndex(), PREVIEW_DPI, org.apache.pdfbox.rendering.ImageType.RGB);
+            if (f.getPosTop() != null && f.getPosBottom() != null) {
+                int h = img.getHeight();
+                int y1 = (int) Math.max(0, Math.min(f.getPosTop(), f.getPosBottom()) * h) - 4;
+                int y2 = (int) Math.min(h, Math.max(f.getPosTop(), f.getPosBottom()) * h) + 4;
+                java.awt.Graphics2D g = img.createGraphics();
+                g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+                g.setColor(new java.awt.Color(59, 130, 246, 46));
+                g.fillRect(2, Math.max(0, y1), img.getWidth() - 4, Math.max(1, y2 - y1));
+                g.setColor(new java.awt.Color(37, 99, 235, 220));
+                g.setStroke(new java.awt.BasicStroke(3f));
+                g.drawRect(2, Math.max(0, y1), img.getWidth() - 5, Math.max(1, y2 - y1));
+                g.dispose();
+            }
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            javax.imageio.ImageIO.write(img, "png", out);
+            return out.toByteArray();
+        } catch (java.io.IOException e) {
+            throw new IllegalArgumentException("读取原文失败：" + e.getMessage());
+        }
+    }
+
+    /**
+     * 取消后台任务：排队或正在取图的文档放弃这次取图（旧图片保留），排队识别的图不再识别（状态改回未识别，
+     * 之后可再点补处理）。documentId 为空时取消整个知识库的。正在调用模型的那一张会做完。
+     */
+    @Transactional
+    public Map<String, Object> cancelTasks(String kbId, String documentId, CurrentActor actor) {
+        requireManage(kbId, actor);
+        List<KnowledgeDocument> docs = documentRepository.findByKnowledgeBaseId(kbId).stream()
+                .filter(d -> documentId == null || documentId.equals(d.getId())).toList();
+        int extract = pipeline.cancel(docs.stream().map(KnowledgeDocument::getId).toList());
+        int recognize = 0;
+        for (KnowledgeFigure f : figureRepository.findByKnowledgeBaseId(kbId)) {
+            if (KnowledgeFigure.REC_PENDING.equals(f.getRecognitionStatus())
+                    && (documentId == null || documentId.equals(f.getDocumentId()))) {
+                f.setRecognitionStatus(KnowledgeFigure.REC_NONE);
+                if (KnowledgeFigure.LINK_PENDING.equals(f.getLinkStatus())) {
+                    f.setLinkStatus(KnowledgeFigure.LINK_NO_MATCH);
+                }
+                figureRepository.save(f);
+                recognize++;
+            }
+        }
+        return Map.of("extract", extract, "recognize", recognize);
+    }
+
     /**
      * 补处理 / 重新识别。scope：FIGURE（一张，强制重新识别）、DOCUMENT（一个文档）、PENDING（补处理：
      * 还没提取图片的文档先提取，没关联也没识别过的图排队识别，有结果的补关联和派生切片）、ALL（全部重新识别，复用缓存）。
@@ -896,6 +967,10 @@ public class KnowledgeFigureService {
                     req.documentId() == null ? "" : req.documentId()).stream()
                     .filter(x -> kbId.equals(x.getKnowledgeBaseId())).toList());
             case "ALL" -> targets.addAll(figureRepository.findByKnowledgeBaseId(kbId));
+            // 只重试识别失败的图（可限定一个文档）
+            case "FAILED" -> targets.addAll(figureRepository.findByKnowledgeBaseId(kbId).stream()
+                    .filter(x -> KnowledgeFigure.REC_FAILED.equals(x.getRecognitionStatus()))
+                    .filter(x -> req.documentId() == null || req.documentId().equals(x.getDocumentId())).toList());
             case "PENDING" -> {
                 Set<String> withFigures = new HashSet<>();
                 for (KnowledgeFigure f : figureRepository.findByKnowledgeBaseId(kbId)) {

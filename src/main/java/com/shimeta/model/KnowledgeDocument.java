@@ -81,6 +81,13 @@ public class KnowledgeDocument {
     @Column(name = "figure_stats", columnDefinition = "TEXT")
     private String figureStats;
 
+    /** 取图任务状态（V82）：QUEUED 排队、RUNNING 正在取，空为没有任务；重启后把非空的重新排队 */
+    @Column(name = "figure_task", length = 16)
+    private String figureTask;
+
+    public String getFigureTask() { return figureTask; }
+    public void setFigureTask(String figureTask) { this.figureTask = figureTask; }
+
     public String getFigureStats() { return figureStats; }
     public void setFigureStats(String figureStats) { this.figureStats = figureStats; }
 

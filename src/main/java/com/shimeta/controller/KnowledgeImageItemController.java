@@ -59,6 +59,13 @@ public class KnowledgeImageItemController {
     public record DeleteRequest(List<String> ids) {
     }
 
+    /** 批量启停、批量改说明 */
+    @PostMapping("/api/knowledge-bases/{id}/image-items/batch")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> batch(@PathVariable String id,
+                                                                  @RequestBody KnowledgeImageItemService.BatchPatch body) {
+        return wrap(() -> service.batch(id, body, CurrentActor.get()), "已修改");
+    }
+
     @PostMapping("/api/knowledge-bases/{id}/image-items/delete")
     public ResponseEntity<ApiResponse<Map<String, Object>>> delete(@PathVariable String id, @RequestBody DeleteRequest body) {
         return wrap(() -> service.delete(id, body == null ? null : body.ids(), CurrentActor.get()), "已删除");

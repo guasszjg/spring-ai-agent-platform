@@ -59,6 +59,33 @@ public class KnowledgeFigureController {
     public record ConfirmRequest(List<String> figureIds) {
     }
 
+    public record CancelRequest(String documentId) {
+    }
+
+    /** PDF 原页预览，图片所在位置画框（登录后看，不对外签名） */
+    @GetMapping("/api/knowledge-bases/{id}/figures/{figureId}/page-preview")
+    public ResponseEntity<byte[]> pagePreview(@PathVariable String id, @PathVariable String figureId) {
+        try {
+            byte[] png = service.pagePreview(id, figureId, CurrentActor.get());
+            if (png == null) {
+                return ResponseEntity.notFound().build();
+            }
+            return ResponseEntity.ok().contentType(MediaType.IMAGE_PNG)
+                    .cacheControl(CacheControl.maxAge(10, TimeUnit.MINUTES).cachePrivate()).body(png);
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().build();
+        }
+    }
+
+    /** 取消排队中的取图和识别 */
+    @PostMapping("/api/knowledge-bases/{id}/figures/cancel")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> cancel(@PathVariable String id,
+                                                                   @RequestBody(required = false) CancelRequest body) {
+        return wrap(() -> service.cancelTasks(id, body == null ? null : body.documentId(), CurrentActor.get()), null);
+    }
+
     /** 召回测试：整次回答最终会带哪几张图，其余为什么没带 */
     @PostMapping("/api/knowledge-bases/{id}/figures/final-selection")
     public ResponseEntity<ApiResponse<KnowledgeFigureService.FigureSelection>> finalSelection(@PathVariable String id,
