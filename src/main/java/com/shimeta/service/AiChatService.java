@@ -936,7 +936,7 @@ public class AiChatService {
                                                                List<String> enabledTools,
                                                                List<String> knowledgeBaseIds,
                                                                String[] routedModel, StreamSink sink, RouteTrace trace) {
-        ChatGeneration effective = generation != null ? generation : fromAgent(agent);
+        ChatGeneration effective = withAgentDefaults(generation, agent);
         return resolveAgentRoute(routeChoice).map(agentRoute -> {
             LlmGatewayService.ResolvedRoute route = agentRoute.route();
             String requestedModel = agentRoute.model();
@@ -1324,6 +1324,35 @@ public class AiChatService {
             RETRIEVED_FIGURES.set(retrieval.figures());
         }
         return retrieval.text();
+    }
+
+    /**
+     * 请求里没带的温度、最大标记、Top P 用智能体保存的值（调试页关掉开关、开放接口只传部分参数时，和线上一致）。
+     * 思考模式由调用方明确给出（调试草稿的「跟随模型默认」就是不传），这里不补。
+     */
+    static ChatGeneration withAgentDefaults(ChatGeneration generation, Agent agent) {
+        if (generation == null) {
+            ChatGeneration g = new ChatGeneration();
+            g.setTemperature(agent.getTemperature());
+            g.setTopP(agent.getTopP());
+            g.setMaxTokens(agent.getMaxTokens());
+            g.setThinking(agent.resolveThinking());
+            return g;
+        }
+        if (generation.getTemperature() != null && generation.getTopP() != null && generation.getMaxTokens() != null) {
+            return generation;
+        }
+        ChatGeneration g = generation.copy();
+        if (g.getTemperature() == null) {
+            g.setTemperature(agent.getTemperature());
+        }
+        if (g.getTopP() == null) {
+            g.setTopP(agent.getTopP());
+        }
+        if (g.getMaxTokens() == null) {
+            g.setMaxTokens(agent.getMaxTokens());
+        }
+        return g;
     }
 
     private ChatGeneration fromAgent(Agent agent) {
