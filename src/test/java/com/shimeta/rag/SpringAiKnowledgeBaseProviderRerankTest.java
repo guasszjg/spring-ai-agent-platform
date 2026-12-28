@@ -227,7 +227,11 @@ class SpringAiKnowledgeBaseProviderRerankTest {
         assertThat(fullText).extracting(RetrievedChunk::chunkId).containsExactly("b");
         assertThat(fullText.get(0).matchType()).isEqualTo("KEYWORD");
 
-        assertThat(provider.retrieve(KB_ID, builder.searchMethod("hybrid_search").build())).hasSize(2);
+        // 混合检索的门槛真正生效：向量相似度不到 0.5、问题词一个都没命中的切片不再因为进了融合排名就被留下
+        List<RetrievedChunk> hybrid = provider.retrieve(KB_ID, builder.searchMethod("hybrid_search").build());
+        assertThat(hybrid).extracting(RetrievedChunk::chunkId).contains("b");
+        assertThat(hybrid).allMatch(c -> c.vectorScore() != null && c.vectorScore() >= 0.5
+                || c.keywordScore() != null && c.keywordScore() > 0);
     }
 
     @Test

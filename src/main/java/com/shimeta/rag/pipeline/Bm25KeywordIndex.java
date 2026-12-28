@@ -34,6 +34,17 @@ public class Bm25KeywordIndex {
     private final KnowledgeDocumentChunkRepository chunkRepository;
     private final boolean enabled;
     private final double minRelativeScore;
+    private double minCoverage = DEFAULT_MIN_COVERAGE;
+
+    @org.springframework.beans.factory.annotation.Value("${app.rag.keyword.bm25-min-coverage:0.4}")
+    public void setMinCoverage(double minCoverage) {
+        this.minCoverage = Math.max(0, Math.min(1, minCoverage));
+    }
+
+    /** 混合检索时关键词结果的最低覆盖度（见 {@link Hit#coverage()}） */
+    public double fusionMinCoverage() {
+        return minCoverage;
+    }
     private final Map<String, Index> indexes = new ConcurrentHashMap<>();
 
     @Autowired
@@ -79,9 +90,18 @@ public class Bm25KeywordIndex {
         thread.start();
     }
 
-    /** 命中的切片 ID 和分数（最高分归一为 1），按分数从高到低 */
-    public record Hit(String id, double score) {
+    /**
+     * 命中的切片 ID 和分数（最高分归一为 1），按分数从高到低。
+     * coverage：问题里的词（按稀有程度加权）有多少出现在这个切片里，0～1。只命中「商场」这种到处都有的词时很低。
+     */
+    public record Hit(String id, double score, double coverage) {
+        public Hit(String id, double score) {
+            this(id, score, 1.0);
+        }
     }
+
+    /** 混合检索时关键词结果至少要覆盖问题里这么多（按稀有程度加权）的词，只命中背景词的切片不参与融合 */
+    public static final double DEFAULT_MIN_COVERAGE = 0.4;
 
     public List<Hit> search(String knowledgeBaseId, String query, int limit) {
         if (!enabled || knowledgeBaseId == null || query == null || query.isBlank() || limit <= 0) {
@@ -162,25 +182,85 @@ public class Bm25KeywordIndex {
             return new Index(fingerprint, ids, lengths, postings);
         }
 
+        double idf(int df) {
+            int n = ids.size();
+            return Math.log(1 + (n - df + 0.5) / (df + 0.5));
+        }
+
+        /**
+         * 三个字以上的词再拆出索引里有的短词：「火锅店」在资料里写成「火锅」「火锅/烤肉店」时，jieba 不会把问题里的「火锅店」拆开，
+         * 这里补上「火锅」。只取不被更长子词包含的那些（「北京涮肉」有了就不再要「涮肉」）。原词也在索引里时，子词按一半算分。
+         */
+        List<String> subTerms(String term) {
+            List<String> out = new ArrayList<>();
+            if (term == null || term.length() < 3 || !hasCjk(term)) {
+                return out;
+            }
+            for (int len = term.length() - 1; len >= 2; len--) {
+                for (int i = 0; i + len <= term.length(); i++) {
+                    String sub = term.substring(i, i + len);
+                    if (!postings.containsKey(sub)) {
+                        continue;
+                    }
+                    boolean covered = false;
+                    for (String o : out) {
+                        if (o.contains(sub)) {
+                            covered = true;
+                            break;
+                        }
+                    }
+                    if (!covered) {
+                        out.add(sub);
+                    }
+                }
+            }
+            return out;
+        }
+
+        private static boolean hasCjk(String s) {
+            for (int i = 0; i < s.length(); i++) {
+                if (Character.UnicodeScript.of(s.charAt(i)) == Character.UnicodeScript.HAN) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         List<Hit> search(List<String> queryTokens, int limit) {
             int n = ids.size();
             if (n == 0 || queryTokens.isEmpty()) {
                 return List.of();
             }
             double[] scores = new double[n];
+            // 每个切片命中的「问题词」的稀有程度之和（覆盖度的分子），分母是全部问题词的稀有程度之和
+            double[] matchedWeight = new double[n];
+            double totalWeight = 0;
             boolean any = false;
+            double missingIdf = idf(0);
             for (String term : new LinkedHashSet<>(queryTokens)) {
-                int[][] list = postings.get(term);
-                if (list == null) {
-                    continue;
+                int[][] full = postings.get(term);
+                List<String> subs = subTerms(term);
+                // 这个问题词的权重：原词在索引里按原词算；不在时按拆出的子词里最稀有的算；都没有时按「最稀有」算（资料里没有这个词，说明问的东西可能不在库里）
+                double termWeight = full != null ? idf(full.length) : missingIdf;
+                if (full == null && !subs.isEmpty()) {
+                    termWeight = 0;
+                    for (String sub : subs) {
+                        termWeight = Math.max(termWeight, idf(postings.get(sub).length));
+                    }
                 }
-                any = true;
-                double idf = Math.log(1 + (n - list.length + 0.5) / (list.length + 0.5));
-                for (int[] p : list) {
-                    int doc = p[0];
-                    double tf = p[1];
-                    double norm = 1 - B + B * (avgDocLength > 0 ? docLengths[doc] / avgDocLength : 1);
-                    scores[doc] += idf * (tf * (K1 + 1)) / (tf + K1 * norm);
+                totalWeight += termWeight;
+                java.util.Set<Integer> matchedDocs = new java.util.HashSet<>();
+                if (full != null) {
+                    any = true;
+                    addScores(full, idf(full.length), 1.0, scores, matchedDocs);
+                }
+                for (String sub : subs) {
+                    int[][] list = postings.get(sub);
+                    any = true;
+                    addScores(list, idf(list.length), full != null ? 0.5 : 1.0, scores, matchedDocs);
+                }
+                for (int doc : matchedDocs) {
+                    matchedWeight[doc] += termWeight;
                 }
             }
             if (!any) {
@@ -200,9 +280,20 @@ public class Bm25KeywordIndex {
             List<Hit> hits = new ArrayList<>(Math.min(limit, order.size()));
             for (int i = 0; i < order.size() && hits.size() < limit; i++) {
                 int doc = order.get(i);
-                hits.add(new Hit(ids.get(doc), scores[doc] / top));
+                double coverage = totalWeight > 0 ? Math.min(1.0, matchedWeight[doc] / totalWeight) : 0;
+                hits.add(new Hit(ids.get(doc), scores[doc] / top, Math.round(coverage * 1000) / 1000.0));
             }
             return hits;
+        }
+
+        private void addScores(int[][] list, double idf, double factor, double[] scores, java.util.Set<Integer> matched) {
+            for (int[] p : list) {
+                int doc = p[0];
+                double tf = p[1];
+                double norm = 1 - B + B * (avgDocLength > 0 ? docLengths[doc] / avgDocLength : 1);
+                scores[doc] += factor * idf * (tf * (K1 + 1)) / (tf + K1 * norm);
+                matched.add(doc);
+            }
         }
     }
 }

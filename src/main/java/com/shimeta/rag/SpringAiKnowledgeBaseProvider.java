@@ -951,6 +951,7 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
         Map<String, Double> keywordScoreById = new HashMap<>();
 
         boolean usedPg = false;
+        int keywordDroppedByCoverage = 0;
         if (pgChunkSearch != null && !isImageQuery) {
             if (!"keyword_search".equals(searchMethod)) {
                 List<PgChunkSearch.Hit> vHits = pgChunkSearch.vectorSearch(kbId, queryVec, recallK);
@@ -964,7 +965,11 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
                     ? bm25Index.search(kbId, effectiveQuery, recallK) : List.of();
             if ("hybrid_search".equals(searchMethod) && !bm25Hits.isEmpty()) {
                 double minScore = bm25Index.fusionMinScore();
-                bm25Hits = bm25Hits.stream().filter(hit -> hit.score() >= minScore).toList();
+                double minCoverage = bm25Index.fusionMinCoverage();
+                // 只命中问题里背景词（如「商场」）的切片覆盖度低，不参与融合，否则两路都出现的无关内容会被排到前面
+                int before = bm25Hits.size();
+                bm25Hits = bm25Hits.stream().filter(hit -> hit.score() >= minScore && hit.coverage() >= minCoverage).toList();
+                keywordDroppedByCoverage = before - bm25Hits.size();
             }
             if (!bm25Hits.isEmpty()) {
                 // BM25：按 jieba 分词后的词频和稀有程度打分，问题里只有部分词出现在资料中也能排出先后
@@ -1055,7 +1060,11 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
             } else if ("keyword_search".equals(searchMethod)) {
                 keep = keywordScore >= Math.min(threshold, 0.2);
             } else {
-                keep = vectorScore >= threshold || keywordScore >= 0.2 || rrf > 0;
+                // 混合检索：向量相似度达到门槛，或在关键词结果里（已按分数和覆盖度过滤）才保留。
+                // 只靠融合分不能保留：两路排名都靠后的切片融合分也大于 0，门槛会形同虚设
+                // 没有数据库时（内存扫描）关键词一路是全部切片按词打分排序，没有覆盖度过滤，命中任意问题词就算
+                keep = vectorScore >= threshold
+                        || keywordIds.contains(chunk.getId()) && keywordScore >= (usedPg ? 0.2 : 1e-9);
             }
             if (!keep) {
                 continue;
@@ -1072,6 +1081,7 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
                     Map.of("engine", usedPg ? "PostgreSQL+BM25" : "内存扫描",
                             "vectorHits", vectorIds.size(),
                             "keywordHits", keywordIds.size(),
+                            "keywordDroppedByCoverage", keywordDroppedByCoverage,
                             "candidates", candidates.size()));
         }
 

@@ -1323,8 +1323,16 @@ public class AiChatService {
         if (retrieval.figures() != null && !retrieval.figures().isEmpty()) {
             RETRIEVED_FIGURES.set(retrieval.figures());
         }
+        if ((retrieval.text() == null || retrieval.text().isBlank()) && retrieval.noEvidence()) {
+            return NO_EVIDENCE_NOTICE;
+        }
         return retrieval.text();
     }
+
+    /** 绑了知识库、检索也正常，但没有相关资料时放进提示词：不让模型编造店名、型号这类只有资料里才有的信息 */
+    static final String NO_EVIDENCE_NOTICE = "【知识库检索结果】本次没有检索到和问题相关的资料。"
+            + "不要编造只有资料里才会有的具体信息（例如店铺或产品名称、楼层位置、型号、价格、电话、营业时间），"
+            + "请按智能体本身的流程规则处理。";
 
     /**
      * 请求里没带的温度、最大标记、Top P 用智能体保存的值（调试页关掉开关、开放接口只传部分参数时，和线上一致）。
