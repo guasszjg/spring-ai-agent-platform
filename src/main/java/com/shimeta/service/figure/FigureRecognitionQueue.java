@@ -289,6 +289,21 @@ public class FigureRecognitionQueue {
                 applyResult(x.getId(), chunks, false);
             }
         }
+        // 关联都定下来以后：知识库开了视觉复核时，复核还拿不准的图
+        if (visionReview != null) {
+            try {
+                visionReview.autoReview(documentId);
+            } catch (RuntimeException e) {
+                log.warn("排队视觉复核失败 doc={}: {}", documentId, e.getMessage());
+            }
+        }
+    }
+
+    private FigureVisionReview visionReview;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setVisionReview(@Lazy FigureVisionReview visionReview) {
+        this.visionReview = visionReview;
     }
 
     private void applyResult(String figureId, List<FigureMatcher.ChunkText> chunks, boolean syncDerived) {
@@ -317,7 +332,8 @@ public class FigureRecognitionQueue {
             }
             boolean strongLink = links.stream().anyMatch(l -> KnowledgeChunkFigure.CAPTION.equals(l.getRelationType())
                     || KnowledgeChunkFigure.MANUAL.equals(l.getRelationType())
-                    || KnowledgeChunkFigure.POSITION.equals(l.getRelationType()))
+                    || KnowledgeChunkFigure.POSITION.equals(l.getRelationType())
+                    || KnowledgeChunkFigure.VLM_REVIEW.equals(l.getRelationType()))
                     || KnowledgeFigure.LINK_MANUAL_NONE.equals(f.getLinkStatus())
                     // 重建后人工关联没找回、等人重新选的，不自动关联
                     || FigureMatcher.REVIEW_REMAP.equals(f.getLinkReview());

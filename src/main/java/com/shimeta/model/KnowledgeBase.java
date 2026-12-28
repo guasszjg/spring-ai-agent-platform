@@ -173,6 +173,13 @@ public class KnowledgeBase {
     public void setCloudImageRecognitionAllowed(Boolean cloudImageRecognitionAllowed) { this.cloudImageRecognitionAllowed = cloudImageRecognitionAllowed; }
     public Boolean getImageTextRetrievalEnabled() { return imageTextRetrievalEnabled; }
     public void setImageTextRetrievalEnabled(Boolean imageTextRetrievalEnabled) { this.imageTextRetrievalEnabled = imageTextRetrievalEnabled; }
+    /** 视觉模型复核待确认的图（V83，默认关）：用图片识别模型看图，从候选段落里选一段 */
+    @Column(name = "figure_vlm_review", nullable = false)
+    private Boolean figureVlmReview = false;
+
+    public Boolean getFigureVlmReview() { return figureVlmReview; }
+    public void setFigureVlmReview(Boolean figureVlmReview) { this.figureVlmReview = figureVlmReview; }
+
     public Boolean getImageDescriptionRetrievalEnabled() { return imageDescriptionRetrievalEnabled; }
     public void setImageDescriptionRetrievalEnabled(Boolean imageDescriptionRetrievalEnabled) { this.imageDescriptionRetrievalEnabled = imageDescriptionRetrievalEnabled; }
     public Long getImageRecognitionCalls() { return imageRecognitionCalls; }

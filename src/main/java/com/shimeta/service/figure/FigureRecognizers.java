@@ -100,6 +100,11 @@ public class FigureRecognizers {
         return new Plan(list, list.isEmpty() ? String.join("；", reasons) : null);
     }
 
+    /** 视觉复核用的多模态模型：不管识别方式选的是什么，只要知识库的图片识别模型可用（并遵守云端授权）；没有时返回空 */
+    public Recognizer reviewer(KnowledgeBase kb, List<String> reasons) {
+        return vlm(kb, Boolean.TRUE.equals(kb.getCloudImageRecognitionAllowed()), reasons);
+    }
+
     private Recognizer vlm(KnowledgeBase kb, boolean cloudAllowed, List<String> reasons) {
         Optional<LlmGatewayService.VisionRoute> route;
         try {

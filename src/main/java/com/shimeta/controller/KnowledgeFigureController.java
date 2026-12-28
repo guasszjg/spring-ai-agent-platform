@@ -62,6 +62,13 @@ public class KnowledgeFigureController {
     public record CancelRequest(String documentId) {
     }
 
+    /** 视觉模型复核待确认的图：confirm=false 估算，true 开始 */
+    @PostMapping("/api/knowledge-bases/{id}/figures/vlm-review")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> vlmReview(@PathVariable String id,
+                                                                      @RequestBody(required = false) KnowledgeFigureService.VisionReviewRequest body) {
+        return wrap(() -> service.visionReview(id, body, CurrentActor.get()), null);
+    }
+
     /** PDF 原页预览，图片所在位置画框（登录后看，不对外签名） */
     @GetMapping("/api/knowledge-bases/{id}/figures/{figureId}/page-preview")
     public ResponseEntity<byte[]> pagePreview(@PathVariable String id, @PathVariable String figureId) {

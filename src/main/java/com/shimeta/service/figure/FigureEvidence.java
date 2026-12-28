@@ -32,7 +32,17 @@ final class FigureEvidence {
             cs.add(cm);
         }
         m.put("candidates", cs);
-        m.put("notes", notes == null ? List.of() : notes);
+        List<Object> allNotes = new ArrayList<>(notes == null ? List.of() : notes);
+        // 视觉复核的结论跟着这张图走：重新比对时保留，不再重复调用模型
+        Map<String, Object> old = read(f.getLinkEvidence());
+        if (old != null && old.get("vlmReview") instanceof Map<?, ?> vr) {
+            m.put("vlmReview", vr);
+            if (review != null) {
+                allNotes.add("视觉模型复核过：" + (vr.get("choice") == null ? "候选都不像" : "选过一段")
+                        + "（" + vr.get("reason") + "），请人工确认");
+            }
+        }
+        m.put("notes", allNotes);
         try {
             f.setLinkEvidence(MAPPER.writeValueAsString(m));
         } catch (Exception e) {
@@ -99,6 +109,36 @@ final class FigureEvidence {
     static Map<String, Object> previous(KnowledgeFigure f) {
         Map<String, Object> m = read(f.getLinkEvidence());
         return m != null && m.get("previous") instanceof Map<?, ?> p ? (Map<String, Object>) p : null;
+    }
+
+    /** 在关联依据的说明里加一句 */
+    @SuppressWarnings("unchecked")
+    static void addNote(KnowledgeFigure f, String note) {
+        Map<String, Object> m = read(f.getLinkEvidence());
+        if (m == null) {
+            m = new LinkedHashMap<>();
+        }
+        List<Object> notes = m.get("notes") instanceof List<?> l ? new ArrayList<>((List<Object>) l) : new ArrayList<>();
+        notes.add(note);
+        m.put("notes", notes);
+        write(f, m);
+    }
+
+    static void putValue(KnowledgeFigure f, String key, Object value) {
+        Map<String, Object> m = read(f.getLinkEvidence());
+        if (m == null) {
+            m = new LinkedHashMap<>();
+        }
+        m.put(key, value);
+        write(f, m);
+    }
+
+    private static void write(KnowledgeFigure f, Map<String, Object> m) {
+        try {
+            f.setLinkEvidence(MAPPER.writeValueAsString(m));
+        } catch (Exception e) {
+            // 保留原依据
+        }
     }
 
     static Map<String, Object> read(String json) {

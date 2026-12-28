@@ -20,6 +20,8 @@ public class KnowledgeChunkFigure {
     public static final String MANUAL = "MANUAL";
     /** 按位置：图片紧前的正文在这个分块里 */
     public static final String POSITION = "POSITION";
+    /** 视觉模型复核：位置拿不准时，模型看图从候选里选的一段 */
+    public static final String VLM_REVIEW = "VLM_REVIEW";
 
     @Id
     @Column(length = 64)

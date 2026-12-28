@@ -120,7 +120,18 @@ public class KnowledgeFigureService {
 
     public record FigureSettings(String contentMode, String imageRecognition, String providerId, String model,
                                  Integer imageLimit, Boolean cloudAllowed, Boolean textRetrieval,
-                                 Boolean descriptionRetrieval) {
+                                 Boolean descriptionRetrieval, Boolean vlmReview) {
+        public FigureSettings(String contentMode, String imageRecognition, String providerId, String model,
+                              Integer imageLimit, Boolean cloudAllowed, Boolean textRetrieval, Boolean descriptionRetrieval) {
+            this(contentMode, imageRecognition, providerId, model, imageLimit, cloudAllowed, textRetrieval, descriptionRetrieval, null);
+        }
+    }
+
+    private FigureVisionReview visionReview;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setVisionReview(FigureVisionReview visionReview) {
+        this.visionReview = visionReview;
     }
 
     private KnowledgeBase requireKb(String kbId) {
@@ -158,6 +169,12 @@ public class KnowledgeFigureService {
         out.put("cloudAllowed", Boolean.TRUE.equals(kb.getCloudImageRecognitionAllowed()));
         out.put("textRetrieval", Boolean.TRUE.equals(kb.getImageTextRetrievalEnabled()));
         out.put("descriptionRetrieval", !Boolean.FALSE.equals(kb.getImageDescriptionRetrievalEnabled()));
+        // 视觉复核：开关、能不能用（用图片识别模型，遵守云端授权）
+        out.put("vlmReview", Boolean.TRUE.equals(kb.getFigureVlmReview()));
+        List<String> reviewReasons = new ArrayList<>();
+        FigureRecognizers.Recognizer reviewer = recognizers.reviewer(kb, reviewReasons);
+        out.put("reviewer", reviewer == null ? null : Map.of("model", reviewer.model(), "cloud", reviewer.cloud()));
+        out.put("reviewerReason", reviewer == null ? String.join("；", reviewReasons) : null);
         out.put("canEditCloud", actor != null && actor.isSuperAdmin());
         out.put("supported", "SPRING_AI".equalsIgnoreCase(kb.getProvider()));
         FigureRecognizers.Plan plan = recognizers.plan(kb);
@@ -241,6 +258,9 @@ public class KnowledgeFigureService {
         }
         if (req.descriptionRetrieval() != null) {
             kb.setImageDescriptionRetrievalEnabled(req.descriptionRetrieval());
+        }
+        if (req.vlmReview() != null) {
+            kb.setFigureVlmReview(req.vlmReview());
         }
         kbRepository.save(kb);
         boolean nowText = Boolean.TRUE.equals(kb.getImageTextRetrievalEnabled());
@@ -427,7 +447,7 @@ public class KnowledgeFigureService {
     private static final Map<String, String> SOURCE_TEXT = Map.of("BEFORE", "紧前", "AFTER", "紧后", "TEXT", "文字",
             "CAPTION", "图注", "MANUAL", "人工", "SUGGEST", "建议");
     private static final Map<String, String> RELATION_TEXT = Map.of("CAPTION", "图注", "OCR", "OCR", "VLM", "模型识别",
-            "MANUAL", "手动", "POSITION", "按位置");
+            "MANUAL", "手动", "POSITION", "按位置", "VLM_REVIEW", "模型复核");
     private static final Map<String, String> REC_TEXT = Map.of("NONE", "未识别", "PENDING", "识别中", "TEXT", "有文字",
             "NO_TEXT", "无文字", "FAILED", "识别失败", "SKIPPED", "已跳过");
     private static final Map<String, String> LINK_TEXT = Map.of("LINKED", "已关联", "PENDING", "处理中",
@@ -827,6 +847,44 @@ public class KnowledgeFigureService {
         return Map.of("id", f.getId(), "linkStatus", f.getLinkStatus());
     }
 
+    public record VisionReviewRequest(String documentId, Boolean confirm) {
+    }
+
+    /**
+     * 视觉模型复核待确认的图。confirm 为 false 时只估算：要复核几张（每张调用一次模型）、用哪个模型；
+     * 为 true 时排到后台做。只处理待确认、有候选、还没复核过的图。
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Object> visionReview(String kbId, VisionReviewRequest req, CurrentActor actor) {
+        KnowledgeBase kb = requireManage(kbId, actor);
+        if (visionReview == null) {
+            throw new IllegalArgumentException("视觉复核不可用");
+        }
+        List<String> reasons = new ArrayList<>();
+        FigureRecognizers.Recognizer r = recognizers.reviewer(kb, reasons);
+        List<KnowledgeFigure> targets = visionReview.targets(kbId, req == null ? null : req.documentId());
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("figures", targets.size());
+        out.put("calls", targets.size());
+        out.put("reviewer", r == null ? null : Map.of("model", r.model(), "cloud", r.cloud()));
+        out.put("reason", r == null ? String.join("；", reasons) : null);
+        if (req != null && Boolean.TRUE.equals(req.confirm())) {
+            if (r == null) {
+                throw new IllegalArgumentException("没有可用的多模态模型：" + String.join("；", reasons));
+            }
+            List<String> ids = targets.stream().map(KnowledgeFigure::getId).toList();
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            visionReview.enqueue(ids);
+                        }
+                    });
+            out.put("queued", ids.size());
+        }
+        return out;
+    }
+
     /**
      * 批量确认待确认图的当前关联：每张图现有的关联都改为人工确认，清掉待确认。没有关联的（重建后没找回的）跳过。
      * 返回确认了几张、跳过几张。
@@ -1181,7 +1239,8 @@ public class KnowledgeFigureService {
     // ==================== 回答配图 ====================
 
     private static int relationRank(String type) {
-        return KnowledgeChunkFigure.CAPTION.equals(type) || KnowledgeChunkFigure.MANUAL.equals(type) ? 0 : 1;
+        return KnowledgeChunkFigure.CAPTION.equals(type) || KnowledgeChunkFigure.MANUAL.equals(type) ? 0
+                : KnowledgeChunkFigure.VLM_REVIEW.equals(type) ? 1 : 2;
     }
 
     /**
