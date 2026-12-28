@@ -47,6 +47,18 @@ public class EmbeddingConfig {
 
     private Boolean isActive = false;
 
+    /** M4：模型能处理图片（多模态向量模型），能用作「图片向量」 */
+    @Column(name = "image_input", nullable = false)
+    private Boolean imageInput = false;
+
+    /** 多模态请求格式：VLLM_CHAT / DASHSCOPE_MM / JINA；为空是 OpenAI 兼容的纯文字格式 */
+    @Column(name = "request_format", length = 32)
+    private String requestFormat;
+
+    /** M4：当前用作「图片向量」的模型（最多一个，和文字生效的 isActive 分开） */
+    @Column(name = "image_active", nullable = false)
+    private Boolean imageActive = false;
+
     private Boolean enabled = true;
 
     @Column(length = 32)
@@ -69,6 +81,8 @@ public class EmbeddingConfig {
         updatedAt = LocalDateTime.now();
         if (enabled == null) enabled = true;
         if (isActive == null) isActive = false;
+        if (imageInput == null) imageInput = false;
+        if (imageActive == null) imageActive = false;
         if (dimension == null || dimension <= 0) dimension = 1024;
         if (lastProbeStatus == null) lastProbeStatus = "UNTESTED";
     }
@@ -105,6 +119,15 @@ public class EmbeddingConfig {
 
     public Boolean getIsActive() { return isActive; }
     public void setIsActive(Boolean isActive) { this.isActive = isActive; }
+
+    public Boolean getImageInput() { return imageInput; }
+    public void setImageInput(Boolean imageInput) { this.imageInput = imageInput; }
+
+    public String getRequestFormat() { return requestFormat; }
+    public void setRequestFormat(String requestFormat) { this.requestFormat = requestFormat; }
+
+    public Boolean getImageActive() { return imageActive; }
+    public void setImageActive(Boolean imageActive) { this.imageActive = imageActive; }
 
     public Boolean getEnabled() { return enabled; }
     public void setEnabled(Boolean enabled) { this.enabled = enabled; }

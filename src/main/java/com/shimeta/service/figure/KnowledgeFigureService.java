@@ -120,14 +120,29 @@ public class KnowledgeFigureService {
 
     public record FigureSettings(String contentMode, String imageRecognition, String providerId, String model,
                                  Integer imageLimit, Boolean cloudAllowed, Boolean textRetrieval,
-                                 Boolean descriptionRetrieval, Boolean vlmReview) {
+                                 Boolean descriptionRetrieval, Boolean vlmReview, Boolean vectorSearch,
+                                 Double vectorThreshold) {
         public FigureSettings(String contentMode, String imageRecognition, String providerId, String model,
                               Integer imageLimit, Boolean cloudAllowed, Boolean textRetrieval, Boolean descriptionRetrieval) {
-            this(contentMode, imageRecognition, providerId, model, imageLimit, cloudAllowed, textRetrieval, descriptionRetrieval, null);
+            this(contentMode, imageRecognition, providerId, model, imageLimit, cloudAllowed, textRetrieval, descriptionRetrieval,
+                    null, null, null);
+        }
+
+        public FigureSettings(String contentMode, String imageRecognition, String providerId, String model,
+                              Integer imageLimit, Boolean cloudAllowed, Boolean textRetrieval, Boolean descriptionRetrieval,
+                              Boolean vlmReview) {
+            this(contentMode, imageRecognition, providerId, model, imageLimit, cloudAllowed, textRetrieval, descriptionRetrieval,
+                    vlmReview, null, null);
         }
     }
 
     private FigureVisionReview visionReview;
+    private FigureVectorService vectors;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setVectors(@org.springframework.context.annotation.Lazy FigureVectorService vectors) {
+        this.vectors = vectors;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setVisionReview(FigureVisionReview visionReview) {
@@ -214,6 +229,15 @@ public class KnowledgeFigureService {
         }
         out.put("visionModels", models);
         out.put("platformDefault", platformDefault);
+        // M4 以图检索：开关、模型、门槛、已算向量的张数
+        out.put("vectorSearch", Boolean.TRUE.equals(kb.getFigureVectorSearch()));
+        if (vectors != null) {
+            try {
+                out.putAll(vectors.status(kb));
+            } catch (RuntimeException e) {
+                log.debug("读取图片向量状态失败: {}", e.getMessage());
+            }
+        }
         return out;
     }
 
@@ -262,7 +286,29 @@ public class KnowledgeFigureService {
         if (req.vlmReview() != null) {
             kb.setFigureVlmReview(req.vlmReview());
         }
+        boolean oldVector = Boolean.TRUE.equals(kb.getFigureVectorSearch());
+        if (req.vectorSearch() != null) {
+            kb.setFigureVectorSearch(req.vectorSearch());
+        }
+        if (req.vectorThreshold() != null) {
+            double t = req.vectorThreshold();
+            if (t < 0.05 || t > 0.95) {
+                throw new IllegalArgumentException("以图检索的相似度门槛在 0.05～0.95 之间");
+            }
+            kb.setFigureVectorThreshold(Math.round(t * 100) / 100.0);
+        }
         kbRepository.save(kb);
+        boolean nowVector = Boolean.TRUE.equals(kb.getFigureVectorSearch());
+        if (vectors != null && nowVector && !oldVector && kb.textImageMode()) {
+            String id = kb.getId();
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            vectors.buildAsync(id);
+                        }
+                    });
+        }
         boolean nowText = Boolean.TRUE.equals(kb.getImageTextRetrievalEnabled());
         boolean nowDesc = !Boolean.FALSE.equals(kb.getImageDescriptionRetrievalEnabled());
         List<KnowledgeFigure> figures = figureRepository.findByKnowledgeBaseId(kb.getId());
@@ -1145,6 +1191,122 @@ public class KnowledgeFigureService {
         return out;
     }
 
+    // ==================== M4 以图检索 ====================
+
+    /** 补算图片向量：confirm=false 只估算张数，true 开始后台补算 */
+    public Map<String, Object> buildVectors(String kbId, boolean confirm, CurrentActor actor) {
+        KnowledgeBase kb = requireManage(kbId, actor);
+        if (vectors == null) {
+            throw new IllegalStateException("以图检索不可用");
+        }
+        if (!FigureVectorService.switchedOn(kb)) {
+            throw new IllegalArgumentException("先在图文设置里打开「以图检索」");
+        }
+        FigureVectorService.ModelState m = vectors.model(kb);
+        if (!m.available()) {
+            throw new IllegalArgumentException(m.reason());
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("pending", vectors.pendingCount(kb));
+        out.put("model", m.config().getName() + " / " + m.config().getModelName());
+        out.put("cloud", m.cloud());
+        if (confirm) {
+            out.put("started", vectors.buildAsync(kbId));
+        }
+        out.put("progress", vectors.progress(kbId));
+        return out;
+    }
+
+    /**
+     * 以图检索试一试：用一句话或一张图找最像的图，列出相似度（不看门槛，方便调门槛）。
+     * 和回答时一样只返回启用的、文档启用的图。
+     */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> vectorSearch(String kbId, String query, byte[] image, CurrentActor actor) {
+        return vectorSearch(kbId, query, image, 8, actor);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> vectorSearch(String kbId, String query, byte[] image, int max, CurrentActor actor) {
+        max = Math.max(1, Math.min(20, max));
+        KnowledgeBase kb = requireView(kbId, actor);
+        if (vectors == null || !FigureVectorService.switchedOn(kb)) {
+            throw new IllegalArgumentException("先在图文设置里打开「以图检索」");
+        }
+        FigureVectorService.ModelState m = vectors.model(kb);
+        if (!m.available()) {
+            throw new IllegalArgumentException(m.reason());
+        }
+        List<FigureVectorService.Hit> hits = image != null && image.length > 0
+                ? vectors.searchImage(List.of(kbId), image, max, -1.0)
+                : vectors.topText(kbId, query, max);
+        double threshold = FigureVectorService.threshold(kb);
+        Map<String, ChatAttachment> byId = new HashMap<>();
+        for (ChatAttachment a : attachmentsForIds(hits.stream().map(FigureVectorService.Hit::figureId).toList(),
+                FIGURE_VECTOR, Set.of(), max)) {
+            byId.put(a.figureId(), a);
+        }
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (FigureVectorService.Hit h : hits) {
+            ChatAttachment a = byId.get(h.figureId());
+            if (a == null) {
+                continue;
+            }
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("figure", a);
+            row.put("score", h.score());
+            row.put("passed", h.score() >= threshold);
+            out.add(row);
+        }
+        return out;
+    }
+
+    public static final String FIGURE_VECTOR = "IMAGE_VECTOR";
+
+    /**
+     * 按图片 ID 做回答附件（以图检索找到的图）：跳过停用的图、停用的文档、纯文字库，exclude 里的和同一文件已带过的不再带。
+     */
+    @Transactional(readOnly = true)
+    public List<ChatAttachment> attachmentsForIds(List<String> figureIds, String relation, Set<String> exclude, int max) {
+        if (figureIds == null || figureIds.isEmpty() || max <= 0) {
+            return List.of();
+        }
+        Map<String, KnowledgeFigure> byId = new HashMap<>();
+        for (KnowledgeFigure f : figureRepository.findByIdIn(new LinkedHashSet<>(figureIds))) {
+            byId.put(f.getId(), f);
+        }
+        Set<String> skipFiles = new HashSet<>();
+        if (exclude != null && !exclude.isEmpty()) {
+            for (KnowledgeFigure f : figureRepository.findByIdIn(new LinkedHashSet<>(exclude))) {
+                if (f.getSha256() != null) {
+                    skipFiles.add(f.getDocumentId() + "|" + f.getSha256());
+                }
+            }
+        }
+        Map<String, Optional<KnowledgeBase>> kbs = new HashMap<>();
+        Map<String, Optional<KnowledgeDocument>> docs = new HashMap<>();
+        List<ChatAttachment> out = new ArrayList<>();
+        for (String id : new LinkedHashSet<>(figureIds)) {
+            if (out.size() >= max || exclude != null && exclude.contains(id)) {
+                continue;
+            }
+            KnowledgeFigure f = byId.get(id);
+            if (f == null || Boolean.FALSE.equals(f.getEnabled())) {
+                continue;
+            }
+            if (f.getSha256() != null && !skipFiles.add(f.getDocumentId() + "|" + f.getSha256())) {
+                continue;
+            }
+            KnowledgeBase kb = kbs.computeIfAbsent(f.getKnowledgeBaseId(), kbRepository::findById).orElse(null);
+            KnowledgeDocument doc = docs.computeIfAbsent(f.getDocumentId(), documentRepository::findById).orElse(null);
+            if (kb == null || !kb.textImageMode() || doc == null || Boolean.FALSE.equals(doc.getEnabled())) {
+                continue;
+            }
+            out.add(attachment(f, doc, relation));
+        }
+        return out;
+    }
+
     /** 召回测试里的一条命中：chunkId、父块 ID，图片切片还带 figureId；score 为检索分（整次选图时用） */
     public record ChunkRef(String chunkId, String parentChunkId, String figureId, Double score) {
         public ChunkRef(String chunkId, String parentChunkId, String figureId) {
@@ -1215,6 +1377,13 @@ public class KnowledgeFigureService {
     /** 删除知识库：图片记录和关联在本事务里删，文件在提交后删 */
     @Transactional
     public void deleteByKnowledgeBase(String kbId) {
+        if (vectors != null) {
+            try {
+                vectors.clear(kbId);
+            } catch (RuntimeException e) {
+                log.warn("清理图片向量失败 kb={}: {}", kbId, e.getMessage());
+            }
+        }
         List<KnowledgeFigure> figures = figureRepository.findByKnowledgeBaseId(kbId);
         if (figures.isEmpty()) {
             return;

@@ -598,6 +598,72 @@ public class OpenKnowledgeBaseController {
         return ResponseEntity.ok(ApiResponse.ok(data));
     }
 
+    /**
+     * M4 以图检索：用一句话（query）或一张图（image，base64 或 data:image/...;base64,...）按画面内容找图。
+     * 知识库要开「以图检索」。返回最像的 top_k 张（默认 5，最多 20），每张带相似度和是否达到门槛（passed）。
+     */
+    @PostMapping("/{id}/figures/search")
+    public ResponseEntity<?> searchFigures(@PathVariable String id, @RequestBody Map<String, Object> body,
+                                           jakarta.servlet.http.HttpServletRequest httpRequest) {
+        OpenApiContext ctx = OpenApiContext.get();
+        if (ctx == null || !ctx.hasScope(OpenApiScopes.KB_READ)) {
+            return error(HttpStatus.FORBIDDEN, "scope_missing", "当前凭证缺少 kb:read 权限");
+        }
+        KnowledgeBase kb = knowledgeBaseRepository.findById(id).orElse(null);
+        if (kb == null || !authorizationService.canUseKnowledgeBase(ctx.asActor(), kb)) {
+            return error(HttpStatus.FORBIDDEN, "kb_out_of_scope", "无权检索该知识库");
+        }
+        if (figureService == null) {
+            return error(HttpStatus.NOT_IMPLEMENTED, "not_supported", "以图检索不可用");
+        }
+        String query = body == null || body.get("query") == null ? null : body.get("query").toString();
+        byte[] image = null;
+        if (body != null && body.get("image") instanceof String raw && !raw.isBlank()) {
+            String b64 = raw.trim();
+            int comma = b64.startsWith("data:") ? b64.indexOf(',') : -1;
+            if (comma >= 0) {
+                b64 = b64.substring(comma + 1);
+            }
+            try {
+                image = java.util.Base64.getDecoder().decode(b64.replaceAll("\\s", ""));
+            } catch (IllegalArgumentException e) {
+                return error(HttpStatus.BAD_REQUEST, "invalid_parameter", "image 不是有效的 base64");
+            }
+            if (image.length > 10L * 1024 * 1024) {
+                return error(HttpStatus.BAD_REQUEST, "invalid_parameter", "图片不能超过 10 MB");
+            }
+        }
+        if ((query == null || query.isBlank()) && image == null) {
+            return error(HttpStatus.BAD_REQUEST, "invalid_parameter", "query 和 image 至少传一个");
+        }
+        int topK = body.get("top_k") instanceof Number n ? n.intValue() : 5;
+        try {
+            List<Map<String, Object>> rows = figureService.vectorSearch(id, query, image, topK, ctx.asActor());
+            String base = publicUrlResolver == null ? "" : publicUrlResolver.baseUrl(httpRequest);
+            List<Map<String, Object>> out = new ArrayList<>();
+            for (Map<String, Object> r : rows) {
+                if (!(r.get("figure") instanceof com.shimeta.model.ChatAttachment a)) {
+                    continue;
+                }
+                List<Map<String, Object>> fig = com.shimeta.service.OpenChatService.openAttachments(List.of(a), base);
+                if (fig.isEmpty()) {
+                    continue;
+                }
+                Map<String, Object> m = new LinkedHashMap<>(fig.get(0));
+                m.put("score", r.get("score"));
+                m.put("passed", r.get("passed"));
+                out.add(m);
+            }
+            usageRecorder.record("kb.figure_search", null, null, 200, null, 25, 0, 0, null);
+            return ResponseEntity.ok(ApiResponse.ok(out));
+        } catch (IllegalStateException e) {
+            boolean denied = e.getMessage() != null && e.getMessage().startsWith("权限不足");
+            return error(denied ? HttpStatus.FORBIDDEN : HttpStatus.BAD_GATEWAY, denied ? "kb_out_of_scope" : "upstream_error", e.getMessage());
+        } catch (IllegalArgumentException e) {
+            return error(HttpStatus.BAD_REQUEST, "invalid_parameter", e.getMessage());
+        }
+    }
+
     // ==================== 图片库（图文知识库 M2b） ====================
 
     /** 图片库操作统一的权限和错误处理；write 为真时要 kb:write */

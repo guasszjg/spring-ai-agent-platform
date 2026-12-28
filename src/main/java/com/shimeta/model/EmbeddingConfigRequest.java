@@ -17,6 +17,17 @@ public class EmbeddingConfigRequest {
     private Integer dimension;
     private Boolean isActive;
     private Boolean enabled;
+    /** M4：能处理图片、多模态请求格式、保存后设为图片向量 */
+    private Boolean imageInput;
+    private String requestFormat;
+    private Boolean imageActive;
+
+    public Boolean getImageInput() { return imageInput; }
+    public void setImageInput(Boolean imageInput) { this.imageInput = imageInput; }
+    public String getRequestFormat() { return requestFormat; }
+    public void setRequestFormat(String requestFormat) { this.requestFormat = requestFormat; }
+    public Boolean getImageActive() { return imageActive; }
+    public void setImageActive(Boolean imageActive) { this.imageActive = imageActive; }
 
     public String getId() { return id; }
     public void setId(String id) { this.id = id; }

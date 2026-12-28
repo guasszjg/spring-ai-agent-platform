@@ -101,6 +101,42 @@ public class KnowledgeFigureController {
                 CurrentActor.get()), null);
     }
 
+    public record VectorBuildRequest(Boolean confirm) {
+    }
+
+    public record VectorSearchRequest(String query) {
+    }
+
+    /** M4 补算图片向量：confirm=false 估算张数，true 开始后台补算 */
+    @PostMapping("/api/knowledge-bases/{id}/figures/vectors/build")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> buildVectors(@PathVariable String id,
+                                                                         @RequestBody(required = false) VectorBuildRequest body) {
+        return wrap(() -> service.buildVectors(id, body != null && Boolean.TRUE.equals(body.confirm()), CurrentActor.get()), null);
+    }
+
+    /** M4 以图检索试一试：一句话找图 */
+    @PostMapping(value = "/api/knowledge-bases/{id}/figures/vector-search", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<ApiResponse<List<Map<String, Object>>>> vectorSearch(@PathVariable String id,
+                                                                              @RequestBody VectorSearchRequest body) {
+        return wrap(() -> service.vectorSearch(id, body == null ? null : body.query(), null, CurrentActor.get()), null);
+    }
+
+    /** M4 以图检索试一试：一张图找相似的图 */
+    @PostMapping(value = "/api/knowledge-bases/{id}/figures/vector-search", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<ApiResponse<List<Map<String, Object>>>> vectorSearchImage(@PathVariable String id,
+                                                                                   @RequestParam("file") org.springframework.web.multipart.MultipartFile file) {
+        return wrap(() -> {
+            if (file == null || file.isEmpty() || file.getSize() > 10L * 1024 * 1024) {
+                throw new IllegalArgumentException("请上传 10 MB 以内的图片");
+            }
+            try {
+                return service.vectorSearch(id, null, file.getBytes(), CurrentActor.get());
+            } catch (java.io.IOException e) {
+                throw new IllegalArgumentException("读取图片失败");
+            }
+        }, null);
+    }
+
     /** 待确认的图批量确认当前关联 */
     @PostMapping("/api/knowledge-bases/{id}/figures/confirm-current")
     public ResponseEntity<ApiResponse<Map<String, Object>>> confirmCurrent(@PathVariable String id, @RequestBody ConfirmRequest body) {

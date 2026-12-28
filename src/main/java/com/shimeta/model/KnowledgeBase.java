@@ -177,6 +177,18 @@ public class KnowledgeBase {
     @Column(name = "figure_vlm_review", nullable = false)
     private Boolean figureVlmReview = false;
 
+    /** M4 以图检索（V85，默认关）：用图片向量按画面内容找图；门槛为空用默认值 */
+    @Column(name = "figure_vector_search", nullable = false)
+    private Boolean figureVectorSearch = false;
+
+    @Column(name = "figure_vector_threshold")
+    private Double figureVectorThreshold;
+
+    public Boolean getFigureVectorSearch() { return figureVectorSearch; }
+    public void setFigureVectorSearch(Boolean figureVectorSearch) { this.figureVectorSearch = figureVectorSearch; }
+    public Double getFigureVectorThreshold() { return figureVectorThreshold; }
+    public void setFigureVectorThreshold(Double figureVectorThreshold) { this.figureVectorThreshold = figureVectorThreshold; }
+
     public Boolean getFigureVlmReview() { return figureVlmReview; }
     public void setFigureVlmReview(Boolean figureVlmReview) { this.figureVlmReview = figureVlmReview; }
 

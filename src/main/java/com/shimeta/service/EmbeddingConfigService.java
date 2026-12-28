@@ -54,6 +54,65 @@ public class EmbeddingConfigService {
         this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
     }
 
+    private MultimodalEmbeddingClient multimodal;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setMultimodal(MultimodalEmbeddingClient multimodal) {
+        this.multimodal = multimodal;
+    }
+
+    /** 只能处理图片向量、不能当文字向量模型的格式（请求体不是 OpenAI 的 input 字符串） */
+    static boolean imageOnly(EmbeddingConfig e) {
+        return MultimodalEmbeddingClient.DASHSCOPE_MM.equals(e.getRequestFormat());
+    }
+
+    /** M4：当前用作「图片向量」的模型（启用、能处理图片） */
+    public Optional<EmbeddingConfig> getImageConfig() {
+        return repository.findFirstByImageActiveTrue()
+                .filter(e -> !Boolean.FALSE.equals(e.getEnabled()) && Boolean.TRUE.equals(e.getImageInput()));
+    }
+
+    /** 调用多模态向量接口要的参数（密钥、请求头已解密） */
+    public MultimodalEmbeddingClient.Target imageTarget(EmbeddingConfig e) {
+        return new MultimodalEmbeddingClient.Target(e.getBaseUrl(), decryptKey(e.getApiKeyEncrypted()), decryptHeaders(e),
+                e.getModelName(), e.getRequestFormat());
+    }
+
+    @Transactional
+    public void activateImage(String id) {
+        EmbeddingConfig entity = repository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("未找到对应的 Embedding 配置: " + id));
+        if (!Boolean.TRUE.equals(entity.getImageInput())) {
+            throw new IllegalArgumentException("这个模型没有勾选「能处理图片」，不能用作图片向量");
+        }
+        repository.clearImageActiveExcept(id);
+        entity.setImageActive(true);
+        entity.setEnabled(true);
+        repository.save(entity);
+    }
+
+    @Transactional
+    public void clearImage(String id) {
+        repository.findById(id).ifPresent(e -> {
+            e.setImageActive(false);
+            repository.save(e);
+        });
+    }
+
+    /** 多模态设置：能处理图片、请求格式；不能处理图片时清掉图片向量标记，只能处理图片的格式不能当文字向量模型 */
+    private void applyImageFields(EmbeddingConfig entity, EmbeddingConfigRequest req) {
+        if (req.getImageInput() != null) {
+            entity.setImageInput(req.getImageInput());
+        }
+        if (req.getRequestFormat() != null) {
+            entity.setRequestFormat(MultimodalEmbeddingClient.normalizeFormat(req.getRequestFormat()));
+        }
+        if (!Boolean.TRUE.equals(entity.getImageInput())) {
+            entity.setImageActive(false);
+            entity.setRequestFormat(null);
+        }
+    }
+
     public List<EmbeddingConfigView> listViews() {
         return repository.findAllByOrderByCreatedAtDesc().stream()
                 .map(this::toView)
@@ -66,14 +125,13 @@ public class EmbeddingConfigService {
             return active;
         }
         // 如果没有标记为 active 的，但列表中有启用的项，自愈将第一项置为 active
-        List<EmbeddingConfig> all = repository.findAllByOrderByCreatedAtDesc();
-        if (!all.isEmpty()) {
-            EmbeddingConfig first = all.get(0);
-            first.setIsActive(true);
-            repository.save(first);
-            return Optional.of(first);
-        }
-        return Optional.empty();
+        Optional<EmbeddingConfig> first = repository.findAllByOrderByCreatedAtDesc().stream()
+                .filter(e -> !imageOnly(e)).findFirst();
+        first.ifPresent(f -> {
+            f.setIsActive(true);
+            repository.save(f);
+        });
+        return first;
     }
 
     public Optional<EmbeddingConfig> getById(String id) {
@@ -102,9 +160,13 @@ public class EmbeddingConfigService {
         entity.setModelName(req.getModelName().trim());
         entity.setDimension(req.getDimension() != null && req.getDimension() > 0 ? req.getDimension() : 1024);
         entity.setEnabled(req.getEnabled() == null || req.getEnabled());
+        applyImageFields(entity, req);
+        if (imageOnly(entity) && Boolean.TRUE.equals(req.getIsActive())) {
+            throw new IllegalArgumentException("百炼多模态格式只能用作图片向量，不能设为文字向量模型");
+        }
 
         long count = repository.count();
-        boolean makeActive = Boolean.TRUE.equals(req.getIsActive()) || count == 0;
+        boolean makeActive = !imageOnly(entity) && (Boolean.TRUE.equals(req.getIsActive()) || count == 0);
         if (makeActive) {
             repository.deactivateAll();
             entity.setIsActive(true);
@@ -112,6 +174,10 @@ public class EmbeddingConfigService {
             entity.setIsActive(false);
         }
 
+        if (Boolean.TRUE.equals(req.getImageActive()) && Boolean.TRUE.equals(entity.getImageInput())) {
+            repository.clearImageActiveExcept("");
+            entity.setImageActive(true);
+        }
         return toView(repository.save(entity));
     }
 
@@ -144,9 +210,17 @@ public class EmbeddingConfigService {
         if (req.getEnabled() != null) {
             entity.setEnabled(req.getEnabled());
         }
+        applyImageFields(entity, req);
+        if (imageOnly(entity) && (Boolean.TRUE.equals(req.getIsActive()) || Boolean.TRUE.equals(entity.getIsActive()))) {
+            throw new IllegalArgumentException("百炼多模态格式只能用作图片向量，不能当文字向量模型；请先把别的模型设为生效");
+        }
         if (Boolean.TRUE.equals(req.getIsActive())) {
             repository.deactivateOthers(id);
             entity.setIsActive(true);
+        }
+        if (Boolean.TRUE.equals(req.getImageActive()) && Boolean.TRUE.equals(entity.getImageInput())) {
+            repository.clearImageActiveExcept(id);
+            entity.setImageActive(true);
         }
 
         return toView(repository.save(entity));
@@ -156,6 +230,9 @@ public class EmbeddingConfigService {
     public void activate(String id) {
         EmbeddingConfig entity = repository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("未找到对应的 Embedding 配置: " + id));
+        if (imageOnly(entity)) {
+            throw new IllegalArgumentException("百炼多模态格式只能用作图片向量，不能设为文字向量模型");
+        }
         repository.deactivateOthers(id);
         entity.setIsActive(true);
         entity.setEnabled(true);
@@ -170,7 +247,7 @@ public class EmbeddingConfigService {
         repository.delete(entity);
         if (wasActive) {
             // 自动将剩余的第一个置为 active
-            repository.findAllByOrderByCreatedAtDesc().stream().findFirst().ifPresent(f -> {
+            repository.findAllByOrderByCreatedAtDesc().stream().filter(f -> !imageOnly(f)).findFirst().ifPresent(f -> {
                 f.setIsActive(true);
                 repository.save(f);
             });
@@ -183,8 +260,9 @@ public class EmbeddingConfigService {
     public Map<String, Object> probe(String id) {
         EmbeddingConfig entity = repository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("未找到对应的 Embedding 配置: " + id));
-        Map<String, Object> result = ping(entity.getBaseUrl(), decryptKey(entity.getApiKeyEncrypted()),
-                decryptHeaders(entity), entity.getModelName());
+        Map<String, Object> result = Boolean.TRUE.equals(entity.getImageInput()) && multimodal != null
+                ? multimodal.probe(imageTarget(entity))
+                : ping(entity.getBaseUrl(), decryptKey(entity.getApiKeyEncrypted()), decryptHeaders(entity), entity.getModelName());
         boolean ok = Boolean.TRUE.equals(result.get("success"));
         entity.setLastProbeStatus(ok ? "SUCCESS" : "FAILED");
         entity.setLastProbeMessage(String.valueOf(result.get("message")));
@@ -210,6 +288,10 @@ public class EmbeddingConfigService {
         Map<String, String> savedHeaders = saved != null ? decryptHeaders(saved) : Map.of();
         Map<String, String> headers = req.getCustomHeaders() != null
                 ? mergeHeaders(req.getCustomHeaders(), savedHeaders) : savedHeaders;
+        if (Boolean.TRUE.equals(req.getImageInput()) && multimodal != null) {
+            return multimodal.probe(new MultimodalEmbeddingClient.Target(normalizeBaseUrl(req.getBaseUrl()), apiKey, headers,
+                    req.getModelName().trim(), MultimodalEmbeddingClient.normalizeFormat(req.getRequestFormat())));
+        }
         return ping(req.getBaseUrl(), apiKey, headers, req.getModelName().trim());
     }
 

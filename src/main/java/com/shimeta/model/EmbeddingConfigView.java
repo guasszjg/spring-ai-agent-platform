@@ -13,6 +13,16 @@ public class EmbeddingConfigView {
     private Integer dimension;
     private Boolean isActive;
     private Boolean enabled;
+    private boolean imageInput;
+    private String requestFormat;
+    private boolean imageActive;
+
+    public boolean isImageInput() { return imageInput; }
+    public void setImageInput(boolean imageInput) { this.imageInput = imageInput; }
+    public String getRequestFormat() { return requestFormat; }
+    public void setRequestFormat(String requestFormat) { this.requestFormat = requestFormat; }
+    public boolean isImageActive() { return imageActive; }
+    public void setImageActive(boolean imageActive) { this.imageActive = imageActive; }
     private String lastProbeStatus;
     private String lastProbeMessage;
     private LocalDateTime lastProbeAt;
@@ -40,6 +50,9 @@ public class EmbeddingConfigView {
         view.setDimension(entity.getDimension());
         view.setIsActive(entity.getIsActive() != null && entity.getIsActive());
         view.setEnabled(entity.getEnabled() != null && entity.getEnabled());
+        view.setImageInput(Boolean.TRUE.equals(entity.getImageInput()));
+        view.setRequestFormat(entity.getRequestFormat());
+        view.setImageActive(Boolean.TRUE.equals(entity.getImageActive()));
         view.setLastProbeStatus(entity.getLastProbeStatus());
         view.setLastProbeMessage(entity.getLastProbeMessage());
         view.setLastProbeAt(entity.getLastProbeAt());

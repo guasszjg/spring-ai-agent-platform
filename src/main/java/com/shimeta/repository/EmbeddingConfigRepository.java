@@ -14,6 +14,12 @@ public interface EmbeddingConfigRepository extends JpaRepository<EmbeddingConfig
 
     Optional<EmbeddingConfig> findFirstByIsActiveTrue();
 
+    Optional<EmbeddingConfig> findFirstByImageActiveTrue();
+
+    @Modifying
+    @Query("UPDATE EmbeddingConfig e SET e.imageActive = false WHERE e.id != :activeId")
+    void clearImageActiveExcept(String activeId);
+
     List<EmbeddingConfig> findAllByOrderByCreatedAtDesc();
 
     @Modifying

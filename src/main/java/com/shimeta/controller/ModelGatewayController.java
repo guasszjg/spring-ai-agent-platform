@@ -385,6 +385,31 @@ public class ModelGatewayController {
         }
     }
 
+    /** M4：设为图片向量模型（和文字生效的向量模型分开，只能选能处理图片的） */
+    @PostMapping("/embeddings/{id}/activate-image")
+    public ResponseEntity<ApiResponse<Void>> activateImageEmbedding(@PathVariable String id) {
+        if (!checkAdmin()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(ApiResponse.error("权限不足：仅超级管理员可设置图片向量模型"));
+        }
+        try {
+            embeddingConfigService.activateImage(id);
+            return ResponseEntity.ok(ApiResponse.ok("已设为图片向量模型", null));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
+        }
+    }
+
+    @PostMapping("/embeddings/{id}/clear-image")
+    public ResponseEntity<ApiResponse<Void>> clearImageEmbedding(@PathVariable String id) {
+        if (!checkAdmin()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(ApiResponse.error("权限不足：仅超级管理员可设置图片向量模型"));
+        }
+        embeddingConfigService.clearImage(id);
+        return ResponseEntity.ok(ApiResponse.ok("已不再用作图片向量模型", null));
+    }
+
     @DeleteMapping("/embeddings/{id}")
     public ResponseEntity<ApiResponse<Void>> deleteEmbedding(@PathVariable String id) {
         if (!checkAdmin()) {
