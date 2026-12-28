@@ -1424,7 +1424,10 @@ public class KnowledgeFigureService {
                 skipped.put(f.getId(), "SIBLING_ONLY");
                 continue;
             }
-            if (!relevantToQuery(f, qTokens, qTokens.isEmpty() ? Set.of() : chromeByDoc.computeIfAbsent(f.getDocumentId(), this::relevanceChrome))) {
+            // 人工关联、图注关联到命中段落的图是确定的，不再要求图里的字和问题有相同的词
+            // （截图里的字常常和问题对不上，例如「节目编辑器」的截图里只有天气元素的文字）
+            boolean confirmed = !siblingOnly && (KnowledgeChunkFigure.MANUAL.equals(o[1]) || KnowledgeChunkFigure.CAPTION.equals(o[1]));
+            if (!confirmed && !relevantToQuery(f, qTokens, qTokens.isEmpty() ? Set.of() : chromeByDoc.computeIfAbsent(f.getDocumentId(), this::relevanceChrome))) {
                 skipped.put(f.getId(), siblingOnly ? "SIBLING_ONLY" : "NOT_RELEVANT");
                 continue;
             }

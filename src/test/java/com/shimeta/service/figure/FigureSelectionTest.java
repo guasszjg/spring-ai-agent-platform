@@ -103,6 +103,19 @@ class FigureSelectionTest {
     }
 
     @Test
+    void manualLinkIsKeptEvenWhenFigureTextDiffers() {
+        // 截图里只有天气元素的字，和「节目编辑器」没有相同的词；人工关联的照样带
+        fig("f1", "s1", 9, "雨水 1℃ 湿度 北京市", true);
+        links.add(new KnowledgeChunkFigure("c1", "f1", KnowledgeChunkFigure.MANUAL, 1.0));
+        var sel = service.selectFigures(List.of(chunk("c1", 0.9)), Map.of(), 3, "介绍下节目编辑器");
+        assertEquals(List.of("f1"), sel.attachments().stream().map(a -> a.figureId()).toList());
+        // 按位置自动关联的仍要求相关
+        links.clear();
+        links.add(new KnowledgeChunkFigure("c1", "f1", KnowledgeChunkFigure.POSITION, 1.0));
+        assertEquals("ALL_FILTERED", service.selectFigures(List.of(chunk("c1", 0.9)), Map.of(), 3, "介绍下节目编辑器").report().get("result"));
+    }
+
+    @Test
     void tellsNoLinksFromNoChunks() {
         assertEquals("NO_CHUNKS", service.selectFigures(List.of(), Map.of(), 3, "发布").report().get("result"));
         assertEquals("NO_LINKS", service.selectFigures(List.of(chunk("c1", 0.9)), Map.of(), 3, "发布").report().get("result"));
