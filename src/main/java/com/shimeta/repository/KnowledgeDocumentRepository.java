@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -36,6 +37,8 @@ public interface KnowledgeDocumentRepository extends JpaRepository<KnowledgeDocu
                                             Pageable pageable);
 
     Optional<KnowledgeDocument> findByExternalDocId(String externalDocId);
+
+    List<KnowledgeDocument> findByIndexingStatusIn(Collection<String> statuses);
 
     long countByKnowledgeBaseId(String knowledgeBaseId);
 

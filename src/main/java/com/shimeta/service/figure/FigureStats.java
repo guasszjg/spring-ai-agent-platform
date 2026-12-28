@@ -15,7 +15,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
 /**
- * 每份文档的图片处理统计（knowledge_documents.figure_stats，V80，JSON）：
+ * 每份文档的图片处理统计（knowledge_documents.figure_stats，V81，JSON）：
  * extractMs（最近一次取图耗时）、extractedAt、figures（取出几张）、recognizeCalls（实际调用识别模型次数）、
  * cacheHits（命中识别缓存、没花钱的次数）、tokens（识别用掉的 token）、recognizeMs（识别累计耗时）、failed（识别失败张数）。
  * 每次重新取图时清零重算；识别是取图之后陆续完成的，逐张累加。

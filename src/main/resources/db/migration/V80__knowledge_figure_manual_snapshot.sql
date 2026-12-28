@@ -1,4 +1,4 @@
--- V79：人工关联在分块重建后不丢。人工关联记下分块正文的开头、结尾（去空白各 60 字），重建后按它找回新分块；
+-- V80：人工关联在分块重建后不丢。人工关联记下分块正文的开头、结尾（去空白各 60 字），重建后按它找回新分块；
 -- 找不到或有多段一样时不自动改挂，列入待确认。同时记下人工决定的操作人和时间。
 ALTER TABLE knowledge_chunk_figures ADD COLUMN IF NOT EXISTS chunk_head VARCHAR(80);
 ALTER TABLE knowledge_chunk_figures ADD COLUMN IF NOT EXISTS chunk_tail VARCHAR(80);

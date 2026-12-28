@@ -232,7 +232,7 @@ public class FigurePipeline {
     private final Map<String, Map<String, Integer[]>> pageCache = new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
-     * 分块开头、结尾在 PDF 哪一页（0 起），只做关联时的位置佐证。存在分块表（V78 page_start / page_end），
+     * 分块开头、结尾在 PDF 哪一页（0 起），只做关联时的位置佐证。存在分块表（V79 page_start / page_end），
      * 有分块还没算过（新上传、重建、新增派生切片）时读一次 PDF 重算整份文档并写回；-1 表示找过没找到。
      */
     private Map<String, Integer[]> chunkPages(String chunkDocumentId, List<KnowledgeDocumentChunkRepository.ChunkRow> rows) {

@@ -35,6 +35,18 @@ public class KnowledgeFigure {
     public static final String LINK_NO_MATCH = "NO_MATCH";
     public static final String LINK_SKIPPED_LIMIT = "SKIPPED_LIMIT";
     public static final String LINK_FAILED = "FAILED";
+    /** 知识库里直接上传的图片（M2b）：不关联文档切片，自己就是一条知识 */
+    public static final String LINK_STANDALONE = "STANDALONE";
+    public static final String SOURCE_DOCUMENT = "DOCUMENT";
+    public static final String SOURCE_UPLOAD = "UPLOAD";
+    /** 图片库里每张图对应的文档记录：外部文档 ID 的前缀、解析方式 */
+    public static final String IMAGE_ITEM_DOC_PREFIX = "img-";
+    public static final String IMAGE_ITEM_PARSER = "IMAGE_ITEM";
+
+    public static boolean isImageItemDoc(String externalDocId) {
+        return externalDocId != null && externalDocId.startsWith(IMAGE_ITEM_DOC_PREFIX);
+    }
+
     /** 管理员取消了全部关联：以后不再自动关联 */
     public static final String LINK_MANUAL_NONE = "MANUAL_NONE";
 
@@ -116,6 +128,13 @@ public class KnowledgeFigure {
     @Column(nullable = false)
     private Boolean enabled = true;
 
+    /** DOCUMENT：文档内嵌图片；UPLOAD：知识库里直接上传的图片 */
+    @Column(nullable = false, length = 16)
+    private String source = SOURCE_DOCUMENT;
+
+    @Column(name = "description_edited", nullable = false)
+    private Boolean descriptionEdited = false;
+
     /** 在页面上的上下边（从页顶算起，0～1）；Word 为空 */
     @Column(name = "pos_top")
     private Double posTop;
@@ -130,15 +149,15 @@ public class KnowledgeFigure {
     @Column(name = "anchor_after", length = 200)
     private String anchorAfter;
 
-    /** 待确认原因（V77）：NO_BEFORE / SPLIT；空为不用确认。人工关联或取消后清空 */
+    /** 待确认原因（V78）：NO_BEFORE / SPLIT；空为不用确认。人工关联或取消后清空 */
     @Column(name = "link_review", length = 16)
     private String linkReview;
 
-    /** 关联依据（V77，JSON）：规则、候选分块（来源、分数）、没采用的原因 */
+    /** 关联依据（V78，JSON）：规则、候选分块（来源、分数）、没采用的原因 */
     @Column(name = "link_evidence", columnDefinition = "TEXT")
     private String linkEvidence;
 
-    /** 最近一次人工决定（确认、改挂、取消关联）的操作人和时间（V79） */
+    /** 最近一次人工决定（确认、改挂、取消关联）的操作人和时间（V80） */
     @Column(name = "decided_by", length = 64)
     private String decidedBy;
 
@@ -229,6 +248,11 @@ public class KnowledgeFigure {
     public void setLinkStatus(String linkStatus) { this.linkStatus = linkStatus; }
     public String getErrorMessage() { return errorMessage; }
     public void setErrorMessage(String errorMessage) { this.errorMessage = errorMessage; }
+    public String getSource() { return source; }
+    public void setSource(String source) { this.source = source; }
+    public Boolean getDescriptionEdited() { return descriptionEdited; }
+    public void setDescriptionEdited(Boolean descriptionEdited) { this.descriptionEdited = descriptionEdited; }
+    public boolean standalone() { return SOURCE_UPLOAD.equals(source); }
     public Boolean getEnabled() { return enabled; }
     public void setEnabled(Boolean enabled) { this.enabled = enabled; }
     public LocalDateTime getCreatedAt() { return createdAt; }

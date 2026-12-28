@@ -53,6 +53,12 @@ public class KnowledgeIndexRebuildService {
     private final EmbeddingConfigService embeddingConfigService;
     private final ObjectStorageService objectStorageService;
     private final SpringAiKnowledgeBaseProvider springAiProvider;
+    private com.shimeta.service.figure.KnowledgeImageItemService imageItems;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setImageItems(@org.springframework.context.annotation.Lazy com.shimeta.service.figure.KnowledgeImageItemService imageItems) {
+        this.imageItems = imageItems;
+    }
     private final Map<String, Status> statuses = new ConcurrentHashMap<>();
     private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "kb-index-rebuild");
@@ -123,6 +129,12 @@ public class KnowledgeIndexRebuildService {
                 if (doc.getExternalDocId() == null || doc.getExternalDocId().isBlank()) {
                     skipped++;
                     addError(errors, doc.getName() + "：没有切片记录，已跳过");
+                } else if (com.shimeta.model.KnowledgeFigure.isImageItemDoc(doc.getExternalDocId())) {
+                    // 图片库的图：原件是图片，不按文档重新解析；按说明和识别结果重建它的检索切片（重新向量化）
+                    if (imageItems != null) {
+                        imageItems.reindex(kb, doc);
+                    }
+                    rebuilt++;
                 } else if (doc.getObjectKey() == null || doc.getObjectKey().isBlank() || !objectStorageService.exists(doc.getObjectKey())) {
                     skipped++;
                     addError(errors, doc.getName() + "：找不到上传时保存的原件，已跳过（可删除后重新上传）");

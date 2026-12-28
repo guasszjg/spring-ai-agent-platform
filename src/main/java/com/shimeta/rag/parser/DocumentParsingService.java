@@ -47,6 +47,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
@@ -114,6 +115,14 @@ public class DocumentParsingService {
 
     /** @param pdfOcr PDF 每页转成图片后 OCR，不读文字层；对其他格式没有影响 */
     public ParseResult parse(byte[] fileBytes, String filename, boolean pdfOcr) {
+        return parse(fileBytes, filename, pdfOcr, null);
+    }
+
+    /**
+     * 多格式解析，支持可选的 PDF 强制 OCR 逐页进度回调 {@code ocrPageProgress.accept(donePages, totalPages)}。
+     */
+    public ParseResult parse(byte[] fileBytes, String filename, boolean pdfOcr,
+                             BiConsumer<Integer, Integer> ocrPageProgress) {
         if (fileBytes == null || fileBytes.length == 0) {
             return ParseResult.ofText("", "UNKNOWN", "EMPTY", Map.of());
         }
@@ -127,7 +136,9 @@ public class DocumentParsingService {
                 case "docx" -> parseDocx(fileBytes);
                 case "xlsx", "xls" -> parseSpreadsheet(fileBytes, ext);
                 case "html", "htm" -> parseHtml(fileBytes);
-                case "pdf" -> pdfOcr ? parsePdfByOcr(fileBytes, filename) : parsePdf(fileBytes, filename);
+                case "pptx" -> parsePptx(fileBytes);
+                case "zip" -> parseZip(fileBytes);
+                case "pdf" -> pdfOcr ? parsePdfByOcr(fileBytes, filename, ocrPageProgress) : parsePdf(fileBytes, filename);
                 case "png", "jpg", "jpeg", "bmp", "webp" -> parseImage(fileBytes, filename, ext);
                 case "json" -> parseJson(fileBytes);
                 default -> parsePlainText(fileBytes, ext);
@@ -135,6 +146,11 @@ public class DocumentParsingService {
         } catch (PdfOcrException e) {
             throw e;
         } catch (Exception e) {
+            // 压缩包和 PPTX 是二进制文件：读不了时不能当纯文本入库（会把乱码存进知识库）
+            if ("zip".equals(ext) || "pptx".equals(ext)) {
+                log.warn("解析失败 filename={}: {}", filename, e.getMessage());
+                return unreadable(ext, e);
+            }
             log.warn("专业解析失败，平滑降级至通用纯文本直读: filename={}, error={}", filename, e.getMessage());
             return parsePlainText(fileBytes, ext);
         }
@@ -504,6 +520,119 @@ public class DocumentParsingService {
         return cells.stream().allMatch(v -> v.length() <= 16 && !v.matches(".*\\d.*") && v.matches(".*\\p{L}.*"));
     }
 
+    /**
+     * PPTX 解析（M1b）：按幻灯片输出，每页以「## 【第 N 页】 标题」开头，再接文本框、表格和备注里的文字。
+     * 页码标记带括号，图片按它关联到本页（标题相同的几页不会互相串）；标题取标题占位符，没有时取第一个文本框的第一行。
+     */
+    private ParseResult parsePptx(byte[] bytes) throws java.io.IOException {
+        StringBuilder sb = new StringBuilder();
+        int slideCount = 0;
+        try (org.apache.poi.xslf.usermodel.XMLSlideShow show =
+                     new org.apache.poi.xslf.usermodel.XMLSlideShow(new ByteArrayInputStream(bytes))) {
+            for (org.apache.poi.xslf.usermodel.XSLFSlide slide : show.getSlides()) {
+                slideCount++;
+                String title = FigureExtractor.slideTitle(slide);
+                sb.append("## ").append(FigureExtractor.slideMarker(slideCount));
+                if (!title.isEmpty()) {
+                    sb.append(' ').append(title);
+                }
+                sb.append("\n\n");
+                StringBuilder body = new StringBuilder();
+                appendPptxShapes(body, slide.getShapes(), title);
+                if (slide.getNotes() != null) {
+                    StringBuilder notes = new StringBuilder();
+                    appendPptxShapes(notes, slide.getNotes().getShapes(), "");
+                    String n = notes.toString().strip();
+                    if (!n.isEmpty() && !n.matches("\\d+")) {
+                        body.append("备注：").append(n).append("\n");
+                    }
+                }
+                sb.append(body.toString().strip()).append("\n\n");
+            }
+        }
+        String text = sb.toString().replaceAll("\\n{3,}", "\n\n").trim();
+        // 只有页码标记、没有任何标题和文字时算空（标题也是正文）
+        boolean empty = text.replaceAll("(?m)^## 【第 \\d+ 页】\\s*$", "").isBlank();
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("slideCount", slideCount);
+        return ParseResult.ofText(empty ? "" : text, "PPTX", "PPTX_POI_PARSER", meta);
+    }
+
+    private static void appendPptxShapes(StringBuilder sb, List<org.apache.poi.xslf.usermodel.XSLFShape> shapes, String skipTitle) {
+        for (org.apache.poi.xslf.usermodel.XSLFShape shape : shapes) {
+            if (shape instanceof org.apache.poi.xslf.usermodel.XSLFGroupShape group) {
+                appendPptxShapes(sb, group.getShapes(), skipTitle);
+            } else if (shape instanceof org.apache.poi.xslf.usermodel.XSLFTable table) {
+                for (org.apache.poi.xslf.usermodel.XSLFTableRow row : table.getRows()) {
+                    List<String> cells = new ArrayList<>();
+                    for (org.apache.poi.xslf.usermodel.XSLFTableCell cell : row.getCells()) {
+                        String c = cell.getText() == null ? "" : cell.getText().strip().replaceAll("\\s+", " ");
+                        if (!c.isEmpty()) {
+                            cells.add(c);
+                        }
+                    }
+                    if (!cells.isEmpty()) {
+                        sb.append(String.join(" | ", cells)).append('\n');
+                    }
+                }
+                sb.append('\n');
+            } else if (shape instanceof org.apache.poi.xslf.usermodel.XSLFTextShape textShape) {
+                if (FigureExtractor.isPptxChrome(textShape)) {
+                    continue;
+                }
+                for (org.apache.poi.xslf.usermodel.XSLFTextParagraph p : textShape.getTextParagraphs()) {
+                    String line = p.getText() == null ? "" : p.getText().strip();
+                    if (line.isEmpty() || line.equals(skipTitle)) {
+                        continue;
+                    }
+                    sb.append(p.isBullet() ? "- " : "").append(line).append('\n');
+                }
+                sb.append('\n');
+            }
+        }
+    }
+
+    private static ParseResult unreadable(String ext, Exception e) {
+        String desc;
+        String format;
+        if ("zip".equals(ext)) {
+            format = "ZIP";
+            desc = e instanceof ZipDocument.LimitException
+                    ? "【压缩包无法处理】" + e.getMessage() + "。请只放一份 Markdown / HTML 文档和它引用的图片。"
+                    : "【压缩包无法读取】文件已损坏或不是 zip 格式，请重新打包后上传。";
+        } else {
+            format = "PPTX";
+            desc = "【PPT 无法读取】文件已损坏或不是有效的 .pptx。旧版 .ppt 请先用 PowerPoint 另存为 .pptx 再上传。";
+        }
+        return new ParseResult(desc, format, format + "_UNREADABLE", false, desc.length(), 0, Map.of("unreadable", true));
+    }
+
+    /**
+     * zip 包解析（M1b）：包里放一份 Markdown 或 HTML 和它引用的本地图片。只解析主文档正文，
+     * 包内图片的图注（alt、figcaption）留在正文里，图片本身由 {@link FigureExtractor} 处理。
+     */
+    private ParseResult parseZip(byte[] bytes) throws java.io.IOException {
+        ZipDocument zip = ZipDocument.read(bytes);
+        if (!zip.hasMain()) {
+            String desc = "【压缩包里没有 Markdown 或 HTML 文档】请把 .md / .html 文件和它引用的图片一起打成 zip 再上传。";
+            return new ParseResult(desc, "ZIP", "ZIP_NO_DOCUMENT", false, desc.length(), 0, Map.of("unreadable", true));
+        }
+        Map<String, Object> extra = new LinkedHashMap<>();
+        ParseResult inner;
+        if (zip.isHtml()) {
+            inner = parseHtml(zip.htmlTextBytes());
+        } else {
+            inner = parsePlainText(zip.markdownText().getBytes(StandardCharsets.UTF_8), "md");
+        }
+        extra.putAll(inner.metadata());
+        extra.put("zipMainDocument", zip.mainName());
+        extra.put("zipImageCount", zip.imageCount());
+        if (zip.documentCount() > 1) {
+            // 一个包只处理一份文档：其余的在上传结果里提示
+            extra.put("zipIgnoredDocuments", zip.documentCount() - 1);
+        }
+        return ParseResult.ofText(inner.text(), inner.format(), inner.parserType(), extra);
+    }
     private static final Set<String> HTML_BLOCK_TAGS = Set.of(
             "p", "div", "section", "article", "main", "header", "footer", "aside", "nav", "ul", "ol", "li", "dl", "dt", "dd",
             "table", "thead", "tbody", "tfoot", "tr", "pre", "blockquote", "figure", "figcaption", "form", "fieldset",
@@ -641,7 +770,7 @@ public class DocumentParsingService {
      * 强制 OCR：每页按 {@value #OCR_DPI} DPI 渲染成 PNG，逐页交给 OCR，按页拼回全文。
      * 某页没识别出字时跳过；全部页都失败才报错。
      */
-    private ParseResult parsePdfByOcr(byte[] bytes, String filename) {
+    private ParseResult parsePdfByOcr(byte[] bytes, String filename, BiConsumer<Integer, Integer> ocrPageProgress) {
         if (ocrService == null || !ocrService.isAvailable()) {
             throw new PdfOcrException("没有可用的 OCR 服务，请先在「模型网关 › OCR 识别」里配置并启用");
         }
@@ -661,9 +790,15 @@ public class DocumentParsingService {
                 throw new PdfOcrException("强制 OCR 最多处理 " + MAX_OCR_PAGES + " 页，这个文件有 " + pageCount
                         + " 页。请拆分后再上传，或取消强制 OCR");
             }
+            if (ocrPageProgress != null) {
+                ocrPageProgress.accept(0, pageCount);
+            }
             PDFRenderer renderer = new PDFRenderer(document);
             String base = filename == null ? "document" : filename.replaceAll("(?i)\\.pdf$", "");
             for (int i = 0; i < pageCount; i++) {
+                if (Thread.currentThread().isInterrupted()) {
+                    throw new PdfOcrException("OCR 解析任务已取消");
+                }
                 byte[] png;
                 try {
                     java.awt.image.BufferedImage image = renderer.renderImageWithDPI(i, OCR_DPI, ImageType.RGB);
@@ -674,6 +809,9 @@ public class DocumentParsingService {
                     failedPages++;
                     lastError = "第 " + (i + 1) + " 页转图片失败：" + e.getMessage();
                     pages.add("");
+                    if (ocrPageProgress != null) {
+                        ocrPageProgress.accept(i + 1, pageCount);
+                    }
                     continue;
                 }
                 OcrService.OcrResult r = ocrService.parseImage(png, base + "-p" + (i + 1) + ".png");
@@ -685,6 +823,9 @@ public class DocumentParsingService {
                     failedPages++;
                     lastError = r.errorMessage();
                     pages.add("");
+                }
+                if (ocrPageProgress != null) {
+                    ocrPageProgress.accept(i + 1, pageCount);
                 }
             }
         } catch (PdfOcrException e) {

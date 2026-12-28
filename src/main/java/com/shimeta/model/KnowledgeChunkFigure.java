@@ -39,14 +39,14 @@ public class KnowledgeChunkFigure {
 
     private LocalDateTime createdAt;
 
-    /** 人工关联时分块正文的开头、结尾（去空白，各 60 字，V79）：分块重建后按它找回新分块 */
+    /** 人工关联时分块正文的开头、结尾（去空白，各 60 字，V80）：分块重建后按它找回新分块 */
     @Column(name = "chunk_head", length = 80)
     private String chunkHead;
 
     @Column(name = "chunk_tail", length = 80)
     private String chunkTail;
 
-    /** 谁、什么时候做的人工决定（V79） */
+    /** 谁、什么时候做的人工决定（V80） */
     @Column(name = "decided_by", length = 64)
     private String decidedBy;
 

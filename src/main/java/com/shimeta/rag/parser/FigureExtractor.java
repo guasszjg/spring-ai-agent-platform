@@ -18,6 +18,11 @@ import org.apache.pdfbox.pdmodel.graphics.form.PDFormXObject;
 import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.apache.pdfbox.util.Matrix;
+import org.apache.poi.xslf.usermodel.XMLSlideShow;
+import org.apache.poi.xslf.usermodel.XSLFGroupShape;
+import org.apache.poi.xslf.usermodel.XSLFPictureShape;
+import org.apache.poi.xslf.usermodel.XSLFShape;
+import org.apache.poi.xslf.usermodel.XSLFSlide;
 import org.apache.poi.xwpf.usermodel.IBodyElement;
 import org.apache.poi.xwpf.usermodel.XWPFDocument;
 import org.apache.poi.xwpf.usermodel.XWPFParagraph;
@@ -47,7 +52,8 @@ import java.util.regex.Pattern;
 
 /**
  * 图文知识库：从 Word / 文字层 PDF 里取出内嵌位图，过滤装饰图，找明确图注（「图 3-2 …」「Figure 2 …」、Word 题注样式）。
- * 不改动正文解析结果。矢量图、扫描件、Markdown / HTML 本期不处理。
+ * 不改动正文解析结果。矢量图、扫描件本期不处理。
+ * M1b：PPTX 取每张幻灯片上的图片（幻灯片标题当图注、章节），Markdown / HTML 以 zip 包（文档 + 图片）上传时取包内本地图片。
  */
 public final class FigureExtractor {
 
@@ -94,7 +100,7 @@ public final class FigureExtractor {
 
     public static boolean supports(String filename) {
         String ext = ext(filename);
-        return "docx".equals(ext) || "pdf".equals(ext);
+        return "docx".equals(ext) || "pdf".equals(ext) || "pptx".equals(ext) || "zip".equals(ext);
     }
 
     public static Extraction extract(byte[] bytes, String filename, int maxFigures) {
@@ -105,6 +111,8 @@ public final class FigureExtractor {
             return switch (ext(filename)) {
                 case "docx" -> fromDocx(bytes, maxFigures);
                 case "pdf" -> fromPdf(bytes, maxFigures);
+                case "pptx" -> fromPptx(bytes, maxFigures);
+                case "zip" -> fromZip(bytes, maxFigures);
                 default -> Extraction.empty();
             };
         } catch (Exception e) {
@@ -282,6 +290,110 @@ public final class FigureExtractor {
         return s.length() > 280 ? s.substring(0, 280) : s;
     }
 
+    // ==================== PPTX（M1b） ====================
+
+    private static Extraction fromPptx(byte[] bytes, int maxFigures) throws IOException {
+        List<Raw> raws = new ArrayList<>();
+        Map<String, java.util.Set<Integer>> slidesBySha = new HashMap<>();
+        try (XMLSlideShow show = new XMLSlideShow(new ByteArrayInputStream(bytes))) {
+            int index = 0;
+            for (XSLFSlide slide : show.getSlides()) {
+                String title = slideTitle(slide);
+                // 图注 =「【第 N 页】 标题」：正文里每页都以它开头，图片按它关联到本页，标题相同的几页不会串
+                String caption = slideMarker(index + 1) + (title.isEmpty() ? "" : " " + title);
+                List<byte[]> pics = new ArrayList<>();
+                collectPictures(slide.getShapes(), pics);
+                for (byte[] data : pics) {
+                    slidesBySha.computeIfAbsent(sha256(data), k -> new java.util.HashSet<>()).add(index);
+                    raws.add(new Raw(data, index, title.isEmpty() ? null : title, caption, 1));
+                }
+                index++;
+            }
+        }
+        Map<String, Integer> pagesBySha = new HashMap<>();
+        slidesBySha.forEach((sha, slides) -> pagesBySha.put(sha, slides.size()));
+        return finish(raws, pagesBySha, 0, maxFigures);
+    }
+
+    /** PPTX 正文和图注共用的页码标记 */
+    public static String slideMarker(int slideNo) {
+        return "【第 " + slideNo + " 页】";
+    }
+
+    /** 幻灯片标题：标题占位符；没有时取第一个文本框的第一行（很多 PPT 用文本框写标题）。都没有返回空字符串 */
+    public static String slideTitle(XSLFSlide slide) {
+        String title = slide.getTitle();
+        if (title == null || title.isBlank()) {
+            title = firstLine(slide.getShapes());
+        }
+        if (title == null) {
+            return "";
+        }
+        title = title.strip().replaceAll("\\s+", " ");
+        return title.length() > 80 ? title.substring(0, 80) : title;
+    }
+
+    private static String firstLine(List<XSLFShape> shapes) {
+        for (XSLFShape shape : shapes) {
+            if (shape instanceof XSLFGroupShape group) {
+                String s = firstLine(group.getShapes());
+                if (s != null) {
+                    return s;
+                }
+            } else if (shape instanceof org.apache.poi.xslf.usermodel.XSLFTextShape ts && !isPptxChrome(ts)) {
+                for (var p : ts.getTextParagraphs()) {
+                    String line = p.getText() == null ? "" : p.getText().strip();
+                    if (!line.isEmpty()) {
+                        return line;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    /** 页脚、页码、日期占位符：不当正文、不当标题 */
+    public static boolean isPptxChrome(org.apache.poi.xslf.usermodel.XSLFTextShape shape) {
+        try {
+            var ph = shape.getPlaceholder();
+            return ph == org.apache.poi.sl.usermodel.Placeholder.FOOTER
+                    || ph == org.apache.poi.sl.usermodel.Placeholder.SLIDE_NUMBER
+                    || ph == org.apache.poi.sl.usermodel.Placeholder.DATETIME;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    private static void collectPictures(List<XSLFShape> shapes, List<byte[]> out) {
+        for (XSLFShape shape : shapes) {
+            if (shape instanceof XSLFPictureShape pic) {
+                try {
+                    if (pic.getPictureData() != null) {
+                        out.add(pic.getPictureData().getData());
+                    }
+                } catch (Exception e) {
+                    log.debug("读取幻灯片图片失败: {}", e.getMessage());
+                }
+            } else if (shape instanceof XSLFGroupShape group) {
+                collectPictures(group.getShapes(), out);
+            }
+        }
+    }
+
+    // ==================== Markdown / HTML 的 zip 包（M1b） ====================
+
+    private static Extraction fromZip(byte[] bytes, int maxFigures) throws IOException {
+        ZipDocument zip = ZipDocument.read(bytes);
+        if (!zip.hasMain()) {
+            return Extraction.empty();
+        }
+        List<Raw> raws = new ArrayList<>();
+        for (ZipDocument.Ref ref : zip.references()) {
+            raws.add(new Raw(ref.data(), null, ref.section(), ref.caption(), 1));
+        }
+        return finish(raws, Map.of(), 0, maxFigures);
+    }
+
     // ==================== PDF ====================
 
     /** 一页里画出来的一张图：位置用来和图注按从上到下的顺序配对 */
@@ -430,6 +542,10 @@ public final class FigureExtractor {
 
     private record Raw(byte[] data, Integer pageIndex, String section, String caption, int weight,
                        Double posTop, Double posBottom, String anchorBefore, String anchorAfter) {
+        /** PPTX、zip 包：没有页面坐标和前后正文（PPTX 按幻灯片图注关联） */
+        Raw(byte[] data, Integer pageIndex, String section, String caption, int weight) {
+            this(data, pageIndex, section, caption, weight, null, null, null, null);
+        }
     }
 
     /** @param pagesBySha 每张图出现在几页上（PDF），出现太多次的是装饰图 */
@@ -482,7 +598,7 @@ public final class FigureExtractor {
     static Normalized normalize(byte[] data) {
         try {
             String format = sniff(data);
-            BufferedImage img = ImageIO.read(new ByteArrayInputStream(data));
+            BufferedImage img = safeRead(data);
             if (img == null) {
                 return null;
             }
@@ -496,6 +612,45 @@ public final class FigureExtractor {
             return new Normalized(encode(img, "png"), "image/png", img.getWidth(), img.getHeight());
         } catch (Exception | OutOfMemoryError e) {
             return null;
+        }
+    }
+
+    /** 直接上传的图片（M2b）：统一成 PNG / JPEG；读不了或太小返回空。不过滤装饰图，也不做重复判断 */
+    public static ExtractedFigure normalizeUpload(byte[] data) {
+        if (data == null || data.length == 0) {
+            return null;
+        }
+        Normalized n = normalize(data);
+        if (n == null || n.width() < MIN_SIDE || n.height() < MIN_SIDE) {
+            return null;
+        }
+        return new ExtractedFigure(n.bytes(), n.mimeType(), n.width(), n.height(), null, null, null, sha256(n.bytes()));
+    }
+
+    /**
+     * 先只读图片头里的宽高，超过 {@value #MAX_PIXELS} 像素就不解码：文件很小、像素很多的图（解压炸弹）
+     * 直接解码会占满内存。读不了返回空。
+     */
+    static BufferedImage safeRead(byte[] data) throws IOException {
+        try (javax.imageio.stream.ImageInputStream in = ImageIO.createImageInputStream(new ByteArrayInputStream(data))) {
+            if (in == null) {
+                return null;
+            }
+            var readers = ImageIO.getImageReaders(in);
+            if (!readers.hasNext()) {
+                return null;
+            }
+            javax.imageio.ImageReader reader = readers.next();
+            try {
+                reader.setInput(in, true, true);
+                long pixels = (long) reader.getWidth(0) * reader.getHeight(0);
+                if (pixels <= 0 || pixels > MAX_PIXELS) {
+                    return null;
+                }
+                return reader.read(0);
+            } finally {
+                reader.dispose();
+            }
         }
     }
 
@@ -543,7 +698,7 @@ public final class FigureExtractor {
     /** 缩略图：长边 360 像素的 JPEG */
     public static byte[] thumbnail(byte[] data, int maxSide) {
         try {
-            BufferedImage img = ImageIO.read(new ByteArrayInputStream(data));
+            BufferedImage img = safeRead(data);
             if (img == null) {
                 return null;
             }
@@ -556,7 +711,7 @@ public final class FigureExtractor {
     /** 发给识别模型前把长边缩到上限，统一成 JPEG（控制 token 和请求体大小） */
     public static byte[] forRecognition(byte[] data, int maxSide) {
         try {
-            BufferedImage img = ImageIO.read(new ByteArrayInputStream(data));
+            BufferedImage img = safeRead(data);
             if (img == null) {
                 return data;
             }

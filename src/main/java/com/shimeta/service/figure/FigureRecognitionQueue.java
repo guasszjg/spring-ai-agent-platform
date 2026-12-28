@@ -165,9 +165,14 @@ public class FigureRecognitionQueue {
                 used = r;
                 boolean last = i == plan.recognizers().size() - 1;
                 // 先 OCR 再 VLM：OCR 字太少或比对没把握时再交给模型
-                if (!last && FigureRecognizers.OCR.equals(r.kind())
-                        && !FigureMatcher.matchRecognized(result.text(), null, chunks, minScore, minRatio).matched()) {
-                    continue;
+                if (!last && FigureRecognizers.OCR.equals(r.kind())) {
+                    // 图片库的图不关联段落：OCR 认出字就够了，不再调模型（否则每张都识别两次）
+                    boolean enough = f.standalone()
+                            ? result.text() != null && !result.text().isBlank()
+                            : FigureMatcher.matchRecognized(result.text(), null, chunks, minScore, minRatio).matched();
+                    if (!enough) {
+                        continue;
+                    }
                 }
                 break;
             } catch (RuntimeException e) {
@@ -189,7 +194,9 @@ public class FigureRecognitionQueue {
         boolean hasText = (result.text() != null && !result.text().isBlank())
                 || (result.description() != null && !result.description().isBlank());
         f.setRecognizedText(result.text());
-        f.setDescription(result.description());
+        if (!Boolean.TRUE.equals(f.getDescriptionEdited())) {
+            f.setDescription(result.description());
+        }
         f.setRecognizer(used.kind());
         f.setRecognizerModel(truncate(used.model(), 200));
         f.setPromptVersion(used.promptVersion());
@@ -291,6 +298,23 @@ public class FigureRecognitionQueue {
                 return;
             }
             List<KnowledgeChunkFigure> links = linkRepository.findByFigureIdIn(List.of(figureId));
+            if (f.standalone()) {
+                // 图片数据集里的图不关联文档切片，识别完只更新它自己的检索内容
+                f.setLinkStatus(KnowledgeFigure.LINK_STANDALONE);
+                figureRepository.save(f);
+                if (syncDerived) {
+                    KnowledgeBase skb = kbRepository.findById(f.getKnowledgeBaseId()).orElse(null);
+                    KnowledgeDocument sdoc = documentRepository.findById(f.getDocumentId()).orElse(null);
+                    if (skb != null) {
+                        boolean indexed = derived.sync(skb, sdoc, f);
+                        if (sdoc != null) {
+                            FigureDerivedChunks.updateImageItemCounts(sdoc, f, indexed);
+                            documentRepository.save(sdoc);
+                        }
+                    }
+                }
+                return;
+            }
             boolean strongLink = links.stream().anyMatch(l -> KnowledgeChunkFigure.CAPTION.equals(l.getRelationType())
                     || KnowledgeChunkFigure.MANUAL.equals(l.getRelationType())
                     || KnowledgeChunkFigure.POSITION.equals(l.getRelationType()))

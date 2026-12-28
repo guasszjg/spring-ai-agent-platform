@@ -230,7 +230,7 @@ public class KnowledgeDocumentChunk {
     public Integer getImageWidth() { return imageWidth; }
     public void setImageWidth(Integer imageWidth) { this.imageWidth = imageWidth; }
 
-    /** 分块开头、结尾在 PDF 的第几页（V78，0 起）：图文关联时算出并保存；-1 为找过但没找到，空为还没算 */
+    /** 分块开头、结尾在 PDF 的第几页（V79，0 起）：图文关联时算出并保存；-1 为找过但没找到，空为还没算 */
     @Column(name = "page_start")
     private Integer pageStart;
 
