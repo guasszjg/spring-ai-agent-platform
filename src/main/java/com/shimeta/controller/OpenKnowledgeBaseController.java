@@ -58,6 +58,18 @@ public class OpenKnowledgeBaseController {
     }
 
     private final FaqImportService faqImportService;
+    private com.shimeta.service.figure.KnowledgeFigureService figureService;
+    private com.shimeta.service.figure.KnowledgeImageItemService imageItemService;
+    private com.shimeta.config.PublicUrlResolver publicUrlResolver;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setFigureServices(com.shimeta.service.figure.KnowledgeFigureService figureService,
+                                  com.shimeta.service.figure.KnowledgeImageItemService imageItemService,
+                                  com.shimeta.config.PublicUrlResolver publicUrlResolver) {
+        this.figureService = figureService;
+        this.imageItemService = imageItemService;
+        this.publicUrlResolver = publicUrlResolver;
+    }
 
     public OpenKnowledgeBaseController(KnowledgeBaseService knowledgeBaseService,
                                        KnowledgeBaseRepository knowledgeBaseRepository,
@@ -541,7 +553,8 @@ public class OpenKnowledgeBaseController {
     }
 
     @PostMapping("/{id}/retrieve")
-    public ResponseEntity<?> retrieve(@PathVariable String id, @RequestBody Map<String, Object> body) {
+    public ResponseEntity<?> retrieve(@PathVariable String id, @RequestBody Map<String, Object> body,
+                                      jakarta.servlet.http.HttpServletRequest httpRequest) {
         OpenApiContext ctx = OpenApiContext.get();
         if (ctx == null || !ctx.hasScope(OpenApiScopes.KB_READ)) {
             return error(HttpStatus.FORBIDDEN, "scope_missing", "当前凭证缺少 kb:read 权限");
@@ -557,7 +570,144 @@ public class OpenKnowledgeBaseController {
         int topK = body.get("top_k") instanceof Number n ? n.intValue() : 3;
         List<RetrievedChunk> chunks = knowledgeBaseService.retrieveChunks(id, query, topK);
         usageRecorder.record("kb.retrieve", null, null, 200, null, 25, 0, 0, null);
-        return ResponseEntity.ok(ApiResponse.ok(chunks));
+        boolean withFigures = Boolean.TRUE.equals(body.get("with_figures")) || Boolean.TRUE.equals(body.get("withFigures"));
+        if (!withFigures) {
+            // 不传 with_figures 时保持原来的返回（分块数组），老客户端不受影响
+            return ResponseEntity.ok(ApiResponse.ok(chunks));
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("chunks", chunks);
+        List<Map<String, Object>> attachments = List.of();
+        Map<String, Object> chunkAttachments = new LinkedHashMap<>();
+        if (figureService != null && kb.textImageMode() && !chunks.isEmpty()) {
+            String base = publicUrlResolver == null ? "" : publicUrlResolver.baseUrl(httpRequest);
+            List<com.shimeta.service.figure.KnowledgeFigureService.ChunkRef> refs = new ArrayList<>();
+            for (RetrievedChunk c : chunks) {
+                Object fid = c.metadata() == null ? null : c.metadata().get("figureId");
+                refs.add(new com.shimeta.service.figure.KnowledgeFigureService.ChunkRef(c.chunkId(), c.parentChunkId(),
+                        fid == null ? null : String.valueOf(fid), c.score()));
+            }
+            var selection = figureService.finalSelection(id, refs, query, ctx.asActor());
+            attachments = com.shimeta.service.OpenChatService.openAttachments(selection.attachments(), base);
+            figureService.figuresForChunks(id, refs, query, ctx.asActor()).forEach((chunkId, list) ->
+                    chunkAttachments.put(chunkId, com.shimeta.service.OpenChatService.openAttachments(list, base)));
+        }
+        // attachments：按回答规则整次会带的图（和对话接口一致）；chunk_attachments：每个分块自己关联的图
+        data.put("attachments", attachments);
+        data.put("chunk_attachments", chunkAttachments);
+        return ResponseEntity.ok(ApiResponse.ok(data));
+    }
+
+    // ==================== 图片库（图文知识库 M2b） ====================
+
+    /** 图片库操作统一的权限和错误处理；write 为真时要 kb:write */
+    private ResponseEntity<?> imageItems(boolean write, java.util.function.Supplier<Object> action, String message) {
+        OpenApiContext ctx = OpenApiContext.get();
+        String scope = write ? OpenApiScopes.KB_WRITE : OpenApiScopes.KB_READ;
+        if (ctx == null || !ctx.hasScope(scope)) {
+            return error(HttpStatus.FORBIDDEN, "scope_missing", "当前凭证缺少 " + scope + " 权限");
+        }
+        if (imageItemService == null) {
+            return error(HttpStatus.NOT_IMPLEMENTED, "not_supported", "图片库不可用");
+        }
+        try {
+            Object data = action.get();
+            return ResponseEntity.ok(message == null ? ApiResponse.ok(data) : ApiResponse.ok(message, data));
+        } catch (IllegalStateException e) {
+            boolean denied = e.getMessage() != null && e.getMessage().startsWith("权限不足");
+            return error(denied ? HttpStatus.FORBIDDEN : HttpStatus.BAD_REQUEST, denied ? "kb_out_of_scope" : "invalid_parameter", e.getMessage());
+        } catch (IllegalArgumentException e) {
+            boolean missing = e.getMessage() != null && (e.getMessage().startsWith("知识库不存在") || e.getMessage().startsWith("图片不存在"));
+            return error(missing ? HttpStatus.NOT_FOUND : HttpStatus.BAD_REQUEST, missing ? "not_found" : "invalid_parameter", e.getMessage());
+        }
+    }
+
+    /** 图片地址补成完整网址 */
+    @SuppressWarnings("unchecked")
+    private Object absoluteUrls(Object data, jakarta.servlet.http.HttpServletRequest req) {
+        String base = publicUrlResolver == null ? "" : publicUrlResolver.baseUrl(req);
+        java.util.function.Consumer<Map<String, Object>> fix = m -> {
+            for (String k : List.of("url", "thumbnailUrl")) {
+                if (m.get(k) instanceof String s) {
+                    m.put(k, com.shimeta.config.PublicUrlResolver.absolute(List.of(s), base).get(0));
+                }
+            }
+        };
+        if (data instanceof Map<?, ?> m) {
+            if (m.get("items") instanceof List<?> items) {
+                items.forEach(i -> { if (i instanceof Map<?, ?> im) fix.accept((Map<String, Object>) im); });
+            } else {
+                fix.accept((Map<String, Object>) m);
+            }
+        }
+        return data;
+    }
+
+    /** 图片库列表：status 为空 / PENDING / FAILED / NO_RESULT / DISABLED */
+    @GetMapping("/{id}/image-items")
+    public ResponseEntity<?> listImageItems(@PathVariable String id,
+                                            @RequestParam(required = false) String keyword,
+                                            @RequestParam(required = false) String status,
+                                            @RequestParam(defaultValue = "1") int page,
+                                            @RequestParam(defaultValue = "24") int size,
+                                            jakarta.servlet.http.HttpServletRequest req) {
+        return imageItems(false, () -> absoluteUrls(imageItemService.list(id, keyword, status, page, size,
+                OpenApiContext.get().asActor()), req), null);
+    }
+
+    /** 上传图片：files 可多张（一次最多 20），captions 按顺序对应每张的说明，可不传 */
+    @PostMapping(value = "/{id}/image-items", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<?> uploadImageItems(@PathVariable String id, @RequestParam("files") List<MultipartFile> files,
+                                              jakarta.servlet.http.HttpServletRequest req) {
+        String[] values = req.getParameterValues("captions");
+        List<String> captions = values == null ? null : java.util.Arrays.asList(values);
+        ResponseEntity<?> res = imageItems(true, () -> imageItemService.upload(id, files, captions, OpenApiContext.get().asActor()), "图片已上传");
+        if (res.getStatusCode().is2xxSuccessful()) {
+            auditRecorder.record("kb.image_upload", "KNOWLEDGE_BASE", id, "SUCCESS", null, "LOW", files.size() + " 张");
+            usageRecorder.record("kb.image_upload", null, null, 200, null, 30, 0, 0, null);
+        }
+        return res;
+    }
+
+    /** 改一张图：caption 说明、description 描述（空字符串清空）、enabled 启停，不传的不改 */
+    @PutMapping("/{id}/image-items/{figureId}")
+    public ResponseEntity<?> patchImageItem(@PathVariable String id, @PathVariable String figureId,
+                                            @RequestBody com.shimeta.service.figure.KnowledgeImageItemService.ItemPatch body,
+                                            jakarta.servlet.http.HttpServletRequest req) {
+        return imageItems(true, () -> absoluteUrls(imageItemService.patch(id, figureId, body, OpenApiContext.get().asActor()), req), "已保存");
+    }
+
+    /** 批量：{"ids": [...], "enabled": true/false, "caption": "...", "caption_mode": "REPLACE|PREFIX|APPEND|CLEAR"} */
+    public record ImageBatchRequest(List<String> ids, Boolean enabled, String caption,
+                                    @JsonProperty("caption_mode") @JsonAlias("captionMode") String captionMode) {
+    }
+
+    @PostMapping("/{id}/image-items/batch")
+    public ResponseEntity<?> batchImageItems(@PathVariable String id, @RequestBody ImageBatchRequest body) {
+        return imageItems(true, () -> imageItemService.batch(id, body == null ? null
+                : new com.shimeta.service.figure.KnowledgeImageItemService.BatchPatch(body.ids(), body.enabled(), body.caption(), body.captionMode()),
+                OpenApiContext.get().asActor()), "已修改");
+    }
+
+    public record ImageDeleteRequest(List<String> ids) {
+    }
+
+    @PostMapping("/{id}/image-items/delete")
+    public ResponseEntity<?> deleteImageItems(@PathVariable String id, @RequestBody ImageDeleteRequest body) {
+        ResponseEntity<?> res = imageItems(true, () -> imageItemService.delete(id, body == null ? null : body.ids(), OpenApiContext.get().asActor()), "已删除");
+        if (res.getStatusCode().is2xxSuccessful()) {
+            auditRecorder.record("kb.image_delete", "KNOWLEDGE_BASE", id, "SUCCESS", null, "LOW", String.valueOf(body == null ? 0 : body.ids().size()));
+        }
+        return res;
+    }
+
+    @DeleteMapping("/{id}/image-items/{figureId}")
+    public ResponseEntity<?> deleteImageItem(@PathVariable String id, @PathVariable String figureId) {
+        ResponseEntity<?> res = imageItems(true, () -> imageItemService.delete(id, List.of(figureId), OpenApiContext.get().asActor()), "已删除");
+        if (res.getStatusCode().is2xxSuccessful()) {
+            auditRecorder.record("kb.image_delete", "KNOWLEDGE_BASE", id, "SUCCESS", null, "LOW", figureId);
+        }
+        return res;
     }
 
     private static void fail(Map<String, Object> row, String code, String message) {

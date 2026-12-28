@@ -673,11 +673,16 @@ public class OpenChatService {
 
     /** 图文知识库配图：地址带签名和有效期，转成绝对地址；调用方不能显示图片时忽略这个字段即可 */
     static List<Map<String, Object>> openAttachments(ChatResponse response, String publicBaseUrl) {
+        return openAttachments(response.getAttachments(), publicBaseUrl);
+    }
+
+    /** 开放接口里的图片字段（对话、检索共用）：下划线命名，地址补成完整网址 */
+    public static List<Map<String, Object>> openAttachments(List<com.shimeta.model.ChatAttachment> attachments, String publicBaseUrl) {
         List<Map<String, Object>> out = new java.util.ArrayList<>();
-        if (response.getAttachments() == null) {
+        if (attachments == null) {
             return out;
         }
-        for (com.shimeta.model.ChatAttachment a : response.getAttachments()) {
+        for (com.shimeta.model.ChatAttachment a : attachments) {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("type", a.type());
             m.put("figure_id", a.figureId());

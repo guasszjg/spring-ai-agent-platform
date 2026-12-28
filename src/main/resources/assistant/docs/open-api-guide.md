@@ -74,7 +74,7 @@
 基础地址 `/open/v1`：
 - 对话与状态：`POST /chat-messages`、`GET /status`
 - 智能体：`GET/POST /agents`、`GET/PUT/DELETE /agents/{id}`、`POST /agents/{id}/publish|pause`、`GET/PUT /agents/{id}/knowledge-bases`
-- 知识库：`GET/POST /knowledge-bases`、`GET/PUT/DELETE /knowledge-bases/{id}`、`GET/POST /knowledge-bases/{id}/documents`、`DELETE …/documents/{docId}`、`GET/POST/PUT/DELETE …/faqs`、`POST …/faqs/batch`（批量录入）、`POST …/faqs/{faqId}/media`（上传附件并关联到该 FAQ）、`POST /knowledge-bases/{id}/retrieve`
+- 知识库：`GET/POST /knowledge-bases`、`GET/PUT/DELETE /knowledge-bases/{id}`、`GET/POST /knowledge-bases/{id}/documents`、`DELETE …/documents/{docId}`、`GET/POST/PUT/DELETE …/faqs`、`POST …/faqs/batch`（批量录入）、`POST …/faqs/{faqId}/media`（上传附件并关联到该 FAQ）、`POST /knowledge-bases/{id}/retrieve`（body 加 `"with_figures": true` 时 data 变成对象：`chunks` 切片、`attachments` 整次会带的图、`chunk_attachments` 每个切片关联的图；不传时和以前一样返回切片数组）、图片库 `GET/POST …/image-items`（POST 为 multipart，`files` 一次最多 20 张，`captions` 按顺序对应说明）、`PUT/DELETE …/image-items/{figureId}`、`POST …/image-items/batch`（批量启停或改说明，`caption_mode` 为 REPLACE/PREFIX/APPEND/CLEAR）、`POST …/image-items/delete`（批量删除）
 - 会话：`GET /conversations`、`GET /conversations/{id}/messages`、`DELETE /conversations/{id}`
 - 用量与审计：`GET /usage/summary`、`GET /usage/daily`、`GET /audit/events`
 - 账号对接：`GET /account`、`GET/POST/DELETE /account/identities`、`POST /webhooks/identity/{providerCode}`

@@ -414,8 +414,11 @@ public class KnowledgeImageItemService {
         m.put("height", f.getHeight());
         m.put("sizeBytes", f.getSizeBytes());
         m.put("createdAt", f.getCreatedAt());
-        m.put("url", signer.contentUrl(f.getId()));
-        m.put("thumbnailUrl", f.getThumbnailKey() == null ? signer.contentUrl(f.getId()) : signer.thumbnailUrl(f.getId()));
+        // 开放接口调用时图片地址和凭证绑定，凭证吊销后失效
+        var ctx = com.shimeta.security.OpenApiContext.get();
+        String keyId = ctx == null || ctx.getKey() == null ? null : ctx.getKey().getId();
+        m.put("url", signer.contentUrl(f.getId(), keyId));
+        m.put("thumbnailUrl", f.getThumbnailKey() == null ? signer.contentUrl(f.getId(), keyId) : signer.thumbnailUrl(f.getId(), keyId));
         return m;
     }
 
