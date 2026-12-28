@@ -75,7 +75,9 @@ class EntityQueryTest {
         assertThat(r.terms()).containsExactly("火锅");
         assertThat(r.matches()).extracting(EntityQuery.Candidate::name)
                 .containsExactlyInAnyOrder("挽肉七米", "新京熹·北京涮肉火锅", "三出山·跷脚牛肉火锅");
-        assertThat(EntityQuery.block(r)).contains("共 3 家", "三出山·跷脚牛肉火锅（C区L3 CL306）", "不要增加名单外的名称");
+        // 资料把火锅和烤肉合在「火锅/烤肉店」一个分类里：名称带「火锅」的单独列，其余说明是按分类归的
+        assertThat(EntityQuery.block(r)).contains("共 3 家", "名称里明确带「火锅」的 2 家",
+                "三出山·跷脚牛肉火锅（C区L3 CL306）", "资料里分类为「火锅/烤肉店」的还有 1 家：挽肉七米", "不一定都是");
     }
 
     @Test

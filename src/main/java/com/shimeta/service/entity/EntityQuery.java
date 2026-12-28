@@ -188,18 +188,36 @@ public final class EntityQuery {
     /** 放进提示词的名单：名称（位置）用顿号隔开；太多时只列前 40 个并写明总数 */
     public static String block(Result r) {
         int n = r.matches().size();
+        // 名称里就带条件词的（「新京熹·北京涮肉火锅」）明确符合；只是分类写成「火锅/烤肉店」这种合并分类的，不一定符合
+        List<Candidate> strong = new ArrayList<>();
+        List<Candidate> broad = new ArrayList<>();
+        for (Candidate c : r.matches()) {
+            String name = c.name().toLowerCase(Locale.ROOT);
+            boolean inName = r.terms().stream().filter(t -> !isLocationTerm(t)).allMatch(name::contains)
+                    && r.terms().stream().anyMatch(t -> !isLocationTerm(t));
+            (inName ? strong : broad).add(c);
+        }
+        String merged = r.secondary() ? null : mergedCategory(r);
         StringBuilder sb = new StringBuilder("【平台整理的名单】按「").append(String.join("、", r.terms()))
-                .append("」在知识库的结构化条目里筛出，共 ").append(n).append(" 家/个：");
-        for (int i = 0; i < Math.min(n, MAX_LISTED); i++) {
-            Candidate c = r.matches().get(i);
-            sb.append(i == 0 ? "" : "、").append(c.name());
-            if (c.location() != null && !c.location().isBlank()) {
-                sb.append("（").append(c.location()).append("）");
-            }
+                .append("」在知识库的结构化条目里筛出，共 ").append(n).append(" 家/个");
+        if (merged != null && !strong.isEmpty() && !broad.isEmpty()) {
+            sb.append("。名称里明确带「").append(String.join("、", r.terms().stream().filter(t -> !isLocationTerm(t)).toList()))
+                    .append("」的 ").append(strong.size()).append(" 家：");
+            appendNames(sb, strong, MAX_LISTED);
+            sb.append("；资料里分类为「").append(merged).append("」的还有 ").append(broad.size()).append(" 家：");
+            appendNames(sb, broad, Math.max(0, MAX_LISTED - strong.size()));
+            sb.append("。");
+            sb.append(r.intent() == Intent.COUNT
+                    ? "问数量时说明：名称明确的有 " + strong.size() + " 家，按分类「" + merged + "」算共 " + n + " 家。"
+                    : "回答时先列名称里明确的几家，再说明其余几家在资料里归在「" + merged + "」这一类，不一定都是；不要增加名单外的名称。");
+            return sb.toString();
         }
-        if (n > MAX_LISTED) {
-            sb.append(" 等");
+        if (merged != null && strong.isEmpty()) {
+            sb.append("（资料里的分类是「").append(merged).append("」，回答时照这个分类说，不要说成都是「")
+                    .append(String.join("、", r.terms())).append("」）");
         }
+        sb.append("：");
+        appendNames(sb, r.matches(), MAX_LISTED);
         sb.append("。");
         sb.append(r.intent() == Intent.COUNT
                 ? "问数量时按这份名单回答总数。"
@@ -208,6 +226,38 @@ public final class EntityQuery {
             sb.append("（名称、分类里没有直接写这个条件，是在条目的其他字段里找到的，可适当说明）");
         }
         return sb.toString();
+    }
+
+    private static void appendNames(StringBuilder sb, List<Candidate> list, int max) {
+        for (int i = 0; i < Math.min(list.size(), max); i++) {
+            Candidate c = list.get(i);
+            sb.append(i == 0 ? "" : "、").append(c.name());
+            if (c.location() != null && !c.location().isBlank()) {
+                sb.append("（").append(c.location()).append("）");
+            }
+        }
+        if (list.size() > max) {
+            sb.append(" 等");
+        }
+    }
+
+    private static boolean isLocationTerm(String t) {
+        return t.matches("[lb]\\d{1,2}|[a-d]区");
+    }
+
+    /**
+     * 合并分类：命中的条目里，含条件词的分类字段写成「火锅/烤肉店」「咖啡/甜品」这种（有 / 或 、），返回出现最多的那个；没有返回 null
+     */
+    static String mergedCategory(Result r) {
+        Map<String, Integer> count = new LinkedHashMap<>();
+        for (Candidate c : r.matches()) {
+            for (String seg : c.primaryText().split("\\s+")) {
+                if ((seg.contains("/") || seg.contains("、")) && r.terms().stream().anyMatch(seg::contains)) {
+                    count.merge(seg, 1, Integer::sum);
+                }
+            }
+        }
+        return count.entrySet().stream().max(Map.Entry.comparingByValue()).map(Map.Entry::getKey).orElse(null);
     }
 
     // ==================== 答案核对（第四批） ====================
