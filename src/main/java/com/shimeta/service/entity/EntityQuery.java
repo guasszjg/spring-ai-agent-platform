@@ -185,45 +185,64 @@ public final class EntityQuery {
 
     static final int MAX_LISTED = 40;
 
-    /** 放进提示词的名单：名称（位置）用顿号隔开；太多时只列前 40 个并写明总数 */
+    /**
+     * 放进提示词的名单：内容和回答要求分开写，回答要求里给一句示范说法，
+     * 小模型照着说出来也是口语（不会念出「名称里明确带……」「资料里分类为……」这种话）。太多时只列前 40 个并写明总数。
+     */
     public static String block(Result r) {
         int n = r.matches().size();
+        List<String> subject = r.terms().stream().filter(t -> !isLocationTerm(t)).toList();
         // 名称里就带条件词的（「新京熹·北京涮肉火锅」）明确符合；只是分类写成「火锅/烤肉店」这种合并分类的，不一定符合
         List<Candidate> strong = new ArrayList<>();
         List<Candidate> broad = new ArrayList<>();
         for (Candidate c : r.matches()) {
             String name = c.name().toLowerCase(Locale.ROOT);
-            boolean inName = r.terms().stream().filter(t -> !isLocationTerm(t)).allMatch(name::contains)
-                    && r.terms().stream().anyMatch(t -> !isLocationTerm(t));
+            boolean inName = !subject.isEmpty() && subject.stream().allMatch(name::contains);
             (inName ? strong : broad).add(c);
         }
         String merged = r.secondary() ? null : mergedCategory(r);
-        StringBuilder sb = new StringBuilder("【平台整理的名单】按「").append(String.join("、", r.terms()))
-                .append("」在知识库的结构化条目里筛出，共 ").append(n).append(" 家/个");
+        String what = subject.isEmpty() ? "店" : String.join("", subject) + (String.join("", subject).endsWith("店") ? "" : "店");
+        StringBuilder sb = new StringBuilder("【平台整理的名单】知识库里和「").append(String.join("、", r.terms()))
+                .append("」有关的共 ").append(n).append(" 家。\n");
         if (merged != null && !strong.isEmpty() && !broad.isEmpty()) {
-            sb.append("。名称里明确带「").append(String.join("、", r.terms().stream().filter(t -> !isLocationTerm(t)).toList()))
-                    .append("」的 ").append(strong.size()).append(" 家：");
+            String broadLabel = merged.endsWith("店") ? merged.substring(0, merged.length() - 1) : merged;
+            sb.append(what).append("：");
             appendNames(sb, strong, MAX_LISTED);
-            sb.append("；资料里分类为「").append(merged).append("」的还有 ").append(broad.size()).append(" 家：");
+            sb.append("\n其他").append(broadLabel).append("类的店：");
             appendNames(sb, broad, Math.max(0, MAX_LISTED - strong.size()));
-            sb.append("。");
+            sb.append("\n回答要求：");
+            if (r.intent() == Intent.COUNT) {
+                sb.append("照这样说：「").append(what).append("有 ").append(strong.size()).append(" 家，算上其他")
+                        .append(broadLabel).append("类的店一共 ").append(n).append(" 家。」需要时再列名称。");
+            } else {
+                sb.append("照这样说：「").append(what).append("有").append(sampleNames(strong)).append("。另外还有")
+                        .append(broad.size()).append("家").append(broadLabel).append("类的店：……」，把两组的店名都说出来。");
+            }
+        } else {
+            if (merged != null) {
+                String label = merged.endsWith("店") ? merged.substring(0, merged.length() - 1) : merged;
+                sb.append("（这些店在资料里都是").append(label).append("类）");
+            }
+            appendNames(sb, r.matches(), MAX_LISTED);
+            sb.append("\n回答要求：");
             sb.append(r.intent() == Intent.COUNT
-                    ? "问数量时说明：名称明确的有 " + strong.size() + " 家，按分类「" + merged + "」算共 " + n + " 家。"
-                    : "回答时先列名称里明确的几家，再说明其余几家在资料里归在「" + merged + "」这一类，不一定都是；不要增加名单外的名称。");
-            return sb.toString();
+                    ? "先说一共 " + n + " 家，需要时再列名称。"
+                    : "把这些店名逐个说出来（可以带位置），不要只挑一两个。");
+            if (r.secondary()) {
+                sb.append("这些店是在介绍里提到「").append(String.join("、", subject)).append("」，可以顺带说一句。");
+            }
         }
-        if (merged != null && strong.isEmpty()) {
-            sb.append("（资料里的分类是「").append(merged).append("」，回答时照这个分类说，不要说成都是「")
-                    .append(String.join("、", r.terms())).append("」）");
+        sb.append("不要加上面没有的店，不要说「名单」「资料」「分类」这些词。");
+        return sb.toString();
+    }
+
+    private static String sampleNames(List<Candidate> list) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < Math.min(2, list.size()); i++) {
+            sb.append(i == 0 ? "" : "、").append(list.get(i).name());
         }
-        sb.append("：");
-        appendNames(sb, r.matches(), MAX_LISTED);
-        sb.append("。");
-        sb.append(r.intent() == Intent.COUNT
-                ? "问数量时按这份名单回答总数。"
-                : "回答「有哪些」时以这份名单为准，逐个列出名称，不要增加名单外的名称，也不要只挑一两个。");
-        if (r.secondary()) {
-            sb.append("（名称、分类里没有直接写这个条件，是在条目的其他字段里找到的，可适当说明）");
+        if (list.size() > 2) {
+            sb.append("等");
         }
         return sb.toString();
     }
