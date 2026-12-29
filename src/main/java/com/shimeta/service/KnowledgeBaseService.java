@@ -883,7 +883,11 @@ public class KnowledgeBaseService {
                 }
                 if (entityAnswer != null && entityAnswer.result() != null) {
                     Map<String, Object> list = new LinkedHashMap<>();
-                    list.put("intent", entityAnswer.result().intent() == com.shimeta.service.entity.EntityQuery.Intent.COUNT ? "数量" : "列举");
+                    list.put("intent", switch (entityAnswer.result().intent()) {
+                        case COUNT -> "数量";
+                        case RECOMMEND -> "推荐";
+                        default -> "列举";
+                    });
                     list.put("terms", entityAnswer.result().terms());
                     list.put("count", entityAnswer.result().all().size());
                     list.put("confirmed", entityAnswer.result().confirmed().size());

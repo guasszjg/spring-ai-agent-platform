@@ -31,7 +31,8 @@ public final class EntityQuery {
     private EntityQuery() {
     }
 
-    public enum Intent { LIST, COUNT }
+    /** LIST 列举；COUNT 数量；RECOMMEND 推荐（只能从确认的里面推荐，待确认的不列名称） */
+    public enum Intent { LIST, COUNT, RECOMMEND }
 
     /** 证据等级：越小越可靠 */
     public enum Level {
@@ -115,6 +116,10 @@ public final class EntityQuery {
     private static final Pattern COUNT = Pattern.compile("多少家|几家|多少个|多少间|一共有|总共有|共有几|有多少");
     private static final Pattern PAGE = Pattern.compile("第\\s*([0-9]{1,3}|[一二三四五六七八九十])\\s*页");
     private static final Pattern RECOMMEND = Pattern.compile("推荐|适合|比较|哪家好|好吃|口碑|性价比|值得|特色");
+    /** 要推荐（「推荐一家火锅店」「有哪些店可以推荐」「哪家好」）：只从确认的里面推荐 */
+    /** 「一家」「两个」这类数量词，不当条件 */
+    private static final Pattern QUANTITY = Pattern.compile("[一二两三四五几]\\s*(?:家|个|间)");
+    private static final Pattern RECOMMEND_ASK = Pattern.compile("推荐|哪家好|哪个好|值得去");
     private static final Pattern FLOOR = Pattern.compile("(负)?([0-9]{1,2}|[一二三四五六七八九十])\\s*(?:楼|层|f|F)");
     private static final Pattern ZONE = Pattern.compile("([A-Da-d])\\s*区");
     private static final Pattern LB = Pattern.compile("(?<![A-Za-z])([LlBb])([0-9]{1,2})(?![0-9])");
@@ -123,7 +128,7 @@ public final class EntityQuery {
             "里", "店", "店铺", "门店", "商户", "商家", "品牌", "家", "哪些", "哪几", "哪", "有", "有没有", "多少", "几", "一共",
             "总共", "共", "什么", "推荐", "一些", "可以", "列出", "列举", "请问", "吗", "呢", "都", "个", "间", "啥", "样",
             "的", "在", "楼", "层", "区", "我", "想", "要", "去", "吃", "好吃", "一下", "告诉", "帮", "查", "有名", "那些", "这些",
-            "餐饮店", "店家", "铺", "铺位", "页", "第");
+            "餐饮店", "店家", "铺", "铺位", "页", "第", "我想", "想吃", "想去", "想要", "想找", "可以推荐", "推荐一下");
 
     /** 分类类字段：值里有条件词且不是合并分类时，算「分类里有」 */
     static final List<String> CATEGORY_KEYS = List.of("分类", "类别", "类型", "所属分类", "经营品类", "品类", "业态");
@@ -144,6 +149,9 @@ public final class EntityQuery {
     public static Intent intent(String query) {
         if (query == null || query.isBlank()) {
             return null;
+        }
+        if (RECOMMEND_ASK.matcher(query).find()) {
+            return Intent.RECOMMEND;
         }
         if (COUNT.matcher(query).find()) {
             return Intent.COUNT;
@@ -198,6 +206,8 @@ public final class EntityQuery {
         q = LB.matcher(q).replaceAll(" ");
         q = LIST.matcher(q).replaceAll(" ");
         q = COUNT.matcher(q).replaceAll(" ");
+        q = RECOMMEND_ASK.matcher(q).replaceAll(" ");
+        q = QUANTITY.matcher(q).replaceAll(" ");
         String lowerQ = q.toLowerCase(Locale.ROOT);
         for (String t : mergeSingles(ChineseTokenizer.tokenize(q), lowerQ)) {
             String w = t.toLowerCase(Locale.ROOT).strip();
@@ -262,6 +272,18 @@ public final class EntityQuery {
      * 就只按完整词找、漏掉只写了「火锅」的条目。短词至少 2 个字、不是泛词，不拆品牌名。
      */
     static List<String> variants(String term, String corpus) {
+        Set<String> out = new LinkedHashSet<>(forms(term, corpus));
+        // 分词把动词连上了（「吃火锅」「买衣服」）：去掉开头的一个常用动词再试
+        if (out.isEmpty() && term.length() >= 3 && VERB_PREFIX.indexOf(term.charAt(0)) >= 0) {
+            out.addAll(forms(term.substring(1), corpus));
+        }
+        return new ArrayList<>(out);
+    }
+
+    /** 开头可以去掉的常用动词（不含任何行业词） */
+    private static final String VERB_PREFIX = "吃喝买逛找去看玩";
+
+    private static List<String> forms(String term, String corpus) {
         Set<String> out = new LinkedHashSet<>();
         String canonical = SYNONYMS.get(term);
         if (canonical != null && corpus.contains(canonical)) {
@@ -598,7 +620,9 @@ public final class EntityQuery {
             Block b = render(r, cap, compact, maxChars);
             int over = b.text().length() - maxChars;
             if (over <= 0) {
-                return r.intent() == Intent.LIST && b.shownNames().isEmpty() ? null : b;
+                boolean needNames = r.intent() == Intent.LIST
+                        || r.intent() == Intent.RECOMMEND && !r.confirmed().isEmpty();
+                return needNames && b.shownNames().isEmpty() ? null : b;
             }
             cap -= over;
         }
@@ -606,6 +630,9 @@ public final class EntityQuery {
     }
 
     private static Block render(Result r, int budget, boolean compact, int maxChars) {
+        if (r.intent() == Intent.RECOMMEND) {
+            return renderRecommend(r, budget, compact, maxChars);
+        }
         String what = what(r);
         String scope = scope(r);
         int nc = r.confirmed().size();
@@ -696,6 +723,42 @@ public final class EntityQuery {
                 reasons.isEmpty() ? null : String.join("；", reasons));
     }
 
+    /** 推荐：只列可以确认的名称；待确认的只给数量，不让模型推荐 */
+    private static Block renderRecommend(Result r, int budget, boolean compact, int maxChars) {
+        String what = what(r);
+        String scope = scope(r);
+        int nc = r.confirmed().size();
+        int np = r.possible().size();
+        List<String> shown = new ArrayList<>();
+        StringBuilder sb = new StringBuilder("【平台整理的名单】");
+        if (nc > 0) {
+            sb.append("可以确认的").append(scope).append(what).append(" ").append(nc).append(" 家：");
+            List<Hit> s = fit(r.confirmed().subList(0, Math.min(MAX_LISTED, nc)), budget, sb);
+            s.forEach(h -> shown.add(h.name()));
+            if (s.size() < nc) {
+                sb.append(" 等");
+            }
+        } else {
+            sb.append("没有能确认是").append(scope).append(what).append("的店");
+        }
+        if (np > 0) {
+            sb.append("\n另有 ").append(np).append(" 家没法确认是不是").append(what);
+        }
+        if (compact) {
+            sb.append(nc > 0 ? "\n要求：只从可以确认的里面推荐。" : "\n要求：说暂时没法确认，不要推荐。");
+        } else {
+            sb.append(nc > 0
+                    ? "\n回答要求：只从可以确认的里面推荐一两家（可以带位置），没法确认的不要推荐，也不要编口味、价格、评价。"
+                    : "\n回答要求：说暂时没法确认有哪些" + what + "，具体可以问服务台；不要推荐，不要编店名。");
+            sb.append("不要说「名单」「资料」「分类」这些词。");
+        }
+        String trimmed = shown.size() < nc ? "名单放不下，列了 " + shown.size() + " / " + nc + " 家" : null;
+        if (compact) {
+            trimmed = trimmed == null ? "预算不够，回答要求改成精简版" : "预算不够，回答要求改成精简版；" + trimmed;
+        }
+        return new Block(sb.toString(), shown, maxChars >= UNLIMITED ? -1 : maxChars, compact ? "精简" : "完整", trimmed);
+    }
+
     /** 兼容旧调用：不限字数 */
     public static String block(Result r) {
         Block b = block(r, UNLIMITED);
@@ -729,6 +792,19 @@ public final class EntityQuery {
         int np = r.possible().size();
         List<String> shown = new ArrayList<>();
         StringBuilder sb = new StringBuilder();
+        if (r.intent() == Intent.RECOMMEND) {
+            if (nc == 0) {
+                sb.append("暂时没法确认有哪些").append(scope).append(what).append("，具体可以问服务台。");
+            } else {
+                sb.append("可以确认的").append(scope).append(what).append("有：");
+                appendPlace(sb, r.confirmed().subList(0, Math.min(PAGE_SIZE, nc)), shown);
+                sb.append("。");
+                if (np > 0) {
+                    sb.append("另外还有 ").append(np).append(" 家没法确认是不是").append(what).append("。");
+                }
+            }
+            return new Direct(sb.toString(), shown, 1, 1);
+        }
         if (r.intent() == Intent.COUNT) {
             if (np == 0) {
                 sb.append(scope).append(what).append("一共有 ").append(nc).append(" 家");

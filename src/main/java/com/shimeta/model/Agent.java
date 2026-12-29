@@ -67,6 +67,10 @@ public class Agent {
     /** 「有哪些 / 多少家」的回答方式（V88）：MODEL 模型整理（为空同此）、AUTO 自动、DIRECT 平台直接回答 */
     @Column(name = "entity_answer_mode", length = 16)
     private String entityAnswerMode;
+
+    /** 工具加载设置（JSON，见 ToolLoadingConfig）；为空表示全量加载 */
+    @Column(name = "tool_loading", columnDefinition = "TEXT")
+    private String toolLoading;
     /** FAQ 优先直答：问题与知识库 FAQ 匹配得足够准时直接返回 FAQ 标准答案，不调用模型；默认关闭，null 表示更新请求未修改 */
     @Column(name = "faq_direct_answer")
     private Boolean faqDirectAnswer;
@@ -338,6 +342,9 @@ public class Agent {
     public Integer getVisionDailyLimit() { return visionDailyLimit; }
     public String getEntityAnswerMode() { return entityAnswerMode; }
     public void setEntityAnswerMode(String entityAnswerMode) { this.entityAnswerMode = entityAnswerMode; }
+
+    public String getToolLoading() { return toolLoading; }
+    public void setToolLoading(String toolLoading) { this.toolLoading = toolLoading; }
 
     public static final String ENTITY_MODEL = "MODEL";
     public static final String ENTITY_AUTO = "AUTO";

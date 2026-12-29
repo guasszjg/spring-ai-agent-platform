@@ -244,6 +244,31 @@ class EntityRegressionTest {
     }
 
     @Test
+    void recommendOnlyFromConfirmed() {
+        EntityQuery.Result r = EntityQuery.match("推荐一家火锅店", hotpotMall());
+        assertThat(r.intent()).isEqualTo(EntityQuery.Intent.RECOMMEND);
+        EntityQuery.Block b = EntityQuery.block(r, EntityQuery.UNLIMITED);
+        assertThat(b.text()).contains("新京熹·北京涮肉火锅", "只从可以确认的里面推荐", "另有 8 家没法确认");
+        assertThat(b.text()).doesNotContain("大無烧肉", "挽肉七米");
+        assertThat(b.shownNames()).containsExactlyInAnyOrder("新京熹·北京涮肉火锅", "三出山·跷脚牛肉火锅");
+        // 列举问法里带「推荐」也按推荐处理
+        assertThat(EntityQuery.match("我想吃火锅，有哪些店可以推荐？", hotpotMall()))
+                .as(EntityQuery.terms("我想吃火锅，有哪些店可以推荐？").toString()).isNotNull()
+                .extracting(EntityQuery.Result::intent).isEqualTo(EntityQuery.Intent.RECOMMEND);
+        // 一家都确认不了：平台直接说明（自动模式也不交给模型），不把待确认的说成推荐
+        EntityQuery.Result none = EntityQuery.match("推荐一家烤肉店", hotpotMall().subList(2, 10));
+        assertThat(none.confirmed()).isEmpty();
+        assertThat(com.shimeta.service.AiChatServiceEntityAccess.direct("AUTO", none, "推荐一家烤肉店")).isTrue();
+        assertThat(EntityQuery.direct(none).text()).startsWith("暂时没法确认有哪些烤肉店").doesNotContain("大無烧肉");
+        assertThat(com.shimeta.service.AiChatServiceEntityAccess.direct("AUTO", r, "推荐一家火锅店")).isFalse();
+        // 小预算下推荐名单也不超字数
+        for (int n : new int[]{30, 60, 90, 120, 200}) {
+            EntityQuery.Block s = EntityQuery.block(r, n);
+            assertThat(s == null || s.text().length() <= n).isTrue();
+        }
+    }
+
+    @Test
     void tokenAndCharConversionMatchChunkPruner() {
         assertThat(EntityQuery.tokensForChars(100)).isEqualTo(130);
         assertThat(EntityQuery.charsForTokens(130)).isEqualTo(100);

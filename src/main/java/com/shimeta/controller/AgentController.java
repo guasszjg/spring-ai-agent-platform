@@ -258,6 +258,41 @@ public class AgentController {
         return chatStreamService.stream(request, CurrentActor.get());
     }
 
+    /** 试路由：预览一个问题在当前（或草稿）工具加载设置下会加载哪些工具；不调用对话模型、不执行工具 */
+    @PostMapping("/{id}/tool-route/preview")
+    public ResponseEntity<ApiResponse<java.util.Map<String, Object>>> previewToolRoute(@PathVariable String id,
+                                                                                    @RequestBody java.util.Map<String, Object> body) {
+        Agent agent = agentService.getById(id).orElse(null);
+        if (agent == null) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(ApiResponse.error("未找到指定的智能体: " + id));
+        }
+        if (!authService.canManageAgent(CurrentActor.get(), agent)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error("权限不足：只有能编辑该智能体的人可以试路由"));
+        }
+        String message = body.get("message") == null ? "" : String.valueOf(body.get("message")).strip();
+        if (message.isEmpty() || message.length() > 500) {
+            return ResponseEntity.badRequest().body(ApiResponse.error("请输入 1～500 字的问题"));
+        }
+        java.util.List<String> tools = null;
+        if (body.get("enabledTools") instanceof java.util.List<?> list) {
+            tools = list.stream().filter(java.util.Objects::nonNull).map(String::valueOf).toList();
+        }
+        Object draft = body.get("toolLoading");
+        String draftJson;
+        try {
+            draftJson = draft == null ? null : draft instanceof String s ? s
+                    : new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(draft);
+            if (draftJson != null) {
+                com.shimeta.service.tool.ToolLoadingConfig.validate(draftJson);
+            }
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(ApiResponse.error("工具加载设置格式不对"));
+        }
+        return ResponseEntity.ok(ApiResponse.ok(aiChatService.previewToolRoute(agent, message, tools, draftJson)));
+    }
+
     @PostMapping("/{id}/messages")
     public ResponseEntity<ApiResponse<ChatResponse>> chat(@PathVariable String id,
                                                           @RequestBody ChatRequest request,

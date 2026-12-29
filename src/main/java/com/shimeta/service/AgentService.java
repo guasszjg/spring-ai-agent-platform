@@ -315,6 +315,11 @@ public class AgentService {
         if (agentUpdate.getEntityAnswerMode() != null) {
             existing.setEntityAnswerMode(Agent.normalizeEntityAnswerMode(agentUpdate.getEntityAnswerMode()));
         }
+        if (agentUpdate.getToolLoading() != null) {
+            // 空字符串表示恢复全量加载
+            existing.setToolLoading(agentUpdate.getToolLoading().isBlank() ? null
+                    : com.shimeta.service.tool.ToolLoadingConfig.normalizeJson(agentUpdate.getToolLoading()));
+        }
         // 按需看图（M3）：调试页草稿随「发布上线」写入
         if (agentUpdate.getVisionAnswer() != null) {
             existing.setVisionAnswer(Boolean.TRUE.equals(agentUpdate.getVisionAnswer()));
@@ -468,6 +473,7 @@ public class AgentService {
         clone.setFaqDirectMissReply(source.getFaqDirectMissReply());
         clone.setVisionAnswer(Boolean.TRUE.equals(source.getVisionAnswer()));
         clone.setEntityAnswerMode(source.getEntityAnswerMode());
+        clone.setToolLoading(source.getToolLoading());
         clone.setVisionDailyLimit(source.getVisionDailyLimit());
         clone.setThinkingMode(Agent.normalizeThinkingMode(source.getThinkingMode()));
         clone.setKnowledgeMode(Agent.normalizeKnowledgeMode(source.getKnowledgeMode()));

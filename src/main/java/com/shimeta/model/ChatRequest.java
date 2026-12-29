@@ -234,6 +234,17 @@ public class ChatRequest {
     /** 「有哪些 / 多少家」回答方式草稿（MODEL / AUTO / DIRECT），为空用智能体已发布的 */
     private String entityAnswerModeDraft;
 
+    /** 调试页：工具加载设置草稿（JSON），只有可编辑者的调试请求会带 */
+    private String toolLoadingDraft;
+
+    public String getToolLoadingDraft() {
+        return toolLoadingDraft;
+    }
+
+    public void setToolLoadingDraft(String toolLoadingDraft) {
+        this.toolLoadingDraft = toolLoadingDraft;
+    }
+
     public String getEntityAnswerModeDraft() {
         return entityAnswerModeDraft;
     }

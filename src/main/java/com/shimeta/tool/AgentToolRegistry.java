@@ -189,7 +189,30 @@ public class AgentToolRegistry {
         }
     }
 
+    /**
+     * 本轮实际发给模型的函数名（执行白名单）。为 null 时不限制（平台管理 AI 助手等不走这里的调用方）。
+     * 模型请求了没下发、已停用或越权的函数时不执行，返回说明。
+     */
+    private final ThreadLocal<java.util.Set<String>> currentAllowed = new ThreadLocal<>();
+    /** 本轮实际执行过的函数名（用于「先有结果才可用」的工具） */
+    private final ThreadLocal<java.util.Set<String>> currentCalled = new ThreadLocal<>();
+
+    public void setAllowedFunctions(java.util.Collection<String> names) {
+        if (names == null) {
+            currentAllowed.remove();
+        } else {
+            currentAllowed.set(java.util.Set.copyOf(names));
+        }
+    }
+
+    public java.util.Set<String> calledFunctions() {
+        java.util.Set<String> s = currentCalled.get();
+        return s == null ? java.util.Set.of() : java.util.Set.copyOf(s);
+    }
+
     public void clearCurrentContext() {
+        currentAllowed.remove();
+        currentCalled.remove();
         currentWebSearchQuota.remove();
         currentContextBochaApiKey.remove();
         currentContextDeepSeekKey.remove();
@@ -396,6 +419,17 @@ public class AgentToolRegistry {
     }
 
     public String execute(String toolName, String argumentsJson) {
+        java.util.Set<String> allowed = currentAllowed.get();
+        if (allowed != null && (toolName == null || !allowed.contains(toolName))) {
+            log.warn("模型请求了本轮没有提供的工具 [{}]，已拒绝执行", toolName);
+            return "工具「" + toolName + "」本轮没有提供，不能调用。请直接根据已有信息回答，不要假装已经调用过。";
+        }
+        java.util.Set<String> called = currentCalled.get();
+        if (called == null) {
+            called = new java.util.LinkedHashSet<>();
+            currentCalled.set(called);
+        }
+        called.add(toolName);
         // 联网搜索次数控制：真正搜索前占用一次，次数用完就不搜索，把提示交给模型照常回答
         WebSearchQuota quota = currentWebSearchQuota.get();
         WebSearchQuota.Grant grant = null;

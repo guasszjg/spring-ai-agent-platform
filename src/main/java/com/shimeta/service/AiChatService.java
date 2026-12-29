@@ -143,6 +143,13 @@ public class AiChatService {
         /** 调试页按需看图草稿（为空用智能体已发布的设置） */
         Boolean visionDraft;
         Integer visionLimitDraft;
+        /** 本轮生效的工具加载设置（调试草稿或已发布） */
+        com.shimeta.service.tool.ToolLoadingConfig toolLoading;
+        /** 会话工具状态的键（没有可靠会话标识时为空） */
+        String toolSessionKey;
+        String query;
+        /** 本轮工具加载结果 */
+        com.shimeta.service.tool.ToolLoadPlan toolPlan;
     }
 
     /**
@@ -463,6 +470,9 @@ public class AiChatService {
         RouteTrace trace = new RouteTrace();
         trace.visionDraft = request.getVisionAnswerDraft();
         trace.visionLimitDraft = request.getVisionDailyLimitDraft();
+        trace.toolLoading = resolveToolLoading(agent, request);
+        trace.toolSessionKey = toolSessionKey(agent, request);
+        trace.query = userMessage;
         StringBuilder streamedText = new StringBuilder();
         StreamSink trackedSink = sink == null ? null : new StreamSink() {
             @Override
@@ -597,6 +607,9 @@ public class AiChatService {
                     0, 0, false, trace.failoverFrom != null, 0);
             throw modelFailure(ex);
         } finally {
+            if (trace.toolSessionKey != null) {
+                com.shimeta.service.tool.ToolSessionStore.record(trace.toolSessionKey, toolRegistry.calledFunctions());
+            }
             toolRegistry.clearCurrentContext();
         }
         List<String> skillsLoaded = skillSession != null ? skillSession.loadedNames() : List.of();
@@ -718,6 +731,10 @@ public class AiChatService {
         }
         if (!Agent.ENTITY_AUTO.equals(mode)) {
             return false;
+        }
+        if (r.intent() == com.shimeta.service.entity.EntityQuery.Intent.RECOMMEND) {
+            // 推荐交给模型组织语言；但一家都确认不了时由平台直接说明，避免把待确认的说成推荐
+            return r.confirmed().isEmpty();
         }
         if (com.shimeta.service.entity.EntityQuery.looksLikeRecommendation(query)) {
             return false;
@@ -1042,13 +1059,19 @@ public class AiChatService {
                         && KnowledgeSearchSession.TOOL_NAME.equals(fn.get("name")))).toList();
                 toolRegistry.setKnowledgeSession(null);
             }
-            List<java.util.Map<String, Object>> primaryToolDefs = primaryTools || effectiveTools == null ? effectiveTools : List.of();
-            List<java.util.Map<String, Object>> fallbackToolDefs = fallbackTools ? effectiveTools : List.of();
+            // 工具加载：全量加载时原样；智能加载时按问题从可用工具里挑（允许一个都不带）。通道不支持工具时不挑，也不做向量请求
+            com.shimeta.service.tool.ToolLoadPlan toolPlan = (primaryTools || fallbackTools) && effectiveTools != null
+                    ? planTools(trace, effectiveTools) : null;
+            List<java.util.Map<String, Object>> loadedTools = toolPlan != null ? toolPlan.tools() : effectiveTools;
+            List<java.util.Map<String, Object>> primaryToolDefs = primaryTools || loadedTools == null ? loadedTools : List.of();
+            List<java.util.Map<String, Object>> fallbackToolDefs = fallbackTools ? loadedTools : List.of();
             if (!primaryTools && tools != null && !tools.isEmpty()) {
                 log.info("Channel [{}] does not support tool calls, skipping {} tool definitions",
                         route.primary().getName(), tools.size());
             }
-            List<String> layoutTools = primaryTools ? enabledTools : null;
+            // 系统提示里的工具指引只写本轮真正发出去的工具
+            List<String> layoutTools = !primaryTools ? null
+                    : toolPlan != null && toolPlan.auto() ? new java.util.ArrayList<>(toolPlan.functionNames()) : enabledTools;
             // 技能靠 load_skill 工具加载，通道不支持工具调用时也不放技能目录
             com.shimeta.skill.SkillSession skills = primaryTools ? toolRegistry.currentSkillSession() : null;
             String skillCatalog = skills != null ? skills.catalog() : null;
@@ -1067,10 +1090,30 @@ public class AiChatService {
                 layout = buildPromptLayout(livePrompt, agent, userMessage, layoutTools, null, systemAppendix,
                         retrieveFirst, inputs, knowledgeBaseIds, promptVariables);
             } else {
-                int toolTokens = Math.max(estimateTokens(toolsJson(primaryToolDefs)), estimateTokens(toolsJson(fallbackToolDefs)));
                 // 知识库检索先给技能正文让出一部分（最多输入预算的四分之一，不超过最长那个技能）
                 int skillReserve = skills == null ? 0 : Math.min(skills.maxContentTokens(),
                         Math.max(0, plan.inputBudget() / 4));
+                // 智能加载、先检索后回答：向量不可用时按设置全带的工具会挤掉知识库，先让出来（按相关度选中的不让）
+                if (toolPlan != null && toolPlan.auto() && retrieveFirst && toolPlan.canTrim()
+                        && knowledgeBaseIds != null && !knowledgeBaseIds.isEmpty()) {
+                    while (toolPlan.canTrim()) {
+                        PromptLayout bare = buildPromptLayout(livePrompt, agent, userMessage, layoutTools, null, systemAppendix,
+                                false, inputs, knowledgeBaseIds, promptVariables);
+                        int remain = plan.inputBudget() - estimateTokens(toolsJson(primaryToolDefs)) - skillReserve
+                                - ContextWindowPlanner.messageTokens(bare.system()) - ContextWindowPlanner.messageTokens(bare.user())
+                                - KNOWLEDGE_FRAME_TOKENS;
+                        if (remain >= ContextWindowPlanner.MIN_KNOWLEDGE_TOKENS) {
+                            break;
+                        }
+                        toolPlan = toolPlan.trimLowest("给知识库检索让出预算");
+                        loadedTools = toolPlan.tools();
+                        primaryToolDefs = primaryTools ? loadedTools : List.of();
+                        fallbackToolDefs = fallbackTools ? loadedTools : List.of();
+                        layoutTools = primaryTools ? new java.util.ArrayList<>(toolPlan.functionNames()) : null;
+                    }
+                    trace.toolPlan = toolPlan;
+                }
+                int toolTokens = Math.max(estimateTokens(toolsJson(primaryToolDefs)), estimateTokens(toolsJson(fallbackToolDefs)));
                 layout = buildPromptLayout(livePrompt, agent, userMessage, layoutTools,
                         bare -> plan.inputBudget() - toolTokens - skillReserve
                                 - ContextWindowPlanner.messageTokens(bare.system())
@@ -1105,6 +1148,9 @@ public class AiChatService {
             trace.estimatedPromptTokens = messages.stream()
                     .mapToInt(m -> estimateTokens(String.valueOf(m.get("content"))))
                     .sum() + estimateTokens(toolsJson(primaryToolDefs));
+            recordToolRoute(trace, effectiveTools, primaryToolDefs);
+            // 执行白名单：只能执行本轮发给模型的函数（模型猜函数名、调用没下发的工具时不执行）
+            toolRegistry.setAllowedFunctions(namesOf(primaryToolDefs));
             if (retrieveFirst) {
                 OpenAiCompatibleClient.ChatResult viaVision = tryVisionAnswer(agent, userMessage, layout,
                         callGeneration, route.timeoutMs(), routedModel, sink, trace);
@@ -1133,6 +1179,7 @@ public class AiChatService {
                 }
                 // 自己选的备用通道用它的默认模型（选的模型属于主通道）；跟随平台时和以前一样按模型名匹配
                 boolean chosenFallback = routeChoice != null && fallback.getId().equals(routeChoice.getFallbackProviderId());
+                toolRegistry.setAllowedFunctions(namesOf(fallbackToolDefs));
                 return callProvider(fallback, route.fallbackKey(),
                         chosenFallback ? null : requestedModel, callGeneration, route.timeoutMs(), route.maxRetries(),
                         messages, fallbackToolDefs, routedModel, sink, trace);
@@ -1216,6 +1263,124 @@ public class AiChatService {
             return b != null && b > 0 ? b : null;
         }
         return b != null && b > 0 ? Math.min(a, b) : a;
+    }
+
+    private com.shimeta.service.tool.ToolRoutingService toolRoutingService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setToolRoutingService(com.shimeta.service.tool.ToolRoutingService toolRoutingService) {
+        this.toolRoutingService = toolRoutingService;
+    }
+
+    /**
+     * 本轮生效的工具加载设置：调试页草稿只对能编辑该智能体的人生效（开放接口、分享链接不会带草稿），
+     * 草稿格式不对时按已发布的设置。
+     */
+    com.shimeta.service.tool.ToolLoadingConfig resolveToolLoading(Agent agent, ChatRequest request) {
+        String draft = request.getToolLoadingDraft();
+        if (draft != null) {
+            com.shimeta.security.CurrentActor actor = com.shimeta.security.CurrentActor.get();
+            if (actor != null && resourceAuthorizationService.canManageAgent(actor, agent)) {
+                try {
+                    return com.shimeta.service.tool.ToolLoadingConfig.validate(draft);
+                } catch (IllegalArgumentException e) {
+                    log.info("工具加载草稿无效，按已发布的设置: {}", e.getMessage());
+                }
+            }
+        }
+        return com.shimeta.service.tool.ToolLoadingConfig.parse(agent.getToolLoading());
+    }
+
+    /** 会话工具状态的键：开放接口按终端 + 会话，调试页按账号 + 会话；没有会话标识时不记录 */
+    static String toolSessionKey(Agent agent, ChatRequest request) {
+        com.shimeta.mcp.NavigationTurn.Binding b = request.getNavigationBinding();
+        if (b != null) {
+            return b.session() == null || b.session().isBlank() ? null : agent.getId() + "|api|" + b.device() + "|" + b.session();
+        }
+        String conversation = request.getConversationId() != null && !request.getConversationId().isBlank()
+                ? request.getConversationId() : request.getNewConversationId();
+        return conversation == null || conversation.isBlank() ? null
+                : agent.getId() + "|console|" + request.getAccount() + "|" + conversation.trim();
+    }
+
+    /**
+     * 试路由：按线上同一套规则算出这个问题会加载哪些工具，不调用对话模型、不执行工具、不改配置和导航状态。
+     * 会产生一次向量请求（问题 + 还没缓存的工具画像）。本会话状态为空，「先有结果才可用」的工具按未满足显示。
+     */
+    public java.util.Map<String, Object> previewToolRoute(Agent agent, String message, List<String> enabledTools,
+                                                          String toolLoadingDraft) {
+        ChatRequest req = new ChatRequest();
+        req.setAgentId(agent.getId());
+        req.setMessage(message);
+        req.setEnabledTools(enabledTools);
+        req.setToolLoadingDraft(toolLoadingDraft);
+        try {
+            if (platformToolService != null) {
+                toolRegistry.setPlatformConfigs(platformToolService.runtimeConfigs());
+                toolRegistry.setDisabledPlatformTools(platformToolService.disabledToolCodes());
+                toolRegistry.setHttpTools(platformToolService.httpRuntimeSpecs());
+            }
+            if (mcpServerService != null && enabledTools != null && enabledTools.stream().anyMatch(AiChatService::isMcpToolName)) {
+                toolRegistry.setMcpTools(mcpServerService.runtimeSpecs());
+            }
+            applyToolParamBindings(req, agent, agent.getPromptVariables());
+            List<java.util.Map<String, Object>> tools = toolRegistry.getToolDefinitions(enabledTools);
+            RouteTrace t = new RouteTrace();
+            t.toolLoading = resolveToolLoading(agent, req);
+            t.query = message;
+            com.shimeta.service.tool.ToolLoadPlan plan = planTools(t, tools);
+            java.util.Map<String, Object> out = new java.util.LinkedHashMap<>(plan.traceDetail());
+            out.put("loadedNames", new java.util.ArrayList<>(plan.functionNames()));
+            out.put("allToolTokens", estimateTokens(toolsJson(tools)));
+            out.put("sentToolTokens", estimateTokens(toolsJson(plan.tools())));
+            return out;
+        } finally {
+            toolRegistry.clearCurrentContext();
+        }
+    }
+
+    private com.shimeta.service.tool.ToolLoadPlan planTools(RouteTrace trace, List<java.util.Map<String, Object>> candidates) {
+        com.shimeta.service.tool.ToolLoadingConfig cfg = trace.toolLoading != null ? trace.toolLoading
+                : com.shimeta.service.tool.ToolLoadingConfig.defaults();
+        java.util.Set<String> system = java.util.Set.of(com.shimeta.skill.SkillSession.TOOL_NAME, KnowledgeSearchSession.TOOL_NAME);
+        com.shimeta.service.tool.ToolRoutingService router = toolRoutingService != null ? toolRoutingService
+                : new com.shimeta.service.tool.ToolRoutingService((com.shimeta.service.tool.ToolRoutingService.Vectors) null);
+        com.shimeta.service.tool.ToolLoadPlan plan = router.plan(trace.query, candidates, system, cfg,
+                com.shimeta.service.tool.ToolSessionStore.recent(trace.toolSessionKey));
+        trace.toolPlan = plan;
+        return plan;
+    }
+
+    /** 调用链「工具加载」：候选、本轮下发、原因和估算的工具定义 Token（实际调用另记在「工具调用」） */
+    private void recordToolRoute(RouteTrace trace, List<java.util.Map<String, Object>> candidates,
+                                 List<java.util.Map<String, Object>> sent) {
+        ChatTraceContext ctx = ChatTraceContext.current();
+        com.shimeta.service.tool.ToolLoadPlan plan = trace.toolPlan;
+        if (ctx == null || plan == null || candidates == null || candidates.isEmpty()) {
+            return;
+        }
+        java.util.Map<String, Object> d = new java.util.LinkedHashMap<>(plan.traceDetail());
+        d.put("allToolTokens", estimateTokens(toolsJson(candidates)));
+        d.put("sentToolTokens", estimateTokens(toolsJson(sent)));
+        int n = sent == null ? 0 : sent.size();
+        String summary = plan.auto()
+                ? String.format("智能加载：%d 个可用，本轮下发 %d 个%s", plan.candidateCount(), n,
+                        plan.fallback() != null ? " · " + plan.fallback() : "")
+                : String.format("全量加载：下发 %d 个", n);
+        ctx.recordInstantStep("TOOL_ROUTE", "工具加载", "ok", summary, d);
+    }
+
+    private static java.util.Set<String> namesOf(List<java.util.Map<String, Object>> defs) {
+        java.util.Set<String> out = new java.util.LinkedHashSet<>();
+        if (defs != null) {
+            for (java.util.Map<String, Object> t : defs) {
+                String n = com.shimeta.service.tool.ToolLoadPlan.nameOf(t);
+                if (n != null) {
+                    out.add(n);
+                }
+            }
+        }
+        return out;
     }
 
     private static String toolsJson(List<java.util.Map<String, Object>> tools) {
@@ -1372,6 +1537,8 @@ public class AiChatService {
                             String.format("已跳过：提示词占满上下文，剩余 %d tokens，低于 %d tokens 门槛", budget, ContextWindowPlanner.MIN_KNOWLEDGE_TOKENS),
                             java.util.Map.of("remainingTokens", budget, "minTokens", ContextWindowPlanner.MIN_KNOWLEDGE_TOKENS));
                 }
+                // 没查资料时提醒模型不要编造只能来自资料的具体事实（输入预算本身留了约一成余量，放得下这一句）
+                return new PromptLayout(system, buildUserContent(currentTime, SKIPPED_RETRIEVAL_NOTICE, userMessage));
             }
             return bare;
         }
@@ -1443,6 +1610,9 @@ public class AiChatService {
     }
 
     /** 绑了知识库、检索也正常，但没有相关资料时放进提示词：不让模型编造店名、型号这类只有资料里才有的信息 */
+    /** 上下文不够、跳过了知识库检索时放进本轮消息 */
+    static final String SKIPPED_RETRIEVAL_NOTICE = "【知识库】本轮没有检索资料，不要编造名称、位置、价格等具体信息，这类问题说暂时查不到。";
+
     static final String NO_EVIDENCE_NOTICE = "【知识库检索结果】本次没有检索到和问题相关的资料。"
             + "不要编造只有资料里才会有的具体信息（例如店铺或产品名称、楼层位置、型号、价格、电话、营业时间），"
             + "请按智能体本身的流程规则处理。";
