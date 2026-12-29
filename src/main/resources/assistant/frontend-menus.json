@@ -30,6 +30,15 @@
         ]
       },
       {
+        "id": "workflows",
+        "name": "工作流",
+        "superAdminOnly": false,
+        "roles": [
+          "SUPER_ADMIN",
+          "DEVELOPER"
+        ]
+      },
+      {
         "id": "templates",
         "name": "场景模板",
         "superAdminOnly": false,
@@ -124,6 +133,13 @@
           {
             "id": "gateway-ocr",
             "name": "OCR 识别",
+            "roles": [
+              "SUPER_ADMIN"
+            ]
+          },
+          {
+            "id": "gateway-vision",
+            "name": "图片理解",
             "roles": [
               "SUPER_ADMIN"
             ]

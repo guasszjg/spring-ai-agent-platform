@@ -28,6 +28,14 @@
           "subpages": ["编排", "编排与调试", "调试", "调试预览", "对话预览", "调用链路", "版本", "模型设置", "访问入口", "访问 API", "日志", "监控", "知识运营", "问答评测"]
         },
         {
+          "id": "workflows",
+          "name": "工作流",
+          "summary": "画布编排对话流程，草稿、发布版本、绑定工作流智能体和回滚",
+          "superAdminOnly": false,
+          "roles": ["SUPER_ADMIN", "DEVELOPER"],
+          "subpages": ["版本与智能体"]
+        },
+        {
           "id": "templates",
           "name": "场景模板",
           "summary": "行业预置与自定义模板，一键创建智能体",
@@ -197,6 +205,7 @@
     { "id": "agent.slow_reply.troubleshoot", "menu": "工作台 › 智能体 › 编排", "tabId": "agents", "action": "排查智能体回复慢的原因与优化方法", "handling": "DOC", "roles": ["SUPER_ADMIN", "DEVELOPER", "VIEWER"], "docAnchor": "常见问题/回复很慢" },
     { "id": "agent.cost.reference", "menu": "工作台 › 智能体", "tabId": "agents", "action": "了解对话 Token 消耗、成本与延迟参考", "handling": "DOC", "roles": ["SUPER_ADMIN", "DEVELOPER", "VIEWER"], "docAnchor": "4. 成本与延迟参考" },
 
+    { "id": "workflow.howto", "menu": "工作台 › 工作流", "tabId": "workflows", "action": "了解工作流的新建、编排、发布、绑定智能体和回滚", "handling": "DOC", "roles": ["SUPER_ADMIN", "DEVELOPER"], "docAnchor": "工作流" },
     { "id": "template.list", "menu": "工作台 › 场景模板", "tabId": "templates", "action": "查询可用行业场景模板", "handling": "READ", "tool": "list_templates", "roles": ["SUPER_ADMIN", "DEVELOPER", "VIEWER"], "docAnchor": "场景模板" },
     { "id": "template.apply", "menu": "工作台 › 场景模板", "tabId": "templates", "action": "套用场景模板一键创建智能体", "handling": "WRITE", "risk": "A", "tool": "create_agent", "roles": ["SUPER_ADMIN", "DEVELOPER"], "docAnchor": "场景模板" },
     { "id": "template.create", "menu": "工作台 › 场景模板", "tabId": "templates", "action": "创建自定义场景模板或从智能体存为模板", "handling": "WRITE", "risk": "A", "tool": "save_agent_as_template", "roles": ["SUPER_ADMIN", "DEVELOPER"], "docAnchor": "场景模板" },

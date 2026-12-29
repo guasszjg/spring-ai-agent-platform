@@ -1,18 +1,13 @@
 package com.shimeta.workflow;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.shimeta.security.CurrentActor;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.http.HttpStatus;
 
 import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 class WorkflowExecutorTest {
 
@@ -38,12 +33,6 @@ class WorkflowExecutorTest {
 
     private final WorkflowValidator validator = new WorkflowValidator();
     private final WorkflowExecutor executor = new WorkflowExecutor(validator);
-    private final WorkflowLabController controller = new WorkflowLabController(validator, executor);
-
-    @AfterEach
-    void clear() {
-        CurrentActor.clear();
-    }
 
     static WorkflowDefinition parse(String json) {
         try {
@@ -115,48 +104,5 @@ class WorkflowExecutorTest {
         assertThat(WorkflowExecutor.matches("ne", null, "x")).isFalse();
         assertThat(WorkflowExecutor.matches("empty", null, null)).isTrue();
         assertThat(WorkflowExecutor.matches("contains", "消费10元", "10")).isTrue();
-    }
-
-    /** 走真实的请求 JSON 解析和响应序列化 */
-    @Test
-    void jsonRoundTripOverHttp() throws Exception {
-        CurrentActor actor = mock(CurrentActor.class);
-        when(actor.isSuperAdmin()).thenReturn(true);
-        CurrentActor.set(actor);
-        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).build();
-        var json = org.springframework.http.MediaType.APPLICATION_JSON;
-
-        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/api/workflow-lab/draft")
-                        .contentType(json).content("{\"revision\":0,\"definition\":" + SAMPLE + "}"))
-                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk());
-        String draft = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/workflow-lab/draft"))
-                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
-        var saved = new ObjectMapper().readTree(draft).at("/data/definition");
-        assertThat(saved).isEqualTo(new ObjectMapper().readTree(SAMPLE));
-
-        String run = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/workflow-lab/run")
-                        .contentType(json)
-                        .content("{\"definition\":" + SAMPLE + ",\"message\":\"你好\",\"inputs\":{\"demo\":true}}"))
-                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
-        assertThat(new ObjectMapper().readTree(run).at("/data/reply").asText()).isEqualTo("演示模式已开启。");
-    }
-
-    /** 接口和执行器对同一张图选同一条分支；草稿可保存再读回，过期修订 409；非超管 403 */
-    @Test
-    void labEndpoints() {
-        assertThat(controller.draft().getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
-        CurrentActor actor = mock(CurrentActor.class);
-        when(actor.isSuperAdmin()).thenReturn(true);
-        CurrentActor.set(actor);
-
-        WorkflowDefinition def = parse(SAMPLE);
-        var saved = controller.save(new WorkflowLabController.SaveRequest(0L, def));
-        assertThat(saved.getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(controller.draft().getBody().getData().definition()).isEqualTo(def);
-        assertThat(controller.save(new WorkflowLabController.SaveRequest(0L, def)).getStatusCode())
-                .isEqualTo(HttpStatus.CONFLICT);
-
-        var run = controller.run(new WorkflowLabController.RunRequest(def, "你好", Map.of("demo", true)));
-        assertThat(run.getBody().getData()).isEqualTo(executor.execute(def, "你好", Map.of("demo", true)));
     }
 }

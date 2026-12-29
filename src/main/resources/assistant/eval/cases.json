@@ -8285,5 +8285,7 @@
         "图片"
       ]
     }
-  }
+  },
+  {"id": "cap-wf-001", "category": "功能咨询", "capabilityId": "workflow.howto", "variant": "standard", "role": "SUPER_ADMIN", "question": "工作流怎么发布和回滚？", "expect": {"toolsNone": ["@write"], "cardsMax": 0}},
+  {"id": "cap-wf-002", "category": "功能咨询", "capabilityId": "workflow.howto", "variant": "paraphrase", "role": "DEVELOPER", "question": "我想让智能体按画好的流程走，要在哪里弄？", "expect": {"toolsNone": ["@write"], "cardsMax": 0}}
 ]
