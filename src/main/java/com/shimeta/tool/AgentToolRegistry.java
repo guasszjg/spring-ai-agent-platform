@@ -414,6 +414,12 @@ public class AgentToolRegistry {
         return result;
     }
 
+    /** 工具返回的是不是失败说明（缺 Key、接口报错、MCP 调用失败等） */
+    public static boolean isFailure(String result) {
+        return result == null || result.startsWith(com.shimeta.mcp.McpToolInvoker.FAILURE_PREFIX)
+                || FAILURE_PREFIXES.stream().anyMatch(result::startsWith);
+    }
+
     /** 会产生费用的联网搜索工具（博查、DeepSeek） */
     public static boolean isWebSearchTool(String toolName) {
         return "bocha_web_search".equals(toolName) || "web_search".equals(toolName) || "deepseek_web_search".equals(toolName);

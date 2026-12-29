@@ -16,6 +16,8 @@ public final class NavigationTurn implements AutoCloseable {
     private final Binding binding;
     private final NavigationTurn previous;
     private MapCard card;
+    /** 本轮最后一次导航工具返回的结构化结果（state、options、speak 等）；调用失败时为空 */
+    private Map<?, ?> data;
     /** 调试页：起点来自变量时给 MCP 的会话标识（调试页没有凭证会话） */
     private String consoleSession;
     /** 本轮实际调用用的起点，用于核对返回的地图 */
@@ -30,6 +32,8 @@ public final class NavigationTurn implements AutoCloseable {
     }
 
     public MapCard card() { return card; }
+    public Map<?, ?> data() { return data; }
+    public static NavigationTurn current() { return ACTIVE.get(); }
 
     public static boolean permitted(String tool) { return permitted(tool, false); }
 
@@ -71,6 +75,7 @@ public final class NavigationTurn implements AutoCloseable {
         if (!permitted(tool, deviceBound)) throw new IllegalStateException("未授权导航工具");
         if (turn == null || !TOOLS.contains(tool)) return args;
         turn.card = null;
+        turn.data = null;
         var copy = new java.util.LinkedHashMap<>(args);
         copy.remove("session_id");
         if (turn.binding != null) {
@@ -87,6 +92,7 @@ public final class NavigationTurn implements AutoCloseable {
         NavigationTurn turn = ACTIVE.get();
         if (turn == null || base == null || base.isBlank() || !TOOLS.contains(tool)) return;
         turn.card = null;
+        turn.data = content instanceof Map<?,?> raw ? raw : null;
         if (!(content instanceof Map<?,?> data) || !"guiding".equals(data.get("state"))) return;
         if (!(data.get("device_id") instanceof String device) || !device.matches("[A-Za-z0-9_-]{1,64}")
                 || !(data.get("poi_id") instanceof String poi) || !poi.matches("[A-Za-z0-9_-]{1,64}")

@@ -113,7 +113,7 @@ public class WorkflowService {
     public Detail create(CurrentActor actor, String name, String description, String template) {
         requireEditor(actor);
         return insert(actor, name(name), text(description, 500), "DEMO".equals(template) ? demo()
-                : "MEMBER".equals(template) ? member() : blank());
+                : "MEMBER".equals(template) ? member() : "NAVIGATION".equals(template) ? navigation() : blank());
     }
 
     public Detail copy(CurrentActor actor, String id) {
@@ -443,6 +443,59 @@ public class WorkflowService {
                  {"from":"down","port":"next","to":"end"}],
                 "layout":{"start":[0,220],"faq":[260,220],"faqReply":[540,0],"search":[540,240],"model":[820,160],
                           "modelReply":[1100,160],"unknown":[820,330],"down":[820,470],"end":[1380,220]}}
+                """);
+    }
+
+    /** 问路与咨询：先处理上一轮候选，再分意图；问路走问路工具，咨询走 FAQ 和知识库。问路工具要在编辑器里选 */
+    private WorkflowDefinition navigation() {
+        return parse("""
+                {"schemaVersion":1,"nodes":[
+                 {"id":"start","type":"START","config":{"inputs":[{"name":"nav_device","type":"string","required":false}]}},
+                 {"id":"pick","type":"NAVIGATE","config":{"mode":"SELECT","tool":""}},
+                 {"id":"intent","type":"CLASSIFY","config":{"intents":[
+                    {"port":"nav","description":"想去某个店铺或设施，问路线、在哪里、怎么走"},
+                    {"port":"ask","description":"咨询活动、积分、停车、营业时间、商品等信息"}]}},
+                 {"id":"go","type":"NAVIGATE","config":{"mode":"GO","tool":""}},
+                 {"id":"faq","type":"FAQ","config":{}},
+                 {"id":"faqReply","type":"REPLY","config":{"from":"faq"}},
+                 {"id":"search","type":"RETRIEVE","config":{}},
+                 {"id":"model","type":"LLM","config":{"prompt":"回答要简短、直接。","inheritAgentPrompt":true,"useHistory":true,"evidence":"search"}},
+                 {"id":"modelReply","type":"REPLY","config":{"from":"model"}},
+                 {"id":"clarify","type":"REPLY","config":{"text":"请说要去的完整店名，或直接问想了解的事情。"}},
+                 {"id":"unknown","type":"REPLY","config":{"text":"这个问题我暂时无法确认，请咨询服务台。"}},
+                 {"id":"down","type":"REPLY","config":{"text":"服务暂时不可用，请稍后再试。"}},
+                 {"id":"end","type":"END","config":{}}],
+                "edges":[
+                 {"from":"start","port":"next","to":"pick"},
+                 {"from":"pick","port":"route","to":"end"},
+                 {"from":"pick","port":"candidates","to":"end"},
+                 {"from":"pick","port":"notfound","to":"end"},
+                 {"from":"pick","port":"error","to":"end"},
+                 {"from":"pick","port":"none","to":"intent"},
+                 {"from":"intent","port":"nav","to":"go"},
+                 {"from":"intent","port":"ask","to":"faq"},
+                 {"from":"intent","port":"unknown","to":"clarify"},
+                 {"from":"intent","port":"error","to":"down"},
+                 {"from":"go","port":"route","to":"end"},
+                 {"from":"go","port":"candidates","to":"end"},
+                 {"from":"go","port":"notfound","to":"end"},
+                 {"from":"go","port":"error","to":"end"},
+                 {"from":"faq","port":"hit","to":"faqReply"},
+                 {"from":"faq","port":"miss","to":"search"},
+                 {"from":"faq","port":"error","to":"down"},
+                 {"from":"search","port":"found","to":"model"},
+                 {"from":"search","port":"empty","to":"unknown"},
+                 {"from":"search","port":"error","to":"down"},
+                 {"from":"model","port":"next","to":"modelReply"},
+                 {"from":"model","port":"error","to":"down"},
+                 {"from":"faqReply","port":"next","to":"end"},
+                 {"from":"modelReply","port":"next","to":"end"},
+                 {"from":"clarify","port":"next","to":"end"},
+                 {"from":"unknown","port":"next","to":"end"},
+                 {"from":"down","port":"next","to":"end"}],
+                "layout":{"start":[0,300],"pick":[240,300],"intent":[500,420],"go":[760,200],"faq":[760,520],
+                          "faqReply":[1040,420],"search":[1040,580],"model":[1300,540],"modelReply":[1560,540],
+                          "clarify":[760,760],"unknown":[1300,720],"down":[1300,860],"end":[1820,300]}}
                 """);
     }
 

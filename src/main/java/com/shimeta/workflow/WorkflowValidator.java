@@ -135,7 +135,11 @@ public class WorkflowValidator {
                 } else {
                     common.retainAll(dom.get(p));
                 }
-                allReplied &= replied.contains(p);
+                // 问路节点自己就带回答（「不是选候选」出口除外），可以直接连到结束
+                boolean answers = WorkflowDefinition.NAVIGATE.equals(nodes.get(p).type())
+                        && out.get(p).entrySet().stream().filter(e -> e.getValue().equals(id))
+                        .noneMatch(e -> "none".equals(e.getKey()));
+                allReplied &= answers || replied.contains(p);
             }
             Set<String> d = common == null ? new LinkedHashSet<>() : common;
             Node n = nodes.get(id);
@@ -189,6 +193,25 @@ public class WorkflowValidator {
         if (WorkflowDefinition.LLM.equals(n.type())) {
             return List.of("next", "error");
         }
+        if (WorkflowDefinition.TOOL.equals(n.type())) {
+            return List.of("ok", "error");
+        }
+        if (WorkflowDefinition.NAVIGATE.equals(n.type())) {
+            return WorkflowDefinition.NAV_SELECT.equals(n.config().get("mode"))
+                    ? List.of("route", "candidates", "notfound", "error", "none")
+                    : List.of("route", "candidates", "notfound", "error");
+        }
+        if (WorkflowDefinition.CLASSIFY.equals(n.type())) {
+            List<String> ports = new ArrayList<>();
+            for (Map<?, ?> c : items(n, "intents")) {
+                if (c.get("port") instanceof String s && !s.isBlank() && !ports.contains(s)) {
+                    ports.add(s);
+                }
+            }
+            ports.add("unknown");
+            ports.add("error");
+            return ports;
+        }
         if (WorkflowDefinition.BRANCH.equals(n.type())) {
             List<String> ports = new ArrayList<>();
             for (Map<?, ?> c : cases(n)) {
@@ -204,8 +227,12 @@ public class WorkflowValidator {
     }
 
     static List<Map<?, ?>> cases(Node n) {
+        return items(n, "cases");
+    }
+
+    static List<Map<?, ?>> items(Node n, String key) {
         List<Map<?, ?>> list = new ArrayList<>();
-        if (n.config().get("cases") instanceof List<?> raw) {
+        if (n.config().get(key) instanceof List<?> raw) {
             for (Object c : raw) {
                 if (c instanceof Map<?, ?> m) {
                     list.add(m);
@@ -278,6 +305,27 @@ public class WorkflowValidator {
                     issues.add(new Issue(n.id(), "prompt", "TOO_LONG", "提示词最多 " + MAX_TEXT + " 字"));
                 }
             }
+            case WorkflowDefinition.CLASSIFY -> {
+                List<Map<?, ?>> intents = items(n, "intents");
+                if (intents.isEmpty() || intents.size() > 10) {
+                    issues.add(new Issue(n.id(), "intents", "NO_INTENT", "意图要有 1 到 10 个"));
+                }
+                Set<String> ports = new HashSet<>();
+                for (Map<?, ?> c : intents) {
+                    if (!(c.get("port") instanceof String port) || !ID.matcher(port).matches()
+                            || "unknown".equals(port) || "error".equals(port) || !ports.add(port)) {
+                        issues.add(new Issue(n.id(), "intents", "BAD_INTENT", "意图的出口名要是不重复的英文或数字，不能叫 unknown、error"));
+                    }
+                    if (!(c.get("description") instanceof String d) || d.isBlank() || d.length() > 200) {
+                        issues.add(new Issue(n.id(), "intents", "BAD_INTENT", "每个意图要写一句说明（200 字以内）"));
+                    }
+                }
+            }
+            case WorkflowDefinition.TOOL, WorkflowDefinition.NAVIGATE -> {
+                if (!(n.config().get("tool") instanceof String t) || t.isBlank()) {
+                    issues.add(new Issue(n.id(), "tool", "NO_TOOL", "请选择要调用的工具"));
+                }
+            }
             case WorkflowDefinition.FAQ, WorkflowDefinition.RETRIEVE, WorkflowDefinition.END -> {
             }
             default -> issues.add(new Issue(n.id(), "type", "UNKNOWN_TYPE", "不支持的节点类型：" + n.type()));
@@ -303,6 +351,7 @@ public class WorkflowValidator {
             case WorkflowDefinition.FAQ -> new String[]{"answer", "hit"};
             case WorkflowDefinition.RETRIEVE -> new String[]{"text", "found"};
             case WorkflowDefinition.LLM, WorkflowDefinition.TEMPLATE -> new String[]{"text", "next"};
+            case WorkflowDefinition.TOOL -> new String[]{"text", "ok"};
             default -> null;
         };
     }
@@ -316,19 +365,27 @@ public class WorkflowValidator {
                 }
             }
         }
+        List<String[]> templates = new ArrayList<>();
         for (String key : List.of("text", "prompt")) {
             if (n.config().get(key) instanceof String s && !(WorkflowDefinition.REPLY.equals(n.type()) && from(n) != null)) {
-                java.util.regex.Matcher m = WorkflowDefinition.REFERENCE.matcher(s);
+                templates.add(new String[]{key, s});
+            }
+        }
+        if (n.config().get("args") instanceof Map<?, ?> args) {
+            args.values().forEach(v -> templates.add(new String[]{"args", String.valueOf(v)}));
+        }
+        for (String[] template : templates) {
+                String key = template[0];
+                java.util.regex.Matcher m = WorkflowDefinition.REFERENCE.matcher(template[1]);
                 while (m.find()) {
                     checkReference(n, key, m.group(1), m.group(2), available, nodes, issues);
                 }
-            }
         }
         if (WorkflowDefinition.REPLY.equals(n.type()) && from(n) != null) {
             Node source = nodes.get(from(n));
             String[] out = source == null ? null : output(source.type());
             if (out == null || WorkflowDefinition.RETRIEVE.equals(source.type()) || !available.contains(source.id() + ":" + out[1])) {
-                issues.add(new Issue(n.id(), "from", "BAD_REFERENCE", "只能回复上游一定生成过的答案（FAQ 命中、大模型、模板）"));
+                issues.add(new Issue(n.id(), "from", "BAD_REFERENCE", "只能回复上游一定生成过的答案（FAQ 命中、大模型、模板、工具）"));
             }
         }
         if (WorkflowDefinition.LLM.equals(n.type()) && n.config().get("evidence") instanceof String id && !id.isBlank()) {

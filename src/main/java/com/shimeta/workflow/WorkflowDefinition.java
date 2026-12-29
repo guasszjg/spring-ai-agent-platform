@@ -24,6 +24,12 @@ public record WorkflowDefinition(Integer schemaVersion, List<Node> nodes, List<E
     public static final String RETRIEVE = "RETRIEVE";
     public static final String LLM = "LLM";
     public static final String TEMPLATE = "TEMPLATE";
+    public static final String CLASSIFY = "CLASSIFY";
+    public static final String TOOL = "TOOL";
+    public static final String NAVIGATE = "NAVIGATE";
+    /** 问路节点的方式：GO 按问题找目的地；SELECT 从上一轮的候选里选 */
+    public static final String NAV_GO = "GO";
+    public static final String NAV_SELECT = "SELECT";
 
     /** 模板里的变量引用：{{节点ID.字段}} */
     public static final java.util.regex.Pattern REFERENCE =

@@ -31,7 +31,8 @@ public class WorkflowController {
     public record DraftRequest(Long revision, WorkflowDefinition definition) {
     }
 
-    public record RunRequest(WorkflowDefinition definition, String message, Map<String, Object> inputs, String agentId) {
+    public record RunRequest(WorkflowDefinition definition, String message, Map<String, Object> inputs, String agentId,
+                             Boolean realTools) {
     }
 
     public record PublishRequest(Long revision, String note) {
@@ -98,7 +99,7 @@ public class WorkflowController {
     public ApiResponse<WorkflowExecutor.Result> debugRun(@PathVariable String id, @RequestBody RunRequest request) {
         service.detail(CurrentActor.get(), id);
         return ApiResponse.ok(runtime.debug(CurrentActor.get(), request.definition(), request.message(), request.inputs(),
-                request.agentId()));
+                request.agentId(), Boolean.TRUE.equals(request.realTools())));
     }
 
     @PostMapping("/workflows/{id}/versions")

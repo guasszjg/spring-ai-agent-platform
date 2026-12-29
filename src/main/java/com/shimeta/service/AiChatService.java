@@ -800,7 +800,7 @@ public class AiChatService {
         com.shimeta.workflow.WorkflowExecutor.Result result;
         try {
             result = workflowChatService.run(online.definition(), request.getMessage(), request.getInputs(),
-                    workflowChatService.services(agent, request, knowledgeBaseIds, sink), push);
+                    workflowChatService.services(agent, request, knowledgeBaseIds, sink, "v" + online.version()), push);
         } catch (RuntimeException e) {
             if (!request.isEvaluation()) {
                 agentService.recordInvocation(agent.getId(), System.currentTimeMillis() - startTime, 0, 0, false, false, 0);
@@ -921,6 +921,98 @@ public class AiChatService {
             completion = result.totalTokens() > 0 ? result.totalTokens() : estimateTokens(result.content());
         }
         return new com.shimeta.workflow.WorkflowExecutor.Generation(result.content(), prompt, completion, model[0]);
+    }
+
+    /**
+     * 工作流里指定调用一个工具：和模型调用工具走同一套启用检查、参数绑定和权限，不经过模型。
+     * 只能调用这个智能体启用了的工具。参数按工具声明的类型转换。
+     */
+    String callWorkflowTool(Agent agent, ChatRequest request, String function, java.util.Map<String, Object> arguments) {
+        List<String> enabled = request.getEnabledTools() != null ? request.getEnabledTools()
+                : savedToolNames(agent.getToolsConfig());
+        try {
+            if (platformToolService != null) {
+                toolRegistry.setPlatformConfigs(platformToolService.runtimeConfigs());
+                toolRegistry.setDisabledPlatformTools(platformToolService.disabledToolCodes());
+                toolRegistry.setHttpTools(platformToolService.httpRuntimeSpecs());
+            }
+            if (mcpServerService != null && isMcpToolName(function)) {
+                toolRegistry.setMcpTools(mcpServerService.runtimeSpecs());
+            }
+            applyToolParamBindings(request, agent, agent.getPromptVariables());
+            java.util.Map<?, ?> properties = null;
+            boolean available = false;
+            for (java.util.Map<String, Object> tool : toolRegistry.getToolDefinitions(enabled)) {
+                if (tool.get("function") instanceof java.util.Map<?, ?> fn && function.equals(fn.get("name"))) {
+                    available = true;
+                    if (fn.get("parameters") instanceof java.util.Map<?, ?> schema
+                            && schema.get("properties") instanceof java.util.Map<?, ?> props) {
+                        properties = props;
+                    }
+                }
+            }
+            if (!available) {
+                throw new IllegalStateException("智能体没有启用工具 " + function + "，或缺少必需的参数绑定");
+            }
+            toolRegistry.setCurrentContextAgentId(agent.getId());
+            toolRegistry.setWebSearchQuota(request.getWebSearchQuota());
+            if (platformToolService != null && "deepseek_web_search".equals(function)) {
+                toolRegistry.setCurrentContextDeepSeekKey(platformToolService.resolveDeepSeekSearchKey());
+            }
+            String bochaKey = toolSecretService.getBochaApiKey(agent.getId());
+            if (bochaKey != null && !bochaKey.isBlank()) {
+                toolRegistry.setCurrentContextBochaApiKey(bochaKey);
+            }
+            java.util.Map<String, Object> typed = new java.util.LinkedHashMap<>(arguments);
+            if (properties != null) {
+                for (var entry : typed.entrySet()) {
+                    if (properties.get(entry.getKey()) instanceof java.util.Map<?, ?> p && entry.getValue() instanceof String v) {
+                        entry.setValue(typedValue(String.valueOf(p.get("type")), v.strip()));
+                    }
+                }
+            }
+            return toolRegistry.execute(function, TRACE_MAPPER.writeValueAsString(typed));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException("工具参数无法处理", e);
+        } finally {
+            toolRegistry.clearCurrentContext();
+        }
+    }
+
+    private static Object typedValue(String type, String value) {
+        try {
+            return switch (type) {
+                case "integer" -> Long.valueOf(value);
+                case "number" -> new java.math.BigDecimal(value);
+                case "boolean" -> Boolean.valueOf(value);
+                default -> value;
+            };
+        } catch (NumberFormatException e) {
+            return value;
+        }
+    }
+
+    /** 智能体保存的工具配置里启用的工具名；从没保存过返回 null（和开放接口一致） */
+    static List<String> savedToolNames(String toolsConfig) {
+        if (toolsConfig == null || toolsConfig.isBlank()) {
+            return null;
+        }
+        try {
+            var root = TRACE_MAPPER.readTree(toolsConfig);
+            if (!root.isArray()) {
+                return null;
+            }
+            List<String> names = new java.util.ArrayList<>();
+            for (var item : root) {
+                String name = item.path("name").asText();
+                if (item.path("enabled").asBoolean(true) && !name.isBlank()) {
+                    names.add(name);
+                }
+            }
+            return names;
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            return null;
+        }
     }
 
     private static String truncateTokens(String text, int maxTokens) {

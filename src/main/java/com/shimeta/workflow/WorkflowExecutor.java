@@ -49,6 +49,13 @@ public class WorkflowExecutor {
                           String message, Consumer<String> stream) {
     }
 
+    public record ToolResult(String text, boolean failed) {
+    }
+
+    /** outcome 是问路节点的出口：route、candidates、notfound、error，选候选时还有 none */
+    public record NavResult(String outcome, String text, String detail) {
+    }
+
     /** 节点要用到的平台能力；抛异常表示节点失败，走错误出口 */
     public interface Services {
         FaqResult faq(String query);
@@ -56,6 +63,14 @@ public class WorkflowExecutor {
         Retrieved retrieve(String query);
 
         Generation generate(LlmCall call);
+
+        default ToolResult tool(String function, Map<String, Object> arguments) {
+            throw new IllegalStateException("这里不能调用工具");
+        }
+
+        default NavResult navigate(String function, boolean select, String message) {
+            throw new IllegalStateException("这里不能问路");
+        }
     }
 
     public record Result(String reply, List<Step> path, List<String> images, List<String> videos,
@@ -203,6 +218,57 @@ public class WorkflowExecutor {
                         detail = "生成失败：" + e.getMessage();
                     }
                 }
+                case WorkflowDefinition.CLASSIFY -> {
+                    if (++llmCalls > MAX_LLM_CALLS) {
+                        throw new IllegalStateException("一轮最多调用 " + MAX_LLM_CALLS + " 次模型");
+                    }
+                    try {
+                        Generation g = services.generate(new LlmCall(classifierPrompt(current), false, null, false, message, null));
+                        promptTokens += g.promptTokens();
+                        completionTokens += g.completionTokens();
+                        model = g.model();
+                        port = intentOf(current, g.text());
+                        detail = "unknown".equals(port) ? "分不清意图" : "意图：" + port;
+                    } catch (RuntimeException e) {
+                        port = "error";
+                        detail = "分类失败：" + e.getMessage();
+                    }
+                }
+                case WorkflowDefinition.TOOL -> {
+                    Map<String, Object> arguments = new LinkedHashMap<>();
+                    if (current.config().get("args") instanceof Map<?, ?> args) {
+                        for (Map.Entry<?, ?> e : args.entrySet()) {
+                            arguments.put(String.valueOf(e.getKey()), render(e.getValue(), variables));
+                        }
+                    }
+                    String function = String.valueOf(current.config().get("tool"));
+                    try {
+                        ToolResult r = services.tool(function, arguments);
+                        port = r.failed() ? "error" : "ok";
+                        detail = function + (r.failed() ? " 失败：" + brief(r.text()) : " 返回 " + brief(r.text()));
+                        if (!r.failed()) {
+                            variables.put(current.id() + ".text", r.text());
+                        }
+                    } catch (RuntimeException e) {
+                        port = "error";
+                        detail = function + " 失败：" + e.getMessage();
+                    }
+                }
+                case WorkflowDefinition.NAVIGATE -> {
+                    boolean select = WorkflowDefinition.NAV_SELECT.equals(current.config().get("mode"));
+                    try {
+                        NavResult r = services.navigate(String.valueOf(current.config().get("tool")), select, message);
+                        port = r.outcome();
+                        detail = r.detail();
+                        if (!"none".equals(port)) {
+                            reply = r.text();
+                        }
+                    } catch (RuntimeException e) {
+                        port = "error";
+                        detail = "问路失败：" + e.getMessage();
+                        reply = "问路服务暂时不可用，请稍后再试。";
+                    }
+                }
                 case WorkflowDefinition.TEMPLATE ->
                         variables.put(current.id() + ".text", render(current.config().get("text"), variables));
                 case WorkflowDefinition.REPLY -> {
@@ -234,7 +300,32 @@ public class WorkflowExecutor {
 
     static boolean needsServices(String type) {
         return WorkflowDefinition.FAQ.equals(type) || WorkflowDefinition.RETRIEVE.equals(type)
-                || WorkflowDefinition.LLM.equals(type);
+                || WorkflowDefinition.LLM.equals(type) || WorkflowDefinition.CLASSIFY.equals(type)
+                || WorkflowDefinition.TOOL.equals(type) || WorkflowDefinition.NAVIGATE.equals(type);
+    }
+
+    private static String brief(String text) {
+        String s = text == null ? "" : text.replace('\n', ' ').strip();
+        return s.length() > 60 ? s.substring(0, 60) + "…" : s;
+    }
+
+    static String classifierPrompt(Node n) {
+        StringBuilder sb = new StringBuilder("你是意图分类器，只判断用户这句话属于下面哪一类，不要回答问题。\n只输出类别代号本身，拿不准或都不像时输出 unknown。\n类别：");
+        for (Map<?, ?> c : WorkflowValidator.items(n, "intents")) {
+            sb.append("\n").append(c.get("port")).append("：").append(c.get("description"));
+        }
+        return sb.toString();
+    }
+
+    /** 模型必须原样给出配置过的代号，多说一个字都按分不清处理 */
+    static String intentOf(Node n, String output) {
+        String s = output == null ? "" : output.strip().replaceAll("^[\"'`「『*]+|[\"'`」』*。.]+$", "").strip();
+        for (Map<?, ?> c : WorkflowValidator.items(n, "intents")) {
+            if (String.valueOf(c.get("port")).equalsIgnoreCase(s)) {
+                return String.valueOf(c.get("port"));
+            }
+        }
+        return "unknown";
     }
 
     /** 大模型后面紧接「回复它」再结束，才能边生成边推 */
