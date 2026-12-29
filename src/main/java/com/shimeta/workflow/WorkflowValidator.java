@@ -1,0 +1,293 @@
+package com.shimeta.workflow;
+
+import com.shimeta.workflow.WorkflowDefinition.Edge;
+import com.shimeta.workflow.WorkflowDefinition.Node;
+import org.springframework.stereotype.Component;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+/** 图校验：只允许有向无环图，恰好一个开始，所有节点可达，所有分支都能走到结束。 */
+@Component
+public class WorkflowValidator {
+
+    public static final int MAX_NODES = 40;
+    static final int MAX_TEXT = 4000;
+    static final Set<String> OPS = Set.of("eq", "ne", "contains", "gt", "lt", "empty", "notEmpty");
+    static final Set<String> INPUT_TYPES = Set.of("string", "number", "boolean");
+    private static final Pattern ID = Pattern.compile("[A-Za-z0-9_-]{1,40}");
+
+    /** 一条校验问题：nodeId 为空表示整张图的问题 */
+    public record Issue(String nodeId, String field, String code, String message) {
+    }
+
+    public List<Issue> validate(WorkflowDefinition def) {
+        List<Issue> issues = new ArrayList<>();
+        if (def == null) {
+            issues.add(new Issue(null, null, "EMPTY", "流程为空"));
+            return issues;
+        }
+        if (def.schemaVersion() == null || def.schemaVersion() != 1) {
+            issues.add(new Issue(null, "schemaVersion", "SCHEMA", "不支持的流程格式版本"));
+            return issues;
+        }
+        if (def.nodes().size() > MAX_NODES) {
+            issues.add(new Issue(null, "nodes", "TOO_MANY", "节点最多 " + MAX_NODES + " 个"));
+            return issues;
+        }
+        Map<String, Node> nodes = new LinkedHashMap<>();
+        for (Node n : def.nodes()) {
+            if (n == null || n.id() == null || !ID.matcher(n.id()).matches()) {
+                issues.add(new Issue(n == null ? null : n.id(), "id", "BAD_ID", "节点 ID 只能用字母、数字、下划线和横线"));
+                continue;
+            }
+            if (nodes.putIfAbsent(n.id(), n) != null) {
+                issues.add(new Issue(n.id(), "id", "DUPLICATE", "节点 ID 重复"));
+            }
+        }
+        long starts = nodes.values().stream().filter(n -> WorkflowDefinition.START.equals(n.type())).count();
+        if (starts != 1) {
+            issues.add(new Issue(null, "nodes", "START_COUNT", "必须恰好有一个开始节点"));
+        }
+        if (nodes.values().stream().noneMatch(n -> WorkflowDefinition.END.equals(n.type()))) {
+            issues.add(new Issue(null, "nodes", "NO_END", "至少要有一个结束节点"));
+        }
+        for (Node n : nodes.values()) {
+            checkConfig(n, issues);
+        }
+
+        Map<String, Map<String, String>> out = new HashMap<>();
+        Map<String, List<String>> in = new HashMap<>();
+        for (Edge e : def.edges()) {
+            if (e == null || !nodes.containsKey(e.from()) || !nodes.containsKey(e.to())) {
+                issues.add(new Issue(e == null ? null : e.from(), "edges", "DANGLING", "连线指向了不存在的节点"));
+                continue;
+            }
+            Node from = nodes.get(e.from());
+            if (!ports(from).contains(e.port())) {
+                issues.add(new Issue(e.from(), "edges", "BAD_PORT", "没有这个出口：" + e.port()));
+                continue;
+            }
+            if (WorkflowDefinition.START.equals(nodes.get(e.to()).type())) {
+                issues.add(new Issue(e.to(), "edges", "INTO_START", "开始节点不能有进来的连线"));
+                continue;
+            }
+            if (out.computeIfAbsent(e.from(), k -> new LinkedHashMap<>()).putIfAbsent(e.port(), e.to()) != null) {
+                issues.add(new Issue(e.from(), "edges", "PORT_TWICE", "每个出口只能连一条线：" + e.port()));
+                continue;
+            }
+            in.computeIfAbsent(e.to(), k -> new ArrayList<>()).add(e.from());
+        }
+        for (Node n : nodes.values()) {
+            for (String port : ports(n)) {
+                if (!out.getOrDefault(n.id(), Map.of()).containsKey(port)) {
+                    issues.add(new Issue(n.id(), "edges", "OPEN_PORT", "出口「" + port + "」还没有连线"));
+                }
+            }
+        }
+        if (!issues.isEmpty()) {
+            return issues;
+        }
+
+        List<String> order = topologicalOrder(nodes, out, in);
+        if (order.size() != nodes.size()) {
+            issues.add(new Issue(null, "edges", "CYCLE", "流程里有环"));
+            return issues;
+        }
+        String start = nodes.values().stream().filter(n -> WorkflowDefinition.START.equals(n.type())).findFirst()
+                .orElseThrow().id();
+        Set<String> reachable = new HashSet<>();
+        Deque<String> todo = new ArrayDeque<>(List.of(start));
+        while (!todo.isEmpty()) {
+            String id = todo.pop();
+            if (reachable.add(id)) {
+                todo.addAll(out.getOrDefault(id, Map.of()).values());
+            }
+        }
+        for (String id : nodes.keySet()) {
+            if (!reachable.contains(id)) {
+                issues.add(new Issue(id, null, "UNREACHABLE", "从开始节点走不到这里"));
+            }
+        }
+        if (!issues.isEmpty()) {
+            return issues;
+        }
+        // 必经节点（支配节点）：每条路径都经过的节点，变量只能引用它们
+        Map<String, Set<String>> dom = new HashMap<>();
+        Set<String> replied = new HashSet<>();
+        for (String id : order) {
+            Set<String> common = null;
+            boolean allReplied = true;
+            for (String p : in.getOrDefault(id, List.of())) {
+                if (common == null) {
+                    common = new LinkedHashSet<>(dom.get(p));
+                } else {
+                    common.retainAll(dom.get(p));
+                }
+                allReplied &= replied.contains(p);
+            }
+            Set<String> d = common == null ? new LinkedHashSet<>() : common;
+            Node n = nodes.get(id);
+            boolean hasReply = WorkflowDefinition.REPLY.equals(n.type()) || !in.getOrDefault(id, List.of()).isEmpty() && allReplied;
+            if (hasReply) {
+                replied.add(id);
+            }
+            if (WorkflowDefinition.END.equals(n.type()) && !hasReply) {
+                issues.add(new Issue(id, null, "END_WITHOUT_REPLY", "有的路径到结束时还没有回复内容"));
+            }
+            checkReferences(n, d, nodes, issues);
+            d.add(id);
+            dom.put(id, d);
+        }
+        return issues;
+    }
+
+    /** 节点的出口。分支节点是各条件的出口加 default */
+    static List<String> ports(Node n) {
+        if (WorkflowDefinition.END.equals(n.type())) {
+            return List.of();
+        }
+        if (WorkflowDefinition.BRANCH.equals(n.type())) {
+            List<String> ports = new ArrayList<>();
+            for (Map<?, ?> c : cases(n)) {
+                Object port = c.get("port");
+                if (port instanceof String s && !s.isBlank() && !ports.contains(s)) {
+                    ports.add(s);
+                }
+            }
+            ports.add("default");
+            return ports;
+        }
+        return List.of("next");
+    }
+
+    static List<Map<?, ?>> cases(Node n) {
+        List<Map<?, ?>> list = new ArrayList<>();
+        if (n.config().get("cases") instanceof List<?> raw) {
+            for (Object c : raw) {
+                if (c instanceof Map<?, ?> m) {
+                    list.add(m);
+                }
+            }
+        }
+        return list;
+    }
+
+    static Map<String, String> declaredInputs(Node start) {
+        Map<String, String> inputs = new LinkedHashMap<>();
+        if (start.config().get("inputs") instanceof List<?> raw) {
+            for (Object o : raw) {
+                if (o instanceof Map<?, ?> m && m.get("name") instanceof String name && !name.isBlank()) {
+                    inputs.put(name, m.get("type") instanceof String t ? t : "string");
+                }
+            }
+        }
+        return inputs;
+    }
+
+    private void checkConfig(Node n, List<Issue> issues) {
+        String type = n.type() == null ? "" : n.type();
+        switch (type) {
+            case WorkflowDefinition.START -> {
+                Set<String> names = new HashSet<>();
+                if (n.config().get("inputs") instanceof List<?> raw) {
+                    for (Object o : raw) {
+                        if (!(o instanceof Map<?, ?> m) || !(m.get("name") instanceof String name)
+                                || !ID.matcher(name).matches()) {
+                            issues.add(new Issue(n.id(), "inputs", "BAD_INPUT", "输入变量名只能用字母、数字、下划线和横线"));
+                            continue;
+                        }
+                        if (!names.add(name)) {
+                            issues.add(new Issue(n.id(), "inputs", "BAD_INPUT", "输入变量重名：" + name));
+                        }
+                        if (m.get("type") != null && !INPUT_TYPES.contains(String.valueOf(m.get("type")))) {
+                            issues.add(new Issue(n.id(), "inputs", "BAD_INPUT", "不支持的变量类型：" + m.get("type")));
+                        }
+                    }
+                }
+            }
+            case WorkflowDefinition.BRANCH -> {
+                List<Map<?, ?>> cases = cases(n);
+                if (cases.isEmpty()) {
+                    issues.add(new Issue(n.id(), "cases", "NO_CASE", "条件节点至少要有一个条件"));
+                }
+                Set<String> ports = new HashSet<>();
+                for (Map<?, ?> c : cases) {
+                    if (!(c.get("port") instanceof String port) || !ID.matcher(port).matches()
+                            || "default".equals(port) || !ports.add(port)) {
+                        issues.add(new Issue(n.id(), "cases", "BAD_CASE", "每个条件要有不重复的出口名，且不能叫 default"));
+                    }
+                    if (!OPS.contains(String.valueOf(c.get("op")))) {
+                        issues.add(new Issue(n.id(), "cases", "BAD_CASE", "不支持的比较方式：" + c.get("op")));
+                    }
+                    if (!(c.get("left") instanceof Map<?, ?>)) {
+                        issues.add(new Issue(n.id(), "cases", "BAD_CASE", "请选择要比较的变量"));
+                    }
+                }
+            }
+            case WorkflowDefinition.REPLY -> {
+                if (!(n.config().get("text") instanceof String s) || s.isBlank()) {
+                    issues.add(new Issue(n.id(), "text", "NO_TEXT", "请填写回复内容"));
+                } else if (s.length() > MAX_TEXT) {
+                    issues.add(new Issue(n.id(), "text", "TOO_LONG", "回复最多 " + MAX_TEXT + " 字"));
+                }
+            }
+            case WorkflowDefinition.END -> {
+            }
+            default -> issues.add(new Issue(n.id(), "type", "UNKNOWN_TYPE", "不支持的节点类型：" + n.type()));
+        }
+    }
+
+    private void checkReferences(Node n, Set<String> upstream, Map<String, Node> nodes, List<Issue> issues) {
+        if (!WorkflowDefinition.BRANCH.equals(n.type())) {
+            return;
+        }
+        for (Map<?, ?> c : cases(n)) {
+            if (!(c.get("left") instanceof Map<?, ?> ref)) {
+                continue;
+            }
+            String from = String.valueOf(ref.get("from"));
+            String field = String.valueOf(ref.get("field"));
+            Node source = nodes.get(from);
+            if (source == null || !upstream.contains(from) || !WorkflowDefinition.START.equals(source.type())) {
+                issues.add(new Issue(n.id(), "cases", "BAD_REFERENCE", "只能使用开始节点的变量"));
+            } else if (!"message".equals(field) && !(field.startsWith("inputs.")
+                    && declaredInputs(source).containsKey(field.substring("inputs.".length())))) {
+                issues.add(new Issue(n.id(), "cases", "BAD_REFERENCE", "开始节点没有这个变量：" + field));
+            }
+        }
+    }
+
+    private static List<String> topologicalOrder(Map<String, Node> nodes, Map<String, Map<String, String>> out,
+                                                 Map<String, List<String>> in) {
+        Map<String, Integer> pending = new HashMap<>();
+        Deque<String> ready = new ArrayDeque<>();
+        for (String id : nodes.keySet()) {
+            int count = in.getOrDefault(id, List.of()).size();
+            pending.put(id, count);
+            if (count == 0) {
+                ready.add(id);
+            }
+        }
+        List<String> order = new ArrayList<>();
+        while (!ready.isEmpty()) {
+            String id = ready.poll();
+            order.add(id);
+            for (String next : out.getOrDefault(id, Map.of()).values()) {
+                if (pending.merge(next, -1, Integer::sum) == 0) {
+                    ready.add(next);
+                }
+            }
+        }
+        return order;
+    }
+}
