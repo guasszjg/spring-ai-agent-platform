@@ -82,6 +82,23 @@ public class WorkflowChatService {
         if (agentId == null || agentId.isBlank()) {
             return executor.execute(definition, message, inputs);
         }
+        return withAgent(actor, message, inputs, agentId, realTools,
+                services -> executor.execute(definition, message, inputs, services, null));
+    }
+
+    /** 单节点调试。和整图调试用同一套权限、模拟工具规则 */
+    public WorkflowExecutor.NodeRun debugNode(CurrentActor actor, WorkflowDefinition definition, String nodeId,
+                                              String message, Map<String, Object> inputs, Map<String, Object> variables,
+                                              String agentId, boolean realTools) {
+        if (agentId == null || agentId.isBlank()) {
+            return executor.runNode(definition, nodeId, message, inputs, variables, null);
+        }
+        return withAgent(actor, message, inputs, agentId, realTools,
+                services -> executor.runNode(definition, nodeId, message, inputs, variables, services));
+    }
+
+    private <T> T withAgent(CurrentActor actor, String message, Map<String, Object> inputs, String agentId,
+                            boolean realTools, java.util.function.Function<WorkflowExecutor.Services, T> run) {
         Agent agent = agents.getById(agentId).orElse(null);
         if (agent == null || !authorization.canRunAgent(actor, agent)) {
             throw new WorkflowException(HttpStatus.FORBIDDEN, "权限不足：不能用这个智能体测试");
@@ -94,10 +111,10 @@ public class WorkflowChatService {
         request.setAccount(actor.getUsername());
         WorkflowExecutor.Services services = services(agent, request, agent.getKnowledgeBaseIds(), null, "debug");
         if (!realTools) {
-            return executor.execute(definition, message, inputs, simulated(services), null);
+            return run.apply(simulated(services));
         }
         try (var navigation = new com.shimeta.mcp.NavigationTurn()) {
-            return executor.execute(definition, message, inputs, services, null);
+            return run.apply(services);
         }
     }
 

@@ -8,6 +8,7 @@ import com.shimeta.security.CurrentActor;
 import com.shimeta.service.AgentService;
 import com.shimeta.service.OwnerNameResolver;
 import com.shimeta.service.ResourceAuthorizationService;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -66,6 +67,10 @@ public class WorkflowService {
     private final ResourceAuthorizationService authorization;
     private final OwnerNameResolver names;
     private final ObjectMapper json = new ObjectMapper();
+
+    /** 回滚开关：关掉后不能再新建工作流智能体，已有的照常运行、可切版本 */
+    @Value("${app.workflow.new-agents-enabled:true}")
+    private boolean newAgentsEnabled = true;
 
     public WorkflowService(WorkflowRecordRepository workflows, WorkflowVersionRepository versions,
                            WorkflowBindingRepository bindings, WorkflowBindingLogRepository logs,
@@ -210,6 +215,9 @@ public class WorkflowService {
      */
     public BindingInfo createWorkflowAgent(CurrentActor actor, String workflowId, String sourceAgentId,
                                            String versionId, String agentName) {
+        if (!newAgentsEnabled) {
+            throw new WorkflowException(HttpStatus.FORBIDDEN, "已暂停新建工作流智能体");
+        }
         WorkflowRecord record = editable(actor, workflowId);
         WorkflowVersion version = version(workflowId, versionId);
         if (sourceAgentId == null || sourceAgentId.isBlank()) {

@@ -98,6 +98,49 @@ public class WorkflowExecutor {
         if (!issues.isEmpty()) {
             throw new IllegalArgumentException(issues.get(0).message());
         }
+        return walk(def, message, inputs, services, sink, null, new HashMap<>());
+    }
+
+    /** 单节点调试的结果：step 是走过的这一步，outputs 是它产出的变量 */
+    public record NodeRun(Step step, Map<String, Object> outputs, String reply, List<String> images,
+                          List<String> videos, int promptTokens, int completionTokens) {
+    }
+
+    /**
+     * 只跑一个节点。只检查这个节点的配置，整张图可以还没连完。
+     *
+     * @param preset 上游变量的手填值，键为「节点.字段」
+     */
+    public NodeRun runNode(WorkflowDefinition def, String nodeId, String message, Map<String, Object> inputs,
+                           Map<String, Object> preset, Services services) {
+        List<WorkflowValidator.Issue> issues = validator.validateNode(def, nodeId);
+        if (!issues.isEmpty()) {
+            throw new IllegalArgumentException(issues.get(0).message());
+        }
+        Map<String, Object> variables = new HashMap<>();
+        Result result = walk(def, message, inputs, services, null, nodeId, preset == null ? variables : withPreset(variables, preset));
+        Map<String, Object> outputs = new LinkedHashMap<>();
+        variables.forEach((k, v) -> {
+            if (k.startsWith(nodeId + ".")) {
+                outputs.put(k.substring(nodeId.length() + 1), v);
+            }
+        });
+        return new NodeRun(result.path().get(0), outputs, result.reply(), result.images(), result.videos(),
+                result.promptTokens(), result.completionTokens());
+    }
+
+    private static Map<String, Object> withPreset(Map<String, Object> variables, Map<String, Object> preset) {
+        preset.forEach((k, v) -> {
+            if (v != null && !String.valueOf(v).isEmpty()) {
+                variables.put(k, v);
+            }
+        });
+        return variables;
+    }
+
+    /** @param only 非空时只跑这一个节点；variables 由调用方给出初值，跑完从里面取产出 */
+    private Result walk(WorkflowDefinition def, String message, Map<String, Object> inputs, Services services,
+                        Consumer<String> sink, String only, Map<String, Object> variables) {
         if (message == null || message.isBlank() || message.length() > MAX_MESSAGE) {
             throw new IllegalArgumentException("问题不能为空，最多 " + MAX_MESSAGE + " 字");
         }
@@ -107,12 +150,17 @@ public class WorkflowExecutor {
         for (Edge e : def.edges()) {
             out.computeIfAbsent(e.from(), k -> new HashMap<>()).put(e.port(), e.to());
         }
-        if (services == null && nodes.values().stream().anyMatch(n -> needsServices(n.type()))) {
+        if (services == null && nodes.values().stream()
+                .anyMatch(n -> (only == null || only.equals(n.id())) && needsServices(n.type()))) {
             throw new IllegalArgumentException("这个流程要查 FAQ、知识库或调用模型，请先选一个测试智能体");
         }
         Node current = nodes.values().stream().filter(n -> WorkflowDefinition.START.equals(n.type()))
                 .findFirst().orElseThrow();
-        Map<String, Object> variables = startVariables(current, message, inputs);
+        // 单节点调试时手填值优先于开始节点给的值
+        startVariables(current, message, inputs).forEach(variables::putIfAbsent);
+        if (only != null) {
+            current = nodes.get(only);
+        }
         Map<String, FaqAnswer> faqs = new HashMap<>();
 
         List<Step> path = new ArrayList<>();
@@ -282,10 +330,13 @@ public class WorkflowExecutor {
                         videos.addAll(f.videos());
                         faqId = f.faqId();
                     } else {
-                        reply = String.valueOf(variables.get(from + ".text"));
+                        // 单节点调试时上游是手填的，FAQ 节点填的是 answer
+                        reply = String.valueOf(variables.getOrDefault(from + ".text",
+                                variables.getOrDefault(from + ".answer", "")));
                     }
                 }
                 case WorkflowDefinition.END -> {
+                    // 单节点调试结束节点时同样从这里返回
                     path.add(new Step(current.id(), current.type(), null, null, 0));
                     return new Result(reply, path, images, videos, promptTokens, completionTokens, model, faqId);
                 }
@@ -293,6 +344,9 @@ public class WorkflowExecutor {
                 }
             }
             path.add(new Step(current.id(), current.type(), port, detail, System.currentTimeMillis() - began));
+            if (only != null) {
+                return new Result(reply, path, images, videos, promptTokens, completionTokens, model, faqId);
+            }
             current = nodes.get(out.get(current.id()).get(port));
         }
         throw new IllegalStateException("流程没有走到结束节点");

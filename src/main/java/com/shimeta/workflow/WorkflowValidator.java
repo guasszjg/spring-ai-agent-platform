@@ -179,6 +179,30 @@ public class WorkflowValidator {
         return issues;
     }
 
+    /** 单节点调试：只看这一个节点的配置和开始节点的输入声明，不看连线 */
+    public List<Issue> validateNode(WorkflowDefinition def, String nodeId) {
+        List<Issue> issues = new ArrayList<>();
+        if (def == null || def.schemaVersion() == null || def.schemaVersion() != 1 || def.nodes().size() > MAX_NODES) {
+            issues.add(new Issue(null, null, "SCHEMA", "流程格式不对"));
+            return issues;
+        }
+        List<Node> starts = def.nodes().stream()
+                .filter(n -> n != null && WorkflowDefinition.START.equals(n.type())).toList();
+        Node node = def.nodes().stream().filter(n -> n != null && n.id() != null && n.id().equals(nodeId))
+                .findFirst().orElse(null);
+        if (starts.size() != 1) {
+            issues.add(new Issue(null, "nodes", "START_COUNT", "必须恰好有一个开始节点"));
+        } else if (node == null) {
+            issues.add(new Issue(nodeId, null, "NO_NODE", "没有这个节点"));
+        } else {
+            checkConfig(starts.get(0), issues);
+            if (node != starts.get(0)) {
+                checkConfig(node, issues);
+            }
+        }
+        return issues;
+    }
+
     /** 节点的出口。分支节点是各条件的出口加 default */
     static List<String> ports(Node n) {
         if (WorkflowDefinition.END.equals(n.type())) {

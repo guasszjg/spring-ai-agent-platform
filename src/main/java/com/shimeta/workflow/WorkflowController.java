@@ -3,6 +3,8 @@ package com.shimeta.workflow;
 import com.shimeta.model.ApiResponse;
 import com.shimeta.model.PageResult;
 import com.shimeta.security.CurrentActor;
+import com.shimeta.security.audit.AuditedAction;
+import com.shimeta.service.AuditRecorder;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -35,6 +37,11 @@ public class WorkflowController {
                              Boolean realTools) {
     }
 
+    public record NodeRunRequest(WorkflowDefinition definition, String nodeId, String message,
+                                 Map<String, Object> inputs, Map<String, Object> variables, String agentId,
+                                 Boolean realTools) {
+    }
+
     public record PublishRequest(Long revision, String note) {
     }
 
@@ -47,12 +54,19 @@ public class WorkflowController {
     private final WorkflowService service;
     private final WorkflowValidator validator;
     private final com.shimeta.service.WorkflowChatService runtime;
+    private final AuditRecorder audit;
 
     public WorkflowController(WorkflowService service, WorkflowValidator validator,
-                              com.shimeta.service.WorkflowChatService runtime) {
+                              com.shimeta.service.WorkflowChatService runtime, AuditRecorder audit) {
         this.service = service;
         this.validator = validator;
         this.runtime = runtime;
+        this.audit = audit;
+    }
+
+    /** 新建类操作的资源号在结果里，切面拿不到，这里自己记 */
+    private void audit(String action, String resourceType, String resourceId, String risk, String detail) {
+        audit.record(action, resourceType, resourceId, "SUCCESS", null, risk, detail);
     }
 
     @GetMapping("/workflows")
@@ -65,7 +79,10 @@ public class WorkflowController {
 
     @PostMapping("/workflows")
     public ApiResponse<WorkflowService.Detail> create(@RequestBody CreateRequest request) {
-        return ApiResponse.ok(service.create(CurrentActor.get(), request.name(), request.description(), request.template()));
+        WorkflowService.Detail created = service.create(CurrentActor.get(), request.name(), request.description(),
+                request.template());
+        audit("workflow.create", "WORKFLOW", created.id(), "LOW", null);
+        return ApiResponse.ok(created);
     }
 
     @GetMapping("/workflows/{id}")
@@ -73,6 +90,7 @@ public class WorkflowController {
         return ApiResponse.ok(service.detail(CurrentActor.get(), id));
     }
 
+    @AuditedAction(action = "workflow.update", resourceType = "WORKFLOW")
     @PatchMapping("/workflows/{id}")
     public ApiResponse<WorkflowService.Detail> update(@PathVariable String id, @RequestBody UpdateRequest request) {
         return ApiResponse.ok(service.update(CurrentActor.get(), id, request.name(), request.description(), request.status()));
@@ -80,7 +98,9 @@ public class WorkflowController {
 
     @PostMapping("/workflows/{id}/copy")
     public ApiResponse<WorkflowService.Detail> copy(@PathVariable String id) {
-        return ApiResponse.ok(service.copy(CurrentActor.get(), id));
+        WorkflowService.Detail copy = service.copy(CurrentActor.get(), id);
+        audit("workflow.copy", "WORKFLOW", copy.id(), "LOW", "from:" + id);
+        return ApiResponse.ok(copy);
     }
 
     @PutMapping("/workflows/{id}/draft")
@@ -98,10 +118,30 @@ public class WorkflowController {
     @PostMapping("/workflows/{id}/debug-runs")
     public ApiResponse<WorkflowExecutor.Result> debugRun(@PathVariable String id, @RequestBody RunRequest request) {
         service.detail(CurrentActor.get(), id);
+        auditRealTools(id, request.agentId(), request.realTools());
         return ApiResponse.ok(runtime.debug(CurrentActor.get(), request.definition(), request.message(), request.inputs(),
                 request.agentId(), Boolean.TRUE.equals(request.realTools())));
     }
 
+    /** 只试一个节点，上游的值手填 */
+    @PostMapping("/workflows/{id}/debug-node")
+    public ApiResponse<WorkflowExecutor.NodeRun> debugNode(@PathVariable String id,
+                                                           @RequestBody NodeRunRequest request) {
+        service.detail(CurrentActor.get(), id);
+        auditRealTools(id, request.agentId(), request.realTools());
+        return ApiResponse.ok(runtime.debugNode(CurrentActor.get(), request.definition(), request.nodeId(),
+                request.message(), request.inputs(), request.variables(), request.agentId(),
+                Boolean.TRUE.equals(request.realTools())));
+    }
+
+    /** 真的调用工具会有实际动作，执行前就留痕 */
+    private void auditRealTools(String workflowId, String agentId, Boolean realTools) {
+        if (Boolean.TRUE.equals(realTools)) {
+            audit("workflow.debug.real_tools", "WORKFLOW", workflowId, "MEDIUM", "agent:" + agentId);
+        }
+    }
+
+    @AuditedAction(action = "workflow.publish", resourceType = "WORKFLOW", riskLevel = "MEDIUM")
     @PostMapping("/workflows/{id}/versions")
     public ApiResponse<WorkflowService.VersionInfo> publish(@PathVariable String id, @RequestBody PublishRequest request) {
         return ApiResponse.ok(service.publish(CurrentActor.get(), id, request.revision(), request.note()));
@@ -120,8 +160,11 @@ public class WorkflowController {
     @PostMapping("/workflows/{id}/agents")
     public ApiResponse<WorkflowService.BindingInfo> createAgent(@PathVariable String id,
                                                                 @RequestBody CreateAgentRequest request) {
-        return ApiResponse.ok(service.createWorkflowAgent(CurrentActor.get(), id, request.sourceAgentId(),
-                request.versionId(), request.name()));
+        WorkflowService.BindingInfo binding = service.createWorkflowAgent(CurrentActor.get(), id,
+                request.sourceAgentId(), request.versionId(), request.name());
+        audit("workflow.agent.create", "AGENT", binding.agentId(), "MEDIUM",
+                "workflow:" + id + " v" + binding.version());
+        return ApiResponse.ok(binding);
     }
 
     @GetMapping("/agents/{agentId}/workflow-binding")
@@ -129,6 +172,7 @@ public class WorkflowController {
         return ApiResponse.ok(service.agentBinding(CurrentActor.get(), agentId));
     }
 
+    @AuditedAction(action = "workflow.binding.switch", resourceType = "AGENT", riskLevel = "HIGH")
     @PutMapping("/agents/{agentId}/workflow-binding")
     public ApiResponse<WorkflowService.BindingInfo> switchVersion(@PathVariable String agentId,
                                                                   @RequestBody SwitchRequest request) {

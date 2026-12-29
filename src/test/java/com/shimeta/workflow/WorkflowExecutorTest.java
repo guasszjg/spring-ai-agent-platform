@@ -96,6 +96,32 @@ class WorkflowExecutorTest {
     }
 
     @Test
+    void runsSingleNodeOfUnfinishedGraph() {
+        // 整张图还没连完，也能单独试一个节点
+        String draft = """
+                {"schemaVersion":1,"nodes":[
+                 {"id":"start","type":"START","config":{"inputs":[]}},
+                 {"id":"t","type":"TEMPLATE","config":{"text":"问：{{start.message}} 答：{{faq.answer}}"}},
+                 {"id":"r","type":"REPLY","config":{"from":"faq"}},
+                 {"id":"route","type":"BRANCH","config":{"cases":[{"port":"yes","left":{"from":"start","field":"message"},"op":"contains","right":"停车"}]}},
+                 {"id":"model","type":"LLM","config":{"prompt":""}}],
+                "edges":[]}
+                """;
+        WorkflowExecutor.NodeRun template = executor.runNode(parse(draft), "t", "几点开门", Map.of(),
+                Map.of("faq.answer", "十点"), null);
+        assertThat(template.outputs()).containsEntry("text", "问：几点开门 答：十点");
+        assertThat(template.step().nodeId()).isEqualTo("t");
+
+        assertThat(executor.runNode(parse(draft), "r", "x", null, Map.of("faq.answer", "十点"), null).reply())
+                .isEqualTo("十点");
+        assertThat(executor.runNode(parse(draft), "route", "停车费", null, null, null).step().port()).isEqualTo("yes");
+        assertThatThrownBy(() -> executor.runNode(parse(draft), "model", "x", null, null, null))
+                .hasMessageContaining("测试智能体");
+        assertThatThrownBy(() -> executor.runNode(parse(draft), "ghost", "x", null, null, null))
+                .hasMessageContaining("没有这个节点");
+    }
+
+    @Test
     void comparisons() {
         assertThat(WorkflowExecutor.matches("gt", 10, "2")).isTrue();
         assertThat(WorkflowExecutor.matches("eq", 1, "1.0")).isTrue();

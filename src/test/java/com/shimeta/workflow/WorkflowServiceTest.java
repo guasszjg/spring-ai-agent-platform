@@ -180,6 +180,16 @@ class WorkflowServiceTest {
     }
 
     @Test
+    void newAgentsCanBeSwitchedOffForRollback() {
+        WorkflowService.Detail flow = service.create(alice, "问答", null, "DEMO");
+        WorkflowService.VersionInfo v1 = service.publish(alice, flow.id(), 1L, null);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "newAgentsEnabled", false);
+        assertThat(status(() -> service.createWorkflowAgent(alice, flow.id(), "source", v1.id(), "新的")))
+                .isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(bindingRows).isEmpty();
+    }
+
+    @Test
     void memberTemplatePublishesAndBadReferencesDoNot() {
         WorkflowService.Detail member = service.create(alice, "会员问答", null, "MEMBER");
         assertThat(service.publish(alice, member.id(), 1L, null).version()).isEqualTo(1);
