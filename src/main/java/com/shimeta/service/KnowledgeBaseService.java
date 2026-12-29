@@ -577,6 +577,8 @@ public class KnowledgeBaseService {
     /** 图片派生切片（M2）：每次回答最多带几条；上下文预算小于该值时不带（板子 2K 窗口默认 0 条） */
     static final int MAX_FIGURE_CHUNKS = 2;
     static final int MIN_BUDGET_FOR_FIGURE_CHUNKS = 1500;
+    /** 结构化名单外层的换行等另算的 token */
+    static final int ENTITY_WRAP_TOKENS = 20;
 
     static boolean isFigureChunk(RetrievedChunk c) {
         return c != null && c.metadata() != null && Boolean.TRUE.equals(c.metadata().get("figureText"));
@@ -736,16 +738,23 @@ public class KnowledgeBaseService {
             int mergedCount = allChunks.size();
             // 「有哪些」「多少家」：平台按结构化条目整理名单，放在资料最前面；名单占用的预算从切片里扣
             com.shimeta.service.entity.KnowledgeEntityService.Answer entityAnswer = null;
+            com.shimeta.service.entity.EntityQuery.Block entityBlock = null;
             int entityTokens = 0;
+            int entityAllocTokens = 0;
+            int entityMaxChars = 0;
             if (entityService != null) {
                 try {
                     entityAnswer = entityService.answer(knowledgeBaseIds, query);
                     if (entityAnswer != null && entityAnswer.result() != null) {
-                        // 名单最多占这次知识库预算的三分之二，放不下时整条去掉（不截断半个店名）；中文约一个字一个 token
-                        entityAnswer = entityAnswer.withBlock(com.shimeta.service.entity.EntityQuery.block(
-                                entityAnswer.result(), Math.max(0, contextBudget * 2 / 3)));
+                        // 名单最多占这次知识库预算的三分之二，放不下时整条去掉（不截断半个店名）；
+                        // 字数和 token 按切片裁剪同一个比例换算，名单外层的标记另留 ENTITY_WRAP_TOKENS
+                        entityAllocTokens = Math.max(0, contextBudget * 2 / 3);
+                        entityMaxChars = com.shimeta.service.entity.EntityQuery.charsForTokens(entityAllocTokens - ENTITY_WRAP_TOKENS);
+                        entityBlock = com.shimeta.service.entity.EntityQuery.block(entityAnswer.result(), entityMaxChars);
+                        entityAnswer = entityAnswer.withBlock(entityBlock);
                         if (entityAnswer.block() != null) {
-                            entityTokens = entityAnswer.block().length() + 20;
+                            entityTokens = com.shimeta.service.entity.EntityQuery.tokensForChars(entityAnswer.block().length())
+                                    + ENTITY_WRAP_TOKENS;
                         }
                     }
                 } catch (RuntimeException e) {
@@ -884,6 +893,17 @@ public class KnowledgeBaseService {
                     list.put("complete", entityAnswer.listedNames().size() >= entityAnswer.result().all().size());
                     list.put("names", entityAnswer.listedNames().stream().limit(20).toList());
                     list.put("tokens", entityTokens);
+                    list.put("allocTokens", entityAllocTokens);
+                    list.put("maxChars", entityMaxChars);
+                    list.put("chars", entityAnswer.block() == null ? 0 : entityAnswer.block().length());
+                    if (entityBlock != null) {
+                        list.put("style", entityBlock.style());
+                        if (entityBlock.trimmed() != null) {
+                            list.put("trimmed", entityBlock.trimmed());
+                        }
+                    } else {
+                        list.put("trimmed", "预算太小，放不下有用的名单，没有放");
+                    }
                     list.put("secondary", entityAnswer.result().secondary());
                     kbEndDetail.put("entityList", list);
                 }

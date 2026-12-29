@@ -114,11 +114,13 @@ class EntityTierTest {
         }
         EntityQuery.Result r = EntityQuery.match("有哪些咖啡店", list);
         EntityQuery.Block small = EntityQuery.block(r, 400);
-        assertThat(small.text().length()).isLessThanOrEqualTo(400 + 120);
+        assertThat(small.text().length()).isLessThanOrEqualTo(400);
         assertThat(small.shownNames()).hasSizeLessThan(30).isNotEmpty();
         assertThat(small.text()).contains(" 等");
-        // 预算太小不放名单，也不回退到大预算
-        assertThat(EntityQuery.block(r, 50)).isNull();
+        // 预算太小时要么不放，要么不超字数，不回退到大预算
+        EntityQuery.Block tiny = EntityQuery.block(r, 50);
+        assertThat(tiny == null || tiny.text().length() <= 50).isTrue();
+        assertThat(EntityQuery.block(r, 10)).isNull();
         // 没展示给模型的名称不算漏答
         String reply = String.join("、", small.shownNames());
         assertThat(EntityQuery.check(reply, small.shownNames(), list.stream().map(EntityQuery.Candidate::name).toList()).missing()).isEmpty();

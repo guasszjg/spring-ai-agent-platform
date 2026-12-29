@@ -36,7 +36,8 @@ public final class EntityQuery {
     /** 证据等级：越小越可靠 */
     public enum Level {
         CONFIRMED_MANUAL("人工确认"), CONFIRMED_NAME("名称里有"), CONFIRMED_CATEGORY("分类里有"),
-        POSSIBLE_MERGED("合并分类"), POSSIBLE_TEMPLATE("多家相同的描述"), POSSIBLE_TEXT("介绍里提到");
+        POSSIBLE_MERGED("合并分类"), POSSIBLE_PARTIAL("名称或分类里部分提到"),
+        POSSIBLE_TEMPLATE("多家相同的描述"), POSSIBLE_TEXT("介绍里提到");
 
         public final String label;
 
@@ -49,7 +50,7 @@ public final class EntityQuery {
         }
 
         boolean primary() {
-            return ordinal() <= POSSIBLE_MERGED.ordinal();
+            return ordinal() <= POSSIBLE_PARTIAL.ordinal();
         }
     }
 
@@ -249,45 +250,122 @@ public final class EntityQuery {
         return Pattern.compile("(?<![a-z0-9])" + Pattern.quote(term) + "(?![a-z0-9])").matcher(loc).find();
     }
 
-    /** 条件词在条目里的写法：等价说法 → 原词 → 去掉后缀的短词；都找不到返回 null */
+    /** 条件词在条目里的写法（展示用）：候选写法里的第一个；都找不到返回 null */
     static String effectiveTerm(String term, String corpus) {
+        List<String> v = variants(term, corpus);
+        return v.isEmpty() ? null : v.get(0);
+    }
+
+    /**
+     * 同一个条件的几种写法（按优先顺序，只留条目里出现过的）：等价说法、原词、去掉「店、馆、厅」等后缀的短词。
+     * 匹配时任一写法命中即可（OR），每个条目各自判断，不会因为库里有人用了完整词（「丁火锅店」）
+     * 就只按完整词找、漏掉只写了「火锅」的条目。短词至少 2 个字、不是泛词，不拆品牌名。
+     */
+    static List<String> variants(String term, String corpus) {
+        Set<String> out = new LinkedHashSet<>();
         String canonical = SYNONYMS.get(term);
         if (canonical != null && corpus.contains(canonical)) {
-            return canonical;
+            out.add(canonical);
         }
         if (corpus.contains(term)) {
-            return term;
+            out.add(term);
         }
         String t = term;
         while (t.length() >= 3 && SUFFIXES.indexOf(t.charAt(t.length() - 1)) >= 0) {
             t = t.substring(0, t.length() - 1);
-            if (!GENERIC.contains(t) && corpus.contains(t)) {
-                return t;
+            if (GENERIC.contains(t)) {
+                continue;
+            }
+            String syn = SYNONYMS.get(t);
+            if (syn != null && corpus.contains(syn)) {
+                out.add(syn); // 「服装店」→「服装」→ 等价的「服饰」
+            }
+            if (corpus.contains(t)) {
+                out.add(t);
             }
         }
-        return null;
+        return new ArrayList<>(out);
     }
+
+    private static final Pattern SEPARATORS = Pattern.compile("[/、，,|&＆+＋;；]");
+    private static final Pattern NAME_SPLIT = Pattern.compile("[·・•\\-—_\\s|/、，,&＆+＋]+");
+    private static final Pattern BRACKETS = Pattern.compile("[（(【\\[][^）)】\\]]*[）)】\\]]");
 
     static boolean merged(String value) {
-        return value.matches(".*[/、，,|&＆].*");
+        return SEPARATORS.matcher(value).find();
     }
 
-    /** 一个条件词在一个条目上的最好证据；没有返回 null */
-    static Hit evidence(Candidate c, String term) {
-        for (String tag : c.excluded()) {
-            if (tag.toLowerCase(Locale.ROOT).contains(term)) {
-                return new Hit(c, null, "人工排除", tag);
+    /**
+     * 中心词在后：一段文字（去掉括号里的分店说明、按分隔符拆段后）有一段以条件词结尾，
+     * 允许后面再跟「店、馆、厅」这类后缀，才算这段说的就是这类东西。
+     * 「北京涮肉火锅」「丁火锅店」「咖啡厅」是；「火锅底料零售」「火锅设备销售」只是提到，不是。
+     */
+    static boolean headMatches(String text, String term) {
+        if (text == null || term == null || term.isEmpty()) {
+            return false;
+        }
+        String s = BRACKETS.matcher(text.toLowerCase(Locale.ROOT)).replaceAll(" ");
+        for (String seg : NAME_SPLIT.split(s)) {
+            String x = seg.strip();
+            while (!x.isEmpty()) {
+                if (x.endsWith(term)) {
+                    return true;
+                }
+                if (x.length() > term.length() && SUFFIXES.indexOf(x.charAt(x.length() - 1)) >= 0) {
+                    x = x.substring(0, x.length() - 1);
+                } else {
+                    break;
+                }
             }
         }
-        for (String tag : c.tags()) {
-            if (tag.toLowerCase(Locale.ROOT).contains(term)) {
-                return new Hit(c, Level.CONFIRMED_MANUAL, "人工确认", tag);
+        return false;
+    }
+
+    /** 一个条件（几种写法任一）在一个条目上的最好证据；人工排除优先于一切，其次人工确认；没有返回 null */
+    static Hit evidence(Candidate c, List<String> forms) {
+        for (String term : forms) {
+            for (String tag : c.excluded()) {
+                if (tag.toLowerCase(Locale.ROOT).contains(term)) {
+                    return new Hit(c, null, "人工排除", tag);
+                }
             }
         }
-        if (c.name().toLowerCase(Locale.ROOT).contains(term)) {
-            return new Hit(c, Level.CONFIRMED_NAME, "名称", c.name());
+        for (String term : forms) {
+            for (String tag : c.tags()) {
+                if (tag.toLowerCase(Locale.ROOT).contains(term)) {
+                    return new Hit(c, Level.CONFIRMED_MANUAL, "人工确认", tag);
+                }
+            }
         }
         Hit best = null;
+        for (String term : forms) {
+            Hit h = autoEvidence(c, term);
+            if (h != null && (best == null || h.level().ordinal() < best.level().ordinal())) {
+                best = h;
+            }
+        }
+        return best;
+    }
+
+    /** 单个写法的证据（含人工结果） */
+    static Hit evidence(Candidate c, String term) {
+        return evidence(c, List.of(term));
+    }
+
+    /**
+     * 自动判断的证据。只包含条件词（子串）的不能确认：
+     * 名称、独立分类以条件词为中心词 → 确认；合并分类里有一项以它为中心词 → 待确认（合并分类）；
+     * 名称、分类只是提到（「火锅底料零售」）→ 待确认（部分提到）；介绍、多家相同的描述里提到 → 弱证据。
+     */
+    private static Hit autoEvidence(Candidate c, String term) {
+        String name = c.name() == null ? "" : c.name();
+        Hit best = null;
+        if (name.toLowerCase(Locale.ROOT).contains(term)) {
+            if (headMatches(name, term)) {
+                return new Hit(c, Level.CONFIRMED_NAME, "名称", name);
+            }
+            best = new Hit(c, Level.POSSIBLE_PARTIAL, "名称", name);
+        }
         for (Map.Entry<String, String> e : c.fields().entrySet()) {
             String key = e.getKey().strip();
             String value = e.getValue();
@@ -296,7 +374,15 @@ public final class EntityQuery {
             }
             Level level;
             if (CATEGORY_KEYS.contains(key)) {
-                level = merged(value) ? Level.POSSIBLE_MERGED : Level.CONFIRMED_CATEGORY;
+                if (merged(value)) {
+                    boolean part = false;
+                    for (String p : SEPARATORS.split(value)) {
+                        part |= headMatches(p, term);
+                    }
+                    level = part ? Level.POSSIBLE_MERGED : Level.POSSIBLE_PARTIAL;
+                } else {
+                    level = headMatches(value, term) ? Level.CONFIRMED_CATEGORY : Level.POSSIBLE_PARTIAL;
+                }
             } else {
                 level = c.templateFields().containsKey(key) ? Level.POSSIBLE_TEMPLATE : Level.POSSIBLE_TEXT;
             }
@@ -325,19 +411,21 @@ public final class EntityQuery {
         }
         String all = corpus.toString().toLowerCase(Locale.ROOT);
         List<String> terms = new ArrayList<>();
+        // 每个条件一组写法：组内任一命中（OR），不同条件都要满足（AND）
+        List<List<String>> subject = new ArrayList<>();
         for (String t : raw) {
             if (isLocationTerm(t)) {
                 terms.add(t);
                 continue;
             }
-            String e = effectiveTerm(t, all);
-            if (e == null) {
+            List<String> forms = variants(t, all);
+            if (forms.isEmpty()) {
                 // 有一个条件在条目里根本没有（「海底捞」）：不按枚举答，交给检索和无资料提示
                 return null;
             }
-            terms.add(e);
+            terms.add(forms.get(0));
+            subject.add(forms);
         }
-        List<String> subject = terms.stream().filter(t -> !isLocationTerm(t)).toList();
         List<String> places = terms.stream().filter(EntityQuery::isLocationTerm).toList();
         Map<String, Hit> best = new LinkedHashMap<>();
         Map<String, Hit> excluded = new LinkedHashMap<>();
@@ -348,7 +436,7 @@ public final class EntityQuery {
             Hit worst = null;
             Hit exclude = null;
             boolean ok = true;
-            for (String t : subject) {
+            for (List<String> t : subject) {
                 Hit h = evidence(c, t);
                 if (h == null) {
                     ok = false;
@@ -426,6 +514,7 @@ public final class EntityQuery {
         for (Hit h : r.possible()) {
             String reason = switch (h.level()) {
                 case POSSIBLE_MERGED -> "资料里只写了「" + h.value() + "」，没有细分";
+                case POSSIBLE_PARTIAL -> h.field() + "里只是提到这个词";
                 case POSSIBLE_TEMPLATE -> "只是介绍里有，而且这几家的" + h.field() + "是同一段话";
                 default -> "只是介绍里提到";
             };
@@ -439,12 +528,15 @@ public final class EntityQuery {
         return loc == null || loc.isBlank() ? h.name() : h.name() + "（" + loc + "）";
     }
 
-    /** 名称串，按字数上限整条加（不截断半个店名）；返回实际放进去的条目 */
-    static List<Hit> fit(List<Hit> list, int budget, StringBuilder sb) {
+    /**
+     * 名称串，整条加（不截断半个店名），加上这条后全文超过 cap 字就停；返回实际放进去的条目。
+     * cap 是全文长度上限，没有「负数表示不限」的约定：cap 不够时一条也不放。
+     */
+    static List<Hit> fit(List<Hit> list, int cap, StringBuilder sb) {
         List<Hit> shown = new ArrayList<>();
         for (Hit h : list) {
             String item = (shown.isEmpty() ? "" : "、") + nameWithPlace(h);
-            if (budget >= 0 && sb.length() + item.length() > budget) {
+            if ((long) sb.length() + item.length() > cap) {
                 break;
             }
             sb.append(item);
@@ -453,48 +545,106 @@ public final class EntityQuery {
         return shown;
     }
 
-    /** 放进提示词的名单：文字和实际放进去的名称（答案核对只按这些判断漏答） */
-    public record Block(String text, List<String> shownNames) {
+    /**
+     * 放进提示词的名单：文字和实际放进去的名称（答案核对只按这些判断漏答）；
+     * maxChars 为分到的字数，style 为「完整」或「精简」，trimmed 为裁剪说明（没裁剪为空）。
+     */
+    public record Block(String text, List<String> shownNames, int maxChars, String style, String trimmed) {
+        public Block(String text, List<String> shownNames) {
+            this(text, shownNames, -1, "完整", null);
+        }
     }
 
     static final int MAX_LISTED = 40;
+    /** 不限字数（兼容旧调用、管理端预览） */
+    public static final int UNLIMITED = Integer.MAX_VALUE / 2;
+    /** 字数和 token 的换算：和资料切片裁剪（ContextBudgetPruner）一样按一个字约 1.3 个 token 估 */
+    public static final double TOKENS_PER_CHAR = 1.3;
+
+    public static int tokensForChars(int chars) {
+        return chars <= 0 ? 0 : (int) Math.ceil(chars * TOKENS_PER_CHAR);
+    }
+
+    public static int charsForTokens(int tokens) {
+        return tokens <= 0 ? 0 : (int) Math.floor(tokens / TOKENS_PER_CHAR);
+    }
 
     /**
-     * 给模型的名单。maxChars 为名单最多占的字数（约等于 token），放不下时整条去掉并写明「等 N 家」；
-     * 小于 120 时不放名单（返回 null）。数量问题只放确认的名称（最多 10 个）和可能相关的家数，不放整份名单。
+     * 给模型的名单，保证 {@code text().length() <= maxChars}（maxChars 为 {@link #UNLIMITED} 时不限）。
+     * 放不下时依次：整条少放名称（写明「等」）→ 换成精简的回答要求（去掉示范说法和说明）→ 再少放名称；
+     * 列举问题一个名称都放不下、或连数量都放不下时返回 null（不放名单，资料照常给模型）。
+     * 数量问题只放确认的名称（最多 10 个）和可能相关的家数，不放整份名单。
      */
     public static Block block(Result r, int maxChars) {
-        if (maxChars < 120) {
+        if (r == null || r.all().isEmpty() || maxChars <= 0) {
             return null;
         }
-        int budget = maxChars - 150; // 留给回答要求
+        Block full = fitStyle(r, maxChars, false);
+        // 完整要求放得下全部名称就用完整的；否则看精简要求能不能多放几个名称
+        if (full != null && full.trimmed() == null) {
+            return full;
+        }
+        Block compact = fitStyle(r, maxChars, true);
+        if (full == null) {
+            return compact;
+        }
+        return compact != null && compact.shownNames().size() > full.shownNames().size() ? compact : full;
+    }
+
+    /** 一种回答要求下，名称逐步少放，直到全文不超过 maxChars；列举问题一个名称都放不下时返回 null */
+    private static Block fitStyle(Result r, int maxChars, boolean compact) {
+        int cap = maxChars;
+        for (int i = 0; i < 12 && cap > 0; i++) {
+            Block b = render(r, cap, compact, maxChars);
+            int over = b.text().length() - maxChars;
+            if (over <= 0) {
+                return r.intent() == Intent.LIST && b.shownNames().isEmpty() ? null : b;
+            }
+            cap -= over;
+        }
+        return null;
+    }
+
+    private static Block render(Result r, int budget, boolean compact, int maxChars) {
         String what = what(r);
         String scope = scope(r);
         int nc = r.confirmed().size();
         int np = r.possible().size();
         List<String> shown = new ArrayList<>();
+        int listedTotal;
         StringBuilder sb = new StringBuilder("【平台整理的名单】");
         if (np == 0) {
             sb.append(scope).append(what).append("共 ").append(nc).append(" 家");
-            if (r.brandCount() < nc) {
+            if (!compact && r.brandCount() < nc) {
                 sb.append("（").append(r.brandCount()).append(" 个品牌）");
             }
             sb.append("：");
             List<Hit> list = r.intent() == Intent.COUNT ? r.confirmed().subList(0, Math.min(10, nc)) : r.confirmed();
+            listedTotal = r.intent() == Intent.COUNT ? 0 : nc;
             List<Hit> s = fit(list.subList(0, Math.min(MAX_LISTED, list.size())), budget, sb);
             s.forEach(h -> shown.add(h.name()));
             if (s.size() < nc) {
                 sb.append(" 等");
             }
-            sb.append("\n回答要求：");
-            sb.append(r.intent() == Intent.COUNT ? "先说一共 " + nc + " 家，需要时再说几个名称。"
-                    : "把这些店名逐个说出来（可以带位置），不要只挑一两个" + (s.size() < nc ? "，最后说还有其他几家" : "") + "。");
+            if (compact) {
+                sb.append("\n要求：").append(r.intent() == Intent.COUNT ? "先说一共 " + nc + " 家。" : "逐个说出店名。");
+            } else {
+                sb.append("\n回答要求：");
+                sb.append(r.intent() == Intent.COUNT ? "先说一共 " + nc + " 家，需要时再说几个名称。"
+                        : "把这些店名逐个说出来（可以带位置），不要只挑一两个" + (s.size() < nc ? "，最后说还有其他几家" : "") + "。");
+            }
         } else if (nc > 0) {
             sb.append("可以确认的").append(scope).append(what).append(" ").append(nc).append(" 家：");
             List<Hit> s = fit(r.confirmed(), budget, sb);
             s.forEach(h -> shown.add(h.name()));
-            String reason = possibleReason(r);
-            sb.append("\n还不能确认的 ").append(np).append(" 家（").append(reason).append("）");
+            listedTotal = nc + (r.intent() == Intent.LIST ? np : 0);
+            if (s.size() < nc) {
+                sb.append(" 等");
+            }
+            sb.append("\n还不能确认的 ").append(np).append(" 家");
+            if (!compact) {
+                sb.append("（").append(possibleReason(r)).append("）");
+            }
             if (r.intent() == Intent.LIST) {
                 sb.append("：");
                 List<Hit> sp = fit(r.possible().subList(0, Math.min(MAX_LISTED, np)), budget, sb);
@@ -503,16 +653,23 @@ public final class EntityQuery {
                     sb.append(" 等");
                 }
             }
-            sb.append("\n回答要求：照这样说：「可以确认的").append(what).append("有").append(sampleNames(s)).append("。");
-            if (r.intent() == Intent.COUNT) {
-                sb.append("另外还有 ").append(np).append(" 家没有细分，暂时无法确认").append(what).append("一共有几家。」");
+            if (compact) {
+                sb.append("\n要求：分开说能确认的和不能确认的，不要说成一共 ").append(nc + np).append(" 家。");
             } else {
-                sb.append("另外还有 ").append(np).append(" 家没有细分，不确定是不是").append(what).append("：……」");
+                sb.append("\n回答要求：照这样说：「可以确认的").append(what).append("有").append(sampleNames(s)).append("。");
+                if (r.intent() == Intent.COUNT) {
+                    sb.append("另外还有 ").append(np).append(" 家没有细分，暂时无法确认").append(what).append("一共有几家。」");
+                } else {
+                    sb.append("另外还有 ").append(np).append(" 家没有细分，不确定是不是").append(what).append("：……」");
+                }
+                sb.append("不要说成一共有 ").append(nc + np).append(" 家").append(what).append("，也不要说只有 ").append(nc).append(" 家。");
             }
-            sb.append("不要说成一共有 ").append(nc + np).append(" 家").append(what).append("，也不要说只有 ").append(nc).append(" 家。");
         } else {
-            String reason = possibleReason(r);
-            sb.append("没有能确认是").append(scope).append(what).append("的店。可能相关的 ").append(np).append(" 家（").append(reason).append("）");
+            sb.append("没有能确认是").append(scope).append(what).append("的店。可能相关的 ").append(np).append(" 家");
+            if (!compact) {
+                sb.append("（").append(possibleReason(r)).append("）");
+            }
+            listedTotal = r.intent() == Intent.LIST ? np : 0;
             if (r.intent() == Intent.LIST) {
                 sb.append("：");
                 List<Hit> sp = fit(r.possible().subList(0, Math.min(MAX_LISTED, np)), budget, sb);
@@ -521,15 +678,27 @@ public final class EntityQuery {
                     sb.append(" 等");
                 }
             }
-            sb.append("\n回答要求：照这样说：「暂时没法确认有哪些").append(what).append("，可能相关的有……，具体可以问服务台。」不要说成确定是").append(what).append("。");
+            if (compact) {
+                sb.append("\n要求：说暂时没法确认，不要说成确定是").append(what).append("。");
+            } else {
+                sb.append("\n回答要求：照这样说：「暂时没法确认有哪些").append(what).append("，可能相关的有……，具体可以问服务台。」不要说成确定是").append(what).append("。");
+            }
         }
-        sb.append("不要加上面没有的店，不要说「名单」「资料」「分类」这些词。");
-        return new Block(sb.toString(), shown);
+        sb.append(compact ? "不要加别的店。" : "不要加上面没有的店，不要说「名单」「资料」「分类」这些词。");
+        List<String> reasons = new ArrayList<>();
+        if (compact) {
+            reasons.add("预算不够，回答要求改成精简版");
+        }
+        if (shown.size() < listedTotal) {
+            reasons.add("名单放不下，列了 " + shown.size() + " / " + listedTotal + " 家");
+        }
+        return new Block(sb.toString(), shown, maxChars >= UNLIMITED ? -1 : maxChars, compact ? "精简" : "完整",
+                reasons.isEmpty() ? null : String.join("；", reasons));
     }
 
     /** 兼容旧调用：不限字数 */
     public static String block(Result r) {
-        Block b = block(r, Integer.MAX_VALUE / 2);
+        Block b = block(r, UNLIMITED);
         return b == null ? null : b.text();
     }
 
