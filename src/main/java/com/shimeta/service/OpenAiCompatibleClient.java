@@ -332,7 +332,9 @@ public class OpenAiCompatibleClient {
                         String fnArgs = callNode.path("function").path("arguments").asText("{}");
 
                         log.info("LLM autonomously selected tool [{}], args: {}", fnName, fnArgs);
-                        String toolResult = executeToolWithTrace(traceCtx, toolRegistry, fnName, fnArgs);
+                        com.shimeta.service.tool.ToolTurnState.chargeCall(fnName, fnArgs);
+                        String toolResult = com.shimeta.service.tool.ToolTurnState.fitResult(fnName,
+                                executeToolWithTrace(traceCtx, toolRegistry, fnName, fnArgs));
                         summaries.add(toolRegistry.formatToolCallSummary(fnName, fnArgs));
 
                         Map<String, Object> toolMsg = new LinkedHashMap<>();
@@ -342,6 +344,8 @@ public class OpenAiCompatibleClient {
                         currentMessages.add(toolMsg);
                     }
                     toolCalled = appendToolSummary(toolCalled, summaries);
+                    // 二次补充加载：模型要了本轮没下发的已启用工具，下一轮补发它的说明
+                    tools = com.shimeta.service.tool.ToolTurnState.applySupplement(tools);
                     continue;
                 }
 
@@ -486,7 +490,9 @@ public class OpenAiCompatibleClient {
             List<String> summaries = new ArrayList<>();
             for (ToolCall call : result.toolCalls()) {
                 log.info("LLM autonomously selected tool [{}] (streaming), args: {}", call.name(), call.arguments());
-                String toolResult = executeToolWithTrace(traceCtx, toolRegistry, call.name(), call.arguments());
+                com.shimeta.service.tool.ToolTurnState.chargeCall(call.name(), call.arguments());
+                String toolResult = com.shimeta.service.tool.ToolTurnState.fitResult(call.name(),
+                        executeToolWithTrace(traceCtx, toolRegistry, call.name(), call.arguments()));
                 summaries.add(toolRegistry.formatToolCallSummary(call.name(), call.arguments()));
                 Map<String, Object> toolMsg = new LinkedHashMap<>();
                 toolMsg.put("role", "tool");
@@ -495,6 +501,7 @@ public class OpenAiCompatibleClient {
                 currentMessages.add(toolMsg);
             }
             toolCalled = appendToolSummary(toolCalled, summaries);
+            tools = com.shimeta.service.tool.ToolTurnState.applySupplement(tools);
         }
         return new ChatResult(TOOL_LIMIT_FALLBACK, promptTokens, completionTokens, promptTokens + completionTokens, toolCalled, cachedTokens);
     }

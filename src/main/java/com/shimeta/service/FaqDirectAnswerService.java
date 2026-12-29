@@ -1033,8 +1033,20 @@ public class FaqDirectAnswerService {
                 if (c == null) {
                     throw new IllegalStateException("没有激活的向量模型");
                 }
-                return service.requestEmbeddings(c.getBaseUrl(), service.decryptKey(c.getApiKeyEncrypted()),
+                // 单条问题：和工具选择、检索共用本次请求的向量（预计算的批量问法不走这里）
+                String reuseKey = com.shimeta.service.tool.RequestVectorCache.modelKey(c);
+                if (texts.size() == 1) {
+                    float[] hit = com.shimeta.service.tool.RequestVectorCache.get(reuseKey, texts.get(0));
+                    if (hit != null) {
+                        return List.of(hit.clone());
+                    }
+                }
+                List<float[]> out = service.requestEmbeddings(c.getBaseUrl(), service.decryptKey(c.getApiKeyEncrypted()),
                         service.decryptHeaders(c), c.getModelName(), texts, Duration.ofSeconds(8), Duration.ofSeconds(20));
+                if (texts.size() == 1 && out != null && out.size() == 1) {
+                    com.shimeta.service.tool.RequestVectorCache.put(reuseKey, texts.get(0), out.get(0).clone());
+                }
+                return out;
             }
         };
     }

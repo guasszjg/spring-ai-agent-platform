@@ -31,6 +31,19 @@
 
 失败样本：「可以带宠物进商场吗」误加载轮椅偏好和导航；「麦当劳怎么过去」与智能体补充的「推荐一家餐厅」太近漏选；「推荐一家火锅店并带我去」被推荐类说法压住漏选。召回没到 95% 的目标。Java 实现在同一批向量上复现结果完全一致。
 
+## 第二批优化
+
+| 项 | 做法 | 位置 |
+| --- | --- | --- |
+| 向量复用与首字 | 请求级向量复用（FAQ 直答、工具选择、检索、语义缓存同文同模型只请求一次）；画像后台预计算，备好时选择不发向量请求 | `RequestVectorCache`；`LocalEmbeddingService.callDynamicEmbedding`、`FaqDirectAnswerService.activeModelEmbedder` |
+| 复合意图、误选漏选 | 拆句分别打分取最好一句，否定开头分句不参与；每个工具可配易混淆说法 | `ToolRoutingService.clauses`，配置 `negatives` |
+| 上下文预算保护 | 多轮工具调用按剩余预算扣工具调用和结果；超出时 JSON 删数组后部、截长字符串（保持合法），文字按句截，放不下换说明 | `ToolTurnState.fitResult`，`OpenAiCompatibleClient` 两个循环 |
+| 有效状态与依赖完整性 | 依赖不可用时不加载该工具；勾选但不可用、始终加载但不可用都写进调用链；依赖可传递、去环 | `ToolRoutingService.plan`、`closure` |
+| 大量工具预计算 | 启动 1 分钟后、每 10 分钟、发布后预计算；一次请求同步最多补 64 条，其余交给后台单线程，换模型不写旧结果 | `ToolProfilePrewarmer`、`ToolRoutingService.warm/warmAsync` |
+| 二次补充加载 | 模型要了本轮没下发但已启用、依赖齐全、不受前置限制的工具：不执行，下一轮补发说明（含依赖），最多 2 个，算进预算 | `ToolTurnState.requestSupplement/applySupplement`、`AgentToolRegistry.execute` |
+
+同一批 61 条真实向量重放：必选工具召回 31/32 = 96.9%（原 93.8%），纯咨询误加载 1/32 = 3.1%，禁选被加载 2（都来自「可以带宠物进商场吗」）。
+
 ## 回滚
 
 单个智能体切回「全量加载」并发布即可；迁移只加一列，留空即老行为。

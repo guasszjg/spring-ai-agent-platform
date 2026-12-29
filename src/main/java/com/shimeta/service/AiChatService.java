@@ -150,6 +150,8 @@ public class AiChatService {
         String query;
         /** 本轮工具加载结果 */
         com.shimeta.service.tool.ToolLoadPlan toolPlan;
+        /** 智能体勾选的工具（用于说明哪些勾选了但本轮不可用） */
+        List<String> enabledTools;
     }
 
     /**
@@ -263,6 +265,8 @@ public class AiChatService {
                 return sink.cancelled();
             }
         };
+        // 本次请求内同一段文字的向量只算一次（FAQ 直答、工具选择、检索共用）
+        boolean ownVectors = com.shimeta.service.tool.RequestVectorCache.begin();
         try {
             try (var navigation = new com.shimeta.mcp.NavigationTurn(request.getNavigationBinding())) {
                 ChatResponse result;
@@ -283,6 +287,9 @@ public class AiChatService {
                 return result;
             }
         } finally {
+            if (ownVectors) {
+                com.shimeta.service.tool.RequestVectorCache.end();
+            }
             com.shimeta.tool.ToolParamTurn.clear();
             if (ownTrace) {
                 ChatTraceContext.clear();
@@ -472,6 +479,7 @@ public class AiChatService {
         trace.visionLimitDraft = request.getVisionDailyLimitDraft();
         trace.toolLoading = resolveToolLoading(agent, request);
         trace.toolSessionKey = toolSessionKey(agent, request);
+        trace.enabledTools = request.getEnabledTools();
         trace.query = userMessage;
         StringBuilder streamedText = new StringBuilder();
         StreamSink trackedSink = sink == null ? null : new StreamSink() {
@@ -1086,6 +1094,8 @@ public class AiChatService {
             ChatGeneration callGeneration = effective;
             List<ChatMessage> fittedHistory = history;
             PromptLayout layout;
+            // 工具多轮调用时工具调用和结果最多能占的 Token；-1 表示没配置窗口、不限
+            int toolTurnBudget = -1;
             if (plan == null) {
                 layout = buildPromptLayout(livePrompt, agent, userMessage, layoutTools, null, systemAppendix,
                         retrieveFirst, inputs, knowledgeBaseIds, promptVariables);
@@ -1134,6 +1144,7 @@ public class AiChatService {
                     used += reserve;
                 }
                 fittedHistory = ContextWindowPlanner.fitHistory(history, plan.inputBudget() - used);
+                toolTurnBudget = Math.max(0, plan.inputBudget() - used - ContextWindowPlanner.historyTokens(fittedHistory));
                 callGeneration = effective.copy();
                 callGeneration.setMaxTokens(plan.outputTokens());
                 log.info("Context window {}: output {} tokens, input ~{} / {} tokens, history {} -> {} messages",
@@ -1151,6 +1162,9 @@ public class AiChatService {
             recordToolRoute(trace, effectiveTools, primaryToolDefs);
             // 执行白名单：只能执行本轮发给模型的函数（模型猜函数名、调用没下发的工具时不执行）
             toolRegistry.setAllowedFunctions(namesOf(primaryToolDefs));
+            // 多轮工具调用的预算保护和二次补充加载（补充只在主通道支持工具、智能加载时）
+            com.shimeta.service.tool.ToolTurnState.begin(toolTurnBudget,
+                    primaryTools ? supplementDefs(trace, effectiveTools) : java.util.Map.of());
             if (retrieveFirst) {
                 OpenAiCompatibleClient.ChatResult viaVision = tryVisionAnswer(agent, userMessage, layout,
                         callGeneration, route.timeoutMs(), routedModel, sink, trace);
@@ -1162,6 +1176,7 @@ public class AiChatService {
                     requestedModel, callGeneration, route.timeoutMs(), route.maxRetries(), messages, primaryToolDefs,
                     routedModel, sink, trace);
             if (result != null) {
+                recordToolTurns();
                 return result;
             }
             if (fallback != null) {
@@ -1180,9 +1195,12 @@ public class AiChatService {
                 // 自己选的备用通道用它的默认模型（选的模型属于主通道）；跟随平台时和以前一样按模型名匹配
                 boolean chosenFallback = routeChoice != null && fallback.getId().equals(routeChoice.getFallbackProviderId());
                 toolRegistry.setAllowedFunctions(namesOf(fallbackToolDefs));
-                return callProvider(fallback, route.fallbackKey(),
+                com.shimeta.service.tool.ToolTurnState.restart();
+                OpenAiCompatibleClient.ChatResult fb = callProvider(fallback, route.fallbackKey(),
                         chosenFallback ? null : requestedModel, callGeneration, route.timeoutMs(), route.maxRetries(),
                         messages, fallbackToolDefs, routedModel, sink, trace);
+                recordToolTurns();
+                return fb;
             }
             return null;
         }).orElse(null);
@@ -1339,6 +1357,114 @@ public class AiChatService {
         }
     }
 
+    /** 勾选了、但没有出现在本轮可用定义里的函数名（只看像函数名的：MCP、HTTP 工具；内置工具用显示名，不比） */
+    static List<String> unavailableTools(List<String> enabled, List<java.util.Map<String, Object>> candidates) {
+        if (enabled == null) {
+            return List.of();
+        }
+        java.util.Set<String> have = namesOf(candidates);
+        return enabled.stream().filter(n -> n != null && n.matches("[A-Za-z0-9_]+") && n.contains("_") && !have.contains(n)
+                && !n.startsWith("time_") && !n.endsWith("_web_search") && !"hot_list".equals(n)).distinct().toList();
+    }
+
+    /** 可以二次补充的工具：按问题没下发、但已启用可用的；连同它的依赖一起补 */
+    private java.util.Map<String, List<java.util.Map<String, Object>>> supplementDefs(RouteTrace trace,
+                                                                                  List<java.util.Map<String, Object>> candidates) {
+        com.shimeta.service.tool.ToolLoadPlan plan = trace.toolPlan;
+        if (plan == null || !plan.auto() || plan.reserve().isEmpty() || candidates == null) {
+            return java.util.Map.of();
+        }
+        java.util.Map<String, java.util.Map<String, Object>> byName = new java.util.LinkedHashMap<>();
+        candidates.forEach(t -> byName.putIfAbsent(com.shimeta.service.tool.ToolLoadPlan.nameOf(t), t));
+        java.util.Set<String> loaded = plan.functionNames();
+        java.util.Map<String, List<java.util.Map<String, Object>>> out = new java.util.LinkedHashMap<>();
+        java.util.Map<String, List<String>> requires = trace.toolLoading == null ? java.util.Map.of() : trace.toolLoading.requires();
+        for (String n : plan.reserve()) {
+            List<java.util.Map<String, Object>> group = new java.util.ArrayList<>();
+            if (byName.get(n) != null) {
+                group.add(byName.get(n));
+            }
+            for (String dep : com.shimeta.service.tool.ToolRoutingService.dependencies(n, requires)) {
+                if (!loaded.contains(dep) && byName.get(dep) != null) {
+                    group.add(byName.get(dep));
+                }
+            }
+            if (!group.isEmpty()) {
+                out.put(n, group);
+            }
+        }
+        return out;
+    }
+
+    /** 智能体工具配置里启用的工具名（和开放接口取法一样）；没保存过返回 null */
+    static List<String> enabledToolNames(String toolsConfig) {
+        if (toolsConfig == null || toolsConfig.isBlank()) {
+            return null;
+        }
+        try {
+            com.fasterxml.jackson.databind.JsonNode root = new com.fasterxml.jackson.databind.ObjectMapper().readTree(toolsConfig);
+            if (!root.isArray()) {
+                return null;
+            }
+            List<String> out = new java.util.ArrayList<>();
+            for (com.fasterxml.jackson.databind.JsonNode item : root) {
+                String name = item.path("name").asText();
+                if (item.path("enabled").asBoolean(true) && !name.isBlank()) {
+                    out.add(name);
+                }
+            }
+            return out;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 调用链：多轮工具调用里的二次补充加载和结果缩短 */
+    private void recordToolTurns() {
+        ChatTraceContext ctx = ChatTraceContext.current();
+        java.util.Set<String> supplied = com.shimeta.service.tool.ToolTurnState.supplied();
+        List<String> trims = com.shimeta.service.tool.ToolTurnState.trims();
+        if (ctx == null || supplied.isEmpty() && trims.isEmpty()) {
+            return;
+        }
+        java.util.Map<String, Object> d = new java.util.LinkedHashMap<>();
+        if (!supplied.isEmpty()) {
+            d.put("suppliedTools", new java.util.ArrayList<>(supplied));
+        }
+        if (!trims.isEmpty()) {
+            d.put("trimmedResults", trims);
+        }
+        ctx.recordInstantStep("TOOL_ROUTE", "工具补充与预算", "ok",
+                (supplied.isEmpty() ? "" : "补充加载 " + supplied.size() + " 个")
+                        + (supplied.isEmpty() || trims.isEmpty() ? "" : " · ")
+                        + (trims.isEmpty() ? "" : "缩短结果 " + trims.size() + " 条"), d);
+    }
+
+    /**
+     * 后台预计算一个智能加载智能体的工具画像向量（启动后、定时、发布后调用）。不调用对话模型、不执行工具。
+     * 返回新算了几条；不是智能加载、没有向量模型时返回 0 或 -1。
+     */
+    public int warmToolProfiles(Agent agent) {
+        com.shimeta.service.tool.ToolLoadingConfig cfg = com.shimeta.service.tool.ToolLoadingConfig.parse(agent.getToolLoading());
+        if (!cfg.auto() || toolRoutingService == null) {
+            return 0;
+        }
+        List<String> enabled = enabledToolNames(agent.getToolsConfig());
+        try {
+            if (platformToolService != null) {
+                toolRegistry.setPlatformConfigs(platformToolService.runtimeConfigs());
+                toolRegistry.setDisabledPlatformTools(platformToolService.disabledToolCodes());
+                toolRegistry.setHttpTools(platformToolService.httpRuntimeSpecs());
+            }
+            if (mcpServerService != null && enabled != null && enabled.stream().anyMatch(AiChatService::isMcpToolName)) {
+                toolRegistry.setMcpTools(mcpServerService.runtimeSpecs());
+            }
+            return toolRoutingService.warm(toolRegistry.getToolDefinitions(enabled), cfg);
+        } finally {
+            toolRegistry.clearCurrentContext();
+        }
+    }
+
     private com.shimeta.service.tool.ToolLoadPlan planTools(RouteTrace trace, List<java.util.Map<String, Object>> candidates) {
         com.shimeta.service.tool.ToolLoadingConfig cfg = trace.toolLoading != null ? trace.toolLoading
                 : com.shimeta.service.tool.ToolLoadingConfig.defaults();
@@ -1346,7 +1472,8 @@ public class AiChatService {
         com.shimeta.service.tool.ToolRoutingService router = toolRoutingService != null ? toolRoutingService
                 : new com.shimeta.service.tool.ToolRoutingService((com.shimeta.service.tool.ToolRoutingService.Vectors) null);
         com.shimeta.service.tool.ToolLoadPlan plan = router.plan(trace.query, candidates, system, cfg,
-                com.shimeta.service.tool.ToolSessionStore.recent(trace.toolSessionKey));
+                com.shimeta.service.tool.ToolSessionStore.recent(trace.toolSessionKey),
+                unavailableTools(trace.enabledTools, candidates));
         trace.toolPlan = plan;
         return plan;
     }

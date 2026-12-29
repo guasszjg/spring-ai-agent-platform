@@ -16,14 +16,15 @@ import java.util.Map;
  *   <li>mode：ALL 全量加载（默认，老智能体和没配置的都按这个，行为不变）；AUTO 智能加载，按问题挑选，允许一个都不带；</li>
  *   <li>pinned：始终加载的工具（函数名），只对已勾选、可用的工具生效，单独计数；</li>
  *   <li>maxDynamic：最多动态加载几个可选工具（不含始终加载和系统工具），不要求凑满；</li>
- *   <li>examples：每个工具的语义示例（用户会怎么说）；noTool：不需要工具的说法（对照样本）；</li>
+ *   <li>examples：每个工具的语义示例（用户会怎么说）；negatives：每个工具容易混淆、但不该加载它的说法；
+ *       noTool：不需要工具的说法（对照样本）；</li>
  *   <li>requires：选中 A 时一起加载的依赖工具；after：只有本会话先调用过所列工具后才可用的工具（如「选第二家」要先有候选）；</li>
  *   <li>minScore、margin：最低相关度和领先「不需要工具」的差值；timeoutMs：向量请求超时；
  *       onError：向量服务不可用时可选工具怎么办（NONE 不带，ALL 预算够时全带）。</li>
  * </ul>
  */
 public record ToolLoadingConfig(int version, String mode, List<String> pinned, int maxDynamic,
-                                Map<String, List<String>> examples, List<String> noTool,
+                                Map<String, List<String>> examples, Map<String, List<String>> negatives, List<String> noTool,
                                 Map<String, List<String>> requires, Map<String, List<String>> after,
                                 double minScore, double margin, int timeoutMs, String onError) {
 
@@ -49,7 +50,7 @@ public record ToolLoadingConfig(int version, String mode, List<String> pinned, i
     private static final ObjectMapper JSON = new ObjectMapper();
 
     public static ToolLoadingConfig defaults() {
-        return new ToolLoadingConfig(1, ALL, List.of(), DEFAULT_MAX_DYNAMIC, Map.of(), List.of(), Map.of(), Map.of(),
+        return new ToolLoadingConfig(1, ALL, List.of(), DEFAULT_MAX_DYNAMIC, Map.of(), Map.of(), List.of(), Map.of(), Map.of(),
                 DEFAULT_MIN_SCORE, DEFAULT_MARGIN, DEFAULT_TIMEOUT_MS, ON_ERROR_NONE);
     }
 
@@ -78,6 +79,7 @@ public record ToolLoadingConfig(int version, String mode, List<String> pinned, i
         out.put("pinned", c.pinned());
         out.put("maxDynamic", c.maxDynamic());
         out.put("examples", c.examples());
+        out.put("negatives", c.negatives());
         out.put("noTool", c.noTool());
         out.put("requires", c.requires());
         out.put("after", c.after());
@@ -110,6 +112,7 @@ public record ToolLoadingConfig(int version, String mode, List<String> pinned, i
             throw new IllegalArgumentException("最多动态加载要在 0～8 之间");
         }
         Map<String, List<String>> examples = textMap(raw.get("examples"), MAX_EXAMPLES_PER_TOOL, "语义示例");
+        Map<String, List<String>> negatives = textMap(raw.get("negatives"), MAX_EXAMPLES_PER_TOOL, "易混淆的说法");
         List<String> noTool = texts(raw.get("noTool"), MAX_NO_TOOL, "不需要工具的说法");
         Map<String, List<String>> requires = nameMap(raw.get("requires"), "依赖");
         Map<String, List<String>> after = nameMap(raw.get("after"), "前置调用");
@@ -131,7 +134,7 @@ public record ToolLoadingConfig(int version, String mode, List<String> pinned, i
         if (!ON_ERROR_NONE.equals(onError) && !ON_ERROR_ALL.equals(onError)) {
             throw new IllegalArgumentException("向量服务不可用时的处理只能是 NONE 或 ALL");
         }
-        return new ToolLoadingConfig(1, mode, pinned, maxDynamic, examples, noTool, requires, after,
+        return new ToolLoadingConfig(1, mode, pinned, maxDynamic, examples, negatives, noTool, requires, after,
                 minScore, margin, timeoutMs, onError);
     }
 

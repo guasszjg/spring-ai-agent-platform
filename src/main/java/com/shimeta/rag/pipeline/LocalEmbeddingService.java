@@ -105,12 +105,20 @@ public class LocalEmbeddingService {
     }
 
     private float[] callDynamicEmbedding(EmbeddingConfig cfg, String text) {
+        // 一次对话请求里同一段文字只请求一次（FAQ 直答、工具选择、检索、语义缓存共用）
+        String reuseKey = com.shimeta.service.tool.RequestVectorCache.modelKey(cfg);
+        float[] reused = com.shimeta.service.tool.RequestVectorCache.get(reuseKey, text);
+        if (reused != null) {
+            return reused.clone();
+        }
         try {
             List<float[]> vectors = embeddingConfigService.requestEmbeddings(cfg.getBaseUrl(),
                     embeddingConfigService.decryptKey(cfg.getApiKeyEncrypted()),
                     embeddingConfigService.decryptHeaders(cfg),
                     cfg.getModelName(), List.of(text), Duration.ofSeconds(8), Duration.ofSeconds(20));
-            return vectors.isEmpty() ? null : vectors.get(0);
+            float[] v = vectors.isEmpty() ? null : vectors.get(0);
+            com.shimeta.service.tool.RequestVectorCache.put(reuseKey, text, v == null ? null : v.clone());
+            return v;
         } catch (Exception e) {
             throw new IllegalStateException("调用动态 Embedding 接口失败: " + e.getMessage(), e);
         }

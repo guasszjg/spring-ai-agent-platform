@@ -211,6 +211,7 @@ public class AgentToolRegistry {
     }
 
     public void clearCurrentContext() {
+        com.shimeta.service.tool.ToolTurnState.clear();
         currentAllowed.remove();
         currentCalled.remove();
         currentWebSearchQuota.remove();
@@ -420,7 +421,13 @@ public class AgentToolRegistry {
 
     public String execute(String toolName, String argumentsJson) {
         java.util.Set<String> allowed = currentAllowed.get();
-        if (allowed != null && (toolName == null || !allowed.contains(toolName))) {
+        if (allowed != null && (toolName == null
+                || !allowed.contains(toolName) && !com.shimeta.service.tool.ToolTurnState.isSupplied(toolName))) {
+            // 智能体已启用、本轮按问题没下发的工具：这次不执行，下一轮补发它的说明，让模型按正确参数重新调用
+            if (com.shimeta.service.tool.ToolTurnState.requestSupplement(toolName)) {
+                log.info("模型请求了本轮没下发的工具 [{}]，下一轮补充提供", toolName);
+                return "工具「" + toolName + "」这一轮还没有提供，这次没有执行。平台已补充它的说明，请按说明重新调用一次。";
+            }
             log.warn("模型请求了本轮没有提供的工具 [{}]，已拒绝执行", toolName);
             return "工具「" + toolName + "」本轮没有提供，不能调用。请直接根据已有信息回答，不要假装已经调用过。";
         }

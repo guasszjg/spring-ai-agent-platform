@@ -113,10 +113,20 @@ public class AgentController {
         }
     }
 
+    private com.shimeta.service.tool.ToolProfilePrewarmer toolProfilePrewarmer;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setToolProfilePrewarmer(com.shimeta.service.tool.ToolProfilePrewarmer toolProfilePrewarmer) {
+        this.toolProfilePrewarmer = toolProfilePrewarmer;
+    }
+
     @PutMapping("/{id}")
     public ResponseEntity<ApiResponse<Agent>> updateAgent(@PathVariable String id, @RequestBody Agent agent) {
         try {
             Agent updated = agentService.update(id, agent, CurrentActor.get());
+            if (toolProfilePrewarmer != null) {
+                toolProfilePrewarmer.warmSoon(updated);
+            }
             return ResponseEntity.ok(ApiResponse.ok("智能体配置已成功更新", updated));
         } catch (IllegalStateException e) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(e.getMessage()));

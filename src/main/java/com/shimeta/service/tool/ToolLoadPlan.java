@@ -13,7 +13,8 @@ import java.util.Set;
  */
 public record ToolLoadPlan(String mode, List<Map<String, Object>> tools, List<Entry> loaded, List<Entry> skipped,
                            Double noToolScore, String fallback, int candidateCount, int embeddingCalls,
-                           int cachedVectors, long elapsedMs) {
+                           int cachedVectors, long elapsedMs, List<String> reserve, int reusedVectors,
+                           List<String> clauses) {
 
     public enum Kind { SYSTEM("系统必需"), PINNED("始终加载"), DYNAMIC("按问题加载"), DEPENDENCY("依赖"), ALL("全量加载");
 
@@ -32,6 +33,8 @@ public record ToolLoadPlan(String mode, List<Map<String, Object>> tools, List<En
         tools = List.copyOf(tools);
         loaded = List.copyOf(loaded);
         skipped = List.copyOf(skipped);
+        reserve = reserve == null ? List.of() : List.copyOf(reserve);
+        clauses = clauses == null ? List.of() : List.copyOf(clauses);
     }
 
     public Set<String> functionNames() {
@@ -90,8 +93,15 @@ public record ToolLoadPlan(String mode, List<Map<String, Object>> tools, List<En
         Set<String> names = new LinkedHashSet<>();
         keep.forEach(e -> names.add(e.name()));
         List<Map<String, Object>> defs = tools.stream().filter(t -> names.contains(nameOf(t))).toList();
+        List<String> res = new ArrayList<>(reserve);
+        drop.stream().filter(e -> e.kind() == Kind.DYNAMIC || e.kind() == Kind.DEPENDENCY)
+                .forEach(e -> {
+                    if (!res.contains(e.name())) {
+                        res.add(e.name());
+                    }
+                });
         return new ToolLoadPlan(mode, defs, keep, drop, noToolScore, fallback, candidateCount, embeddingCalls,
-                cachedVectors, elapsedMs);
+                cachedVectors, elapsedMs, res, reusedVectors, clauses);
     }
 
     private static double score(Entry e) {
@@ -131,7 +141,14 @@ public record ToolLoadPlan(String mode, List<Map<String, Object>> tools, List<En
         if (auto()) {
             d.put("embeddingCalls", embeddingCalls);
             d.put("cachedVectors", cachedVectors);
+            d.put("reusedVectors", reusedVectors);
             d.put("routeMs", elapsedMs);
+            if (clauses.size() > 1) {
+                d.put("clauses", clauses);
+            }
+            if (!reserve.isEmpty()) {
+                d.put("supplementable", reserve);
+            }
         }
         return d;
     }
