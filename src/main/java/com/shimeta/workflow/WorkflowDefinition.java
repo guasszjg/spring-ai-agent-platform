@@ -20,6 +20,14 @@ public record WorkflowDefinition(Integer schemaVersion, List<Node> nodes, List<E
     public static final String BRANCH = "BRANCH";
     public static final String REPLY = "REPLY";
     public static final String END = "END";
+    public static final String FAQ = "FAQ";
+    public static final String RETRIEVE = "RETRIEVE";
+    public static final String LLM = "LLM";
+    public static final String TEMPLATE = "TEMPLATE";
+
+    /** 模板里的变量引用：{{节点ID.字段}} */
+    public static final java.util.regex.Pattern REFERENCE =
+            java.util.regex.Pattern.compile("\\{\\{\\s*([A-Za-z0-9_-]{1,40})\\.([A-Za-z0-9_.-]{1,60})\\s*}}");
 
     public WorkflowDefinition {
         nodes = nodes == null ? List.of() : nodes;

@@ -31,7 +31,7 @@ public class WorkflowController {
     public record DraftRequest(Long revision, WorkflowDefinition definition) {
     }
 
-    public record RunRequest(WorkflowDefinition definition, String message, Map<String, Object> inputs) {
+    public record RunRequest(WorkflowDefinition definition, String message, Map<String, Object> inputs, String agentId) {
     }
 
     public record PublishRequest(Long revision, String note) {
@@ -45,12 +45,13 @@ public class WorkflowController {
 
     private final WorkflowService service;
     private final WorkflowValidator validator;
-    private final WorkflowExecutor executor;
+    private final com.shimeta.service.WorkflowChatService runtime;
 
-    public WorkflowController(WorkflowService service, WorkflowValidator validator, WorkflowExecutor executor) {
+    public WorkflowController(WorkflowService service, WorkflowValidator validator,
+                              com.shimeta.service.WorkflowChatService runtime) {
         this.service = service;
         this.validator = validator;
-        this.executor = executor;
+        this.runtime = runtime;
     }
 
     @GetMapping("/workflows")
@@ -92,11 +93,12 @@ public class WorkflowController {
         return ApiResponse.ok(validator.validate(request.definition()));
     }
 
-    /** 试运行页面上的图，不写会话、不计统计 */
+    /** 试运行页面上的图，不写会话、不计统计；带 agentId 时真实查知识库、调用模型 */
     @PostMapping("/workflows/{id}/debug-runs")
     public ApiResponse<WorkflowExecutor.Result> debugRun(@PathVariable String id, @RequestBody RunRequest request) {
         service.detail(CurrentActor.get(), id);
-        return ApiResponse.ok(executor.execute(request.definition(), request.message(), request.inputs()));
+        return ApiResponse.ok(runtime.debug(CurrentActor.get(), request.definition(), request.message(), request.inputs(),
+                request.agentId()));
     }
 
     @PostMapping("/workflows/{id}/versions")

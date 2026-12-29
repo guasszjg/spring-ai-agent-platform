@@ -123,6 +123,8 @@ public class WorkflowValidator {
         }
         // 必经节点（支配节点）：每条路径都经过的节点，变量只能引用它们
         Map<String, Set<String>> dom = new HashMap<>();
+        // defined：到达某节点的每条路径上一定走过的「节点:出口」，变量只有走了成功出口才存在
+        Map<String, Set<String>> defined = new HashMap<>();
         Set<String> replied = new HashSet<>();
         for (String id : order) {
             Set<String> common = null;
@@ -144,7 +146,29 @@ public class WorkflowValidator {
             if (WorkflowDefinition.END.equals(n.type()) && !hasReply) {
                 issues.add(new Issue(id, null, "END_WITHOUT_REPLY", "有的路径到结束时还没有回复内容"));
             }
-            checkReferences(n, d, nodes, issues);
+            Set<String> ready = null;
+            for (String p : in.getOrDefault(id, List.of())) {
+                Set<String> via = null;
+                for (Map.Entry<String, String> e : out.get(p).entrySet()) {
+                    if (e.getValue().equals(id)) {
+                        Set<String> one = new HashSet<>(defined.get(p));
+                        one.add(p + ":" + e.getKey());
+                        if (via == null) {
+                            via = one;
+                        } else {
+                            via.retainAll(one);
+                        }
+                    }
+                }
+                if (ready == null) {
+                    ready = via;
+                } else {
+                    ready.retainAll(via);
+                }
+            }
+            Set<String> available = ready == null ? new HashSet<>() : ready;
+            defined.put(id, available);
+            checkReferences(n, available, nodes, issues);
             d.add(id);
             dom.put(id, d);
         }
@@ -155,6 +179,15 @@ public class WorkflowValidator {
     static List<String> ports(Node n) {
         if (WorkflowDefinition.END.equals(n.type())) {
             return List.of();
+        }
+        if (WorkflowDefinition.FAQ.equals(n.type())) {
+            return List.of("hit", "miss", "error");
+        }
+        if (WorkflowDefinition.RETRIEVE.equals(n.type())) {
+            return List.of("found", "empty", "error");
+        }
+        if (WorkflowDefinition.LLM.equals(n.type())) {
+            return List.of("next", "error");
         }
         if (WorkflowDefinition.BRANCH.equals(n.type())) {
             List<String> ports = new ArrayList<>();
@@ -235,35 +268,90 @@ public class WorkflowValidator {
                 }
             }
             case WorkflowDefinition.REPLY -> {
-                if (!(n.config().get("text") instanceof String s) || s.isBlank()) {
-                    issues.add(new Issue(n.id(), "text", "NO_TEXT", "请填写回复内容"));
-                } else if (s.length() > MAX_TEXT) {
-                    issues.add(new Issue(n.id(), "text", "TOO_LONG", "回复最多 " + MAX_TEXT + " 字"));
+                if (from(n) == null) {
+                    checkText(n, "text", "回复内容", issues);
                 }
             }
-            case WorkflowDefinition.END -> {
+            case WorkflowDefinition.TEMPLATE -> checkText(n, "text", "模板内容", issues);
+            case WorkflowDefinition.LLM -> {
+                if (n.config().get("prompt") instanceof String s && s.length() > MAX_TEXT) {
+                    issues.add(new Issue(n.id(), "prompt", "TOO_LONG", "提示词最多 " + MAX_TEXT + " 字"));
+                }
+            }
+            case WorkflowDefinition.FAQ, WorkflowDefinition.RETRIEVE, WorkflowDefinition.END -> {
             }
             default -> issues.add(new Issue(n.id(), "type", "UNKNOWN_TYPE", "不支持的节点类型：" + n.type()));
         }
     }
 
-    private void checkReferences(Node n, Set<String> upstream, Map<String, Node> nodes, List<Issue> issues) {
-        if (!WorkflowDefinition.BRANCH.equals(n.type())) {
+    /** REPLY 引用上游回答时的节点 ID；固定文字时为 null */
+    static String from(Node n) {
+        return n.config().get("from") instanceof String s && !s.isBlank() ? s : null;
+    }
+
+    private void checkText(Node n, String key, String label, List<Issue> issues) {
+        if (!(n.config().get(key) instanceof String s) || s.isBlank()) {
+            issues.add(new Issue(n.id(), key, "NO_TEXT", "请填写" + label));
+        } else if (s.length() > MAX_TEXT) {
+            issues.add(new Issue(n.id(), key, "TOO_LONG", label + "最多 " + MAX_TEXT + " 字"));
+        }
+    }
+
+    /** 节点成功后能给出哪个字段、走哪个出口才有 */
+    private static String[] output(String type) {
+        return switch (type) {
+            case WorkflowDefinition.FAQ -> new String[]{"answer", "hit"};
+            case WorkflowDefinition.RETRIEVE -> new String[]{"text", "found"};
+            case WorkflowDefinition.LLM, WorkflowDefinition.TEMPLATE -> new String[]{"text", "next"};
+            default -> null;
+        };
+    }
+
+    private void checkReferences(Node n, Set<String> available, Map<String, Node> nodes, List<Issue> issues) {
+        if (WorkflowDefinition.BRANCH.equals(n.type())) {
+            for (Map<?, ?> c : cases(n)) {
+                if (c.get("left") instanceof Map<?, ?> ref) {
+                    checkReference(n, "cases", String.valueOf(ref.get("from")), String.valueOf(ref.get("field")),
+                            available, nodes, issues);
+                }
+            }
+        }
+        for (String key : List.of("text", "prompt")) {
+            if (n.config().get(key) instanceof String s && !(WorkflowDefinition.REPLY.equals(n.type()) && from(n) != null)) {
+                java.util.regex.Matcher m = WorkflowDefinition.REFERENCE.matcher(s);
+                while (m.find()) {
+                    checkReference(n, key, m.group(1), m.group(2), available, nodes, issues);
+                }
+            }
+        }
+        if (WorkflowDefinition.REPLY.equals(n.type()) && from(n) != null) {
+            Node source = nodes.get(from(n));
+            String[] out = source == null ? null : output(source.type());
+            if (out == null || WorkflowDefinition.RETRIEVE.equals(source.type()) || !available.contains(source.id() + ":" + out[1])) {
+                issues.add(new Issue(n.id(), "from", "BAD_REFERENCE", "只能回复上游一定生成过的答案（FAQ 命中、大模型、模板）"));
+            }
+        }
+        if (WorkflowDefinition.LLM.equals(n.type()) && n.config().get("evidence") instanceof String id && !id.isBlank()) {
+            Node source = nodes.get(id);
+            if (source == null || !WorkflowDefinition.RETRIEVE.equals(source.type()) || !available.contains(id + ":found")) {
+                issues.add(new Issue(n.id(), "evidence", "BAD_REFERENCE", "资料要来自上游检索节点的「查到了」出口"));
+            }
+        }
+    }
+
+    private void checkReference(Node n, String key, String from, String field, Set<String> available,
+                                Map<String, Node> nodes, List<Issue> issues) {
+        Node source = nodes.get(from);
+        if (source != null && WorkflowDefinition.START.equals(source.type())) {
+            if (!"message".equals(field) && !(field.startsWith("inputs.")
+                    && declaredInputs(source).containsKey(field.substring("inputs.".length())))) {
+                issues.add(new Issue(n.id(), key, "BAD_REFERENCE", "开始节点没有这个变量：" + field));
+            }
             return;
         }
-        for (Map<?, ?> c : cases(n)) {
-            if (!(c.get("left") instanceof Map<?, ?> ref)) {
-                continue;
-            }
-            String from = String.valueOf(ref.get("from"));
-            String field = String.valueOf(ref.get("field"));
-            Node source = nodes.get(from);
-            if (source == null || !upstream.contains(from) || !WorkflowDefinition.START.equals(source.type())) {
-                issues.add(new Issue(n.id(), "cases", "BAD_REFERENCE", "只能使用开始节点的变量"));
-            } else if (!"message".equals(field) && !(field.startsWith("inputs.")
-                    && declaredInputs(source).containsKey(field.substring("inputs.".length())))) {
-                issues.add(new Issue(n.id(), "cases", "BAD_REFERENCE", "开始节点没有这个变量：" + field));
-            }
+        String[] out = source == null ? null : output(source.type());
+        if (out == null || !out[0].equals(field) || !available.contains(from + ":" + out[1])) {
+            issues.add(new Issue(n.id(), key, "BAD_REFERENCE", "引用的变量在这条路上不一定有：" + from + "." + field));
         }
     }
 

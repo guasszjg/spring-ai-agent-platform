@@ -10,21 +10,56 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
+import java.util.regex.Matcher;
 
 /**
  * 按图执行一轮：从开始节点走一条路径到结束节点。执行前必须通过校验。
- * 运行状态按请求创建，本类不保存任何请求数据。
+ * 运行状态按请求创建，本类不保存任何请求数据；要访问 FAQ、知识库和模型的节点通过 {@link Services} 调用。
  */
 @Component
 public class WorkflowExecutor {
 
     static final int MAX_MESSAGE = 4000;
+    static final int MAX_LLM_CALLS = 3;
+    static final long DEADLINE_MS = 60_000;
 
     /** 走过的一步：port 为离开时用的出口，结束节点为空 */
-    public record Step(String nodeId, String type, String port, String detail) {
+    public record Step(String nodeId, String type, String port, String detail, long ms) {
+        public Step(String nodeId, String type, String port, String detail) {
+            this(nodeId, type, port, detail, 0);
+        }
     }
 
-    public record Result(String reply, List<Step> path) {
+    public record FaqAnswer(String answer, List<String> images, List<String> videos, String faqId, String detail) {
+    }
+
+    /** FAQ 节点结果：answer 为空表示没命中 */
+    public record FaqResult(FaqAnswer answer, String missReason) {
+    }
+
+    public record Retrieved(String text, List<String> images, List<String> videos) {
+    }
+
+    public record Generation(String text, int promptTokens, int completionTokens, String model) {
+    }
+
+    /** 大模型节点的调用参数。stream 非空时边生成边推送 */
+    public record LlmCall(String prompt, boolean inheritAgentPrompt, String evidence, boolean useHistory,
+                          String message, Consumer<String> stream) {
+    }
+
+    /** 节点要用到的平台能力；抛异常表示节点失败，走错误出口 */
+    public interface Services {
+        FaqResult faq(String query);
+
+        Retrieved retrieve(String query);
+
+        Generation generate(LlmCall call);
+    }
+
+    public record Result(String reply, List<Step> path, List<String> images, List<String> videos,
+                         int promptTokens, int completionTokens, String model, String faqId) {
     }
 
     private final WorkflowValidator validator;
@@ -33,8 +68,17 @@ public class WorkflowExecutor {
         this.validator = validator;
     }
 
-    /** @throws IllegalArgumentException 图不合法或输入不符合声明 */
+    /** 不需要平台能力的图（开始、条件、固定回复、结束、模板） */
     public Result execute(WorkflowDefinition def, String message, Map<String, Object> inputs) {
+        return execute(def, message, inputs, null, null);
+    }
+
+    /**
+     * @param sink 最后一段回答的推送出口；只有「大模型 → 回复它 → 结束」这一段会边生成边推
+     * @throws IllegalArgumentException 图不合法或输入不符合声明
+     */
+    public Result execute(WorkflowDefinition def, String message, Map<String, Object> inputs,
+                          Services services, Consumer<String> sink) {
         List<WorkflowValidator.Issue> issues = validator.validate(def);
         if (!issues.isEmpty()) {
             throw new IllegalArgumentException(issues.get(0).message());
@@ -48,14 +92,30 @@ public class WorkflowExecutor {
         for (Edge e : def.edges()) {
             out.computeIfAbsent(e.from(), k -> new HashMap<>()).put(e.port(), e.to());
         }
+        if (services == null && nodes.values().stream().anyMatch(n -> needsServices(n.type()))) {
+            throw new IllegalArgumentException("这个流程要查 FAQ、知识库或调用模型，请先选一个测试智能体");
+        }
         Node current = nodes.values().stream().filter(n -> WorkflowDefinition.START.equals(n.type()))
                 .findFirst().orElseThrow();
         Map<String, Object> variables = startVariables(current, message, inputs);
+        Map<String, FaqAnswer> faqs = new HashMap<>();
 
         List<Step> path = new ArrayList<>();
         String reply = null;
+        List<String> images = new ArrayList<>();
+        List<String> videos = new ArrayList<>();
+        String faqId = null;
+        String model = null;
+        int promptTokens = 0;
+        int completionTokens = 0;
+        int llmCalls = 0;
+        long deadline = System.currentTimeMillis() + DEADLINE_MS;
         // 校验保证无环，节点数就是步数上限
         for (int i = 0; i < nodes.size(); i++) {
+            if (System.currentTimeMillis() > deadline) {
+                throw new IllegalStateException("流程运行超时");
+            }
+            long began = System.currentTimeMillis();
             String port = "next";
             String detail = null;
             switch (current.type()) {
@@ -64,7 +124,7 @@ public class WorkflowExecutor {
                     detail = "走默认出口";
                     for (Map<?, ?> c : WorkflowValidator.cases(current)) {
                         Map<?, ?> ref = (Map<?, ?>) c.get("left");
-                        Object left = variables.get(String.valueOf(ref.get("field")));
+                        Object left = variables.get(ref.get("from") + "." + ref.get("field"));
                         if (matches(String.valueOf(c.get("op")), left, c.get("right"))) {
                             port = String.valueOf(c.get("port"));
                             detail = "条件成立：" + ref.get("field") + " " + c.get("op")
@@ -73,23 +133,134 @@ public class WorkflowExecutor {
                         }
                     }
                 }
-                case WorkflowDefinition.REPLY -> reply = String.valueOf(current.config().get("text"));
+                case WorkflowDefinition.FAQ -> {
+                    try {
+                        FaqResult r = services.faq(message);
+                        if (r.answer() == null) {
+                            port = "miss";
+                            detail = "没命中" + (r.missReason() == null ? "" : "：" + r.missReason());
+                        } else {
+                            port = "hit";
+                            detail = r.answer().detail();
+                            faqs.put(current.id(), r.answer());
+                            variables.put(current.id() + ".answer", r.answer().answer());
+                        }
+                    } catch (RuntimeException e) {
+                        port = "error";
+                        detail = "FAQ 匹配失败：" + e.getMessage();
+                    }
+                }
+                case WorkflowDefinition.RETRIEVE -> {
+                    try {
+                        Retrieved r = services.retrieve(message);
+                        if (r.text() == null || r.text().isBlank()) {
+                            port = "empty";
+                            detail = "没有可用资料";
+                        } else {
+                            port = "found";
+                            detail = "资料 " + r.text().length() + " 字";
+                            variables.put(current.id() + ".text", r.text());
+                            images.addAll(r.images());
+                            videos.addAll(r.videos());
+                        }
+                    } catch (RuntimeException e) {
+                        port = "error";
+                        detail = "检索失败：" + e.getMessage();
+                    }
+                }
+                case WorkflowDefinition.LLM -> {
+                    if (++llmCalls > MAX_LLM_CALLS) {
+                        throw new IllegalStateException("一轮最多调用 " + MAX_LLM_CALLS + " 次模型");
+                    }
+                    boolean[] emitted = {false};
+                    Consumer<String> stream = sink != null && streamsToReply(current.id(), nodes, out)
+                            ? text -> {
+                        emitted[0] = true;
+                        sink.accept(text);
+                    } : null;
+                    Object evidence = current.config().get("evidence");
+                    try {
+                        Generation g = services.generate(new LlmCall(
+                                render(current.config().get("prompt"), variables),
+                                !Boolean.FALSE.equals(current.config().get("inheritAgentPrompt")),
+                                evidence == null ? null : (String) variables.get(evidence + ".text"),
+                                !Boolean.FALSE.equals(current.config().get("useHistory")),
+                                message, stream));
+                        if (g.text() == null || g.text().isBlank()) {
+                            throw new IllegalStateException("模型没有返回内容");
+                        }
+                        variables.put(current.id() + ".text", g.text());
+                        promptTokens += g.promptTokens();
+                        completionTokens += g.completionTokens();
+                        model = g.model();
+                        detail = g.model() + " · " + g.promptTokens() + " + " + g.completionTokens() + " token";
+                    } catch (RuntimeException e) {
+                        // 已经推给用户半段回答时不能换分支另拼一段
+                        if (emitted[0]) {
+                            throw e;
+                        }
+                        port = "error";
+                        detail = "生成失败：" + e.getMessage();
+                    }
+                }
+                case WorkflowDefinition.TEMPLATE ->
+                        variables.put(current.id() + ".text", render(current.config().get("text"), variables));
+                case WorkflowDefinition.REPLY -> {
+                    String from = WorkflowValidator.from(current);
+                    if (from == null) {
+                        reply = render(current.config().get("text"), variables);
+                    } else if (faqs.containsKey(from)) {
+                        FaqAnswer f = faqs.get(from);
+                        reply = f.answer();
+                        images.addAll(f.images());
+                        videos.addAll(f.videos());
+                        faqId = f.faqId();
+                    } else {
+                        reply = String.valueOf(variables.get(from + ".text"));
+                    }
+                }
                 case WorkflowDefinition.END -> {
-                    path.add(new Step(current.id(), current.type(), null, null));
-                    return new Result(reply, path);
+                    path.add(new Step(current.id(), current.type(), null, null, 0));
+                    return new Result(reply, path, images, videos, promptTokens, completionTokens, model, faqId);
                 }
                 default -> {
                 }
             }
-            path.add(new Step(current.id(), current.type(), port, detail));
+            path.add(new Step(current.id(), current.type(), port, detail, System.currentTimeMillis() - began));
             current = nodes.get(out.get(current.id()).get(port));
         }
         throw new IllegalStateException("流程没有走到结束节点");
     }
 
+    static boolean needsServices(String type) {
+        return WorkflowDefinition.FAQ.equals(type) || WorkflowDefinition.RETRIEVE.equals(type)
+                || WorkflowDefinition.LLM.equals(type);
+    }
+
+    /** 大模型后面紧接「回复它」再结束，才能边生成边推 */
+    private static boolean streamsToReply(String llmId, Map<String, Node> nodes, Map<String, Map<String, String>> out) {
+        Node reply = nodes.get(out.get(llmId).get("next"));
+        return WorkflowDefinition.REPLY.equals(reply.type()) && llmId.equals(WorkflowValidator.from(reply))
+                && WorkflowDefinition.END.equals(nodes.get(out.get(reply.id()).get("next")).type());
+    }
+
+    private static String render(Object template, Map<String, Object> variables) {
+        if (!(template instanceof String s)) {
+            return "";
+        }
+        Matcher m = WorkflowDefinition.REFERENCE.matcher(s);
+        StringBuilder sb = new StringBuilder();
+        while (m.find()) {
+            Object value = variables.get(m.group(1) + "." + m.group(2));
+            m.appendReplacement(sb, Matcher.quoteReplacement(value == null ? "" : String.valueOf(value)));
+        }
+        return m.appendTail(sb).toString();
+    }
+
     private Map<String, Object> startVariables(Node start, String message, Map<String, Object> inputs) {
         Map<String, Object> variables = new HashMap<>();
-        variables.put("message", message);
+        String prefix = start.id() + ".";
+        variables.put(prefix + "message", message);
         Map<String, Object> given = inputs == null ? Map.of() : inputs;
         List<?> declared = start.config().get("inputs") instanceof List<?> l ? l : List.of();
         for (Object o : declared) {
@@ -111,7 +282,7 @@ public class WorkflowExecutor {
             if (!ok) {
                 throw new IllegalArgumentException("变量 " + name + " 的类型应为 " + type);
             }
-            variables.put("inputs." + name, value);
+            variables.put(prefix + "inputs." + name, value);
         }
         return variables;
     }

@@ -178,4 +178,20 @@ class WorkflowServiceTest {
         assertThat(service.update(alice, flow.id(), null, null, "ARCHIVED").status()).isEqualTo("ARCHIVED");
         assertThat(status(() -> service.publish(alice, flow.id(), 2L, null))).isEqualTo(HttpStatus.CONFLICT);
     }
+
+    @Test
+    void memberTemplatePublishesAndBadReferencesDoNot() {
+        WorkflowService.Detail member = service.create(alice, "会员问答", null, "MEMBER");
+        assertThat(service.publish(alice, member.id(), 1L, null).version()).isEqualTo(1);
+
+        WorkflowValidator validator = new WorkflowValidator();
+        WorkflowDefinition def = member.definition();
+        // 没命中的路上没有 FAQ 答案；查不到的路上没有资料
+        for (String text : List.of("{{faq.answer}}", "{{search.text}}", "{{model.text}}")) {
+            List<WorkflowDefinition.Node> nodes = def.nodes().stream().map(n -> n.id().equals("unknown")
+                    ? new WorkflowDefinition.Node(n.id(), n.type(), Map.of("text", text)) : n).toList();
+            assertThat(validator.validate(new WorkflowDefinition(1, nodes, def.edges(), def.layout())))
+                    .extracting(WorkflowValidator.Issue::code).containsExactly("BAD_REFERENCE");
+        }
+    }
 }

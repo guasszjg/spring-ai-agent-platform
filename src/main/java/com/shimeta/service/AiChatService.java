@@ -379,6 +379,14 @@ public class AiChatService {
         // 上下文记忆：只带最近 N 轮问答（0 = 不带历史），无论调用方传了多少条
         request.setHistory(recentTurns(request.getHistory(), effectiveMemoryTurns, request.getMessage()));
 
+        // 工作流智能体：按绑定的版本执行，只走图里画出的节点
+        if (workflowChatService != null) {
+            var online = workflowChatService.online(agent.getId());
+            if (online.isPresent()) {
+                return workflowAnswer(agent, request, online.get(), knowledgeBaseIds, sink, startTime, traceCtx, prepareStepId);
+            }
+        }
+
         // FAQ 优先直答：问题与 FAQ 匹配得足够准时直接返回标准答案，不调用模型
         ChatResponse direct = tryFaqDirectAnswer(agent, request, knowledgeBaseIds, sink, startTime, traceCtx, prepareStepId);
         if (direct != null) {
@@ -762,6 +770,174 @@ public class AiChatService {
                 startTime, traceCtx);
         response.setSource("ENTITY");
         return response;
+    }
+
+    private WorkflowChatService workflowChatService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setWorkflowChatService(@org.springframework.context.annotation.Lazy WorkflowChatService workflowChatService) {
+        this.workflowChatService = workflowChatService;
+    }
+
+    /** 整个流程没有调用模型时记的模型名 */
+    public static final String WORKFLOW_MODEL = "workflow";
+
+    private ChatResponse workflowAnswer(Agent agent, ChatRequest request, WorkflowChatService.Online online,
+                                        List<String> knowledgeBaseIds, StreamSink sink, long startTime,
+                                        ChatTraceContext traceCtx, String prepareStepId) {
+        // 分享链接和 IM 入口还没验证过，先拒绝，不能悄悄走普通回答
+        if ("share".equals(request.getChannel()) || "im".equals(request.getChannel())) {
+            throw new IllegalStateException("工作流智能体暂时只支持调试页和开放接口");
+        }
+        if (traceCtx != null && prepareStepId != null) {
+            traceCtx.finishStep(prepareStepId, "按工作流 v" + online.version() + " 执行", java.util.Map.of());
+        }
+        boolean[] streamed = {false};
+        java.util.function.Consumer<String> push = sink == null ? null : text -> {
+            streamed[0] = true;
+            sink.onDelta(text);
+        };
+        com.shimeta.workflow.WorkflowExecutor.Result result;
+        try {
+            result = workflowChatService.run(online.definition(), request.getMessage(), request.getInputs(),
+                    workflowChatService.services(agent, request, knowledgeBaseIds, sink), push);
+        } catch (RuntimeException e) {
+            if (!request.isEvaluation()) {
+                agentService.recordInvocation(agent.getId(), System.currentTimeMillis() - startTime, 0, 0, false, false, 0);
+            }
+            if (traceCtx != null) {
+                traceCtx.recordInstantStep("WORKFLOW", "工作流执行失败", "error", e.getMessage(), java.util.Map.of());
+            }
+            throw e;
+        }
+        String reply = result.reply() == null ? "" : result.reply();
+        if (sink != null && !streamed[0] && !sink.cancelled()) {
+            sink.onDelta(reply);
+        }
+        if (traceCtx != null) {
+            for (var step : result.path()) {
+                java.util.Map<String, Object> detail = new java.util.LinkedHashMap<>();
+                detail.put("nodeId", step.nodeId());
+                detail.put("nodeType", step.type());
+                if (step.port() != null) {
+                    detail.put("port", step.port());
+                }
+                detail.put("costMs", step.ms());
+                traceCtx.recordInstantStep("WORKFLOW", "节点 " + step.nodeId(), "error".equals(step.port()) ? "error" : "ok",
+                        step.detail() == null ? step.type() : step.detail(), detail);
+            }
+        }
+        long latencyMs = System.currentTimeMillis() - startTime;
+        int tokens = result.promptTokens() + result.completionTokens();
+        String model = result.model() == null ? WORKFLOW_MODEL : result.model();
+        if (!request.isEvaluation()) {
+            agentService.recordInvocation(agent.getId(), latencyMs, result.promptTokens(), result.completionTokens(), true, false, 0);
+        }
+        ChatResponse response = new ChatResponse(agent.getId(), agent.getName(), reply, latencyMs, model, tokens);
+        response.setImages(result.images().stream().distinct().toList());
+        response.setVideos(result.videos().stream().distinct().toList());
+        response.setPromptTokens(result.promptTokens());
+        response.setCachedPromptTokens(0);
+        response.setCompletionTokens(result.completionTokens());
+        response.setDegraded(false);
+        response.setSource("WORKFLOW");
+        response.setFaqId(result.faqId());
+        if (traceCtx != null) {
+            ChatTrace chatTrace = traceCtx.snapshotOk(model, null, null, null, result.promptTokens(), 0, result.completionTokens());
+            response.setTrace(chatTrace);
+            traceCtx.setSerializedTrace(serializeTrace(chatTrace));
+        }
+        if (request.isEvaluation()) {
+            return response;
+        }
+        AgentConversation conversation = conversationService.appendTurn(agent.getId(), request.getConversationId(),
+                request.getAccount(), request.getMessage(), reply, model, latencyMs, tokens, request.getNewConversationId());
+        response.setConversationId(conversation.getId());
+        return response;
+    }
+
+    /** 工作流的大模型节点：用智能体的模型通道生成，不带工具、不自动检索；资料放不下时截短 */
+    com.shimeta.workflow.WorkflowExecutor.Generation generateForWorkflow(Agent agent, ChatRequest request,
+            com.shimeta.workflow.WorkflowExecutor.LlmCall call, StreamSink sink) {
+        LlmGatewayService.AgentRoute agentRoute = resolveAgentRoute(request.getRouteDraft() != null
+                ? request.getRouteDraft() : com.shimeta.model.AgentRouteChoice.of(agent))
+                .orElseThrow(() -> new IllegalStateException(NO_CHANNEL_MESSAGE));
+        LlmGatewayService.ResolvedRoute route = agentRoute.route();
+        com.shimeta.model.LlmProvider fallback = route.fallback() != null && gatewayService.hasKey(route.fallback())
+                ? route.fallback() : null;
+        String base = call.inheritAgentPrompt()
+                ? joinNonBlank(firstNonBlank(request.getPrompt(), agent.getSystemPrompt()), call.prompt())
+                : call.prompt();
+        if (base == null || base.isBlank()) {
+            base = "你是一个通用智能助手。";
+        }
+        boolean hasEvidence = call.evidence() != null && !call.evidence().isBlank();
+        if (hasEvidence) {
+            base += "\n\n只根据用户消息里的资料回答；资料里没有的内容要说不知道，不要编造。";
+        }
+        PromptLayout layout = buildPromptLayout(base, agent, call.message(), List.of(), null, null, false,
+                request.getInputs(), List.of(), agent.getPromptVariables());
+        ChatGeneration generation = withAgentDefaults(request.getGeneration(), agent).copy();
+        List<ChatMessage> history = call.useHistory() && request.getHistory() != null ? request.getHistory() : List.of();
+        String evidence = hasEvidence ? call.evidence() : null;
+        ContextWindowPlanner.Plan plan = ContextWindowPlanner.plan(smallerWindow(route.primary(), fallback), generation.getMaxTokens());
+        if (plan != null) {
+            int room = plan.inputBudget() - ContextWindowPlanner.messageTokens(layout.system())
+                    - ContextWindowPlanner.messageTokens(layout.user());
+            if (evidence != null) {
+                evidence = truncateTokens(evidence, Math.max(0, room));
+                room -= estimateTokens(evidence);
+            }
+            history = ContextWindowPlanner.fitHistory(history, Math.max(0, room));
+            generation.setMaxTokens(plan.outputTokens());
+        }
+        String user = evidence == null || evidence.isBlank() ? layout.user()
+                : buildUserContent(layout.user().substring(0, layout.user().indexOf("\n\n")), evidence, call.message());
+        var messages = OpenAiCompatibleClient.toMessages(layout.system(), user, history);
+        StreamSink stream = call.stream() == null ? null : new StreamSink() {
+            @Override
+            public void onDelta(String text) {
+                call.stream().accept(text);
+            }
+
+            @Override
+            public boolean cancelled() {
+                return sink != null && sink.cancelled();
+            }
+        };
+        String[] model = {null};
+        OpenAiCompatibleClient.ChatResult result = callProvider(route.primary(), route.primaryKey(), agentRoute.model(),
+                generation, route.timeoutMs(), route.maxRetries(), messages, List.of(), model, stream);
+        if (result == null && fallback != null) {
+            result = callProvider(fallback, route.fallbackKey(), agentRoute.model(), generation, route.timeoutMs(),
+                    route.maxRetries(), messages, List.of(), model, stream);
+        }
+        if (result == null) {
+            throw new IllegalStateException("模型通道调用失败");
+        }
+        int prompt = Math.max(0, result.promptTokens());
+        int completion = Math.max(0, result.completionTokens());
+        if (prompt + completion == 0) {
+            completion = result.totalTokens() > 0 ? result.totalTokens() : estimateTokens(result.content());
+        }
+        return new com.shimeta.workflow.WorkflowExecutor.Generation(result.content(), prompt, completion, model[0]);
+    }
+
+    private static String truncateTokens(String text, int maxTokens) {
+        if (estimateTokens(text) <= maxTokens) {
+            return text;
+        }
+        int lo = 0;
+        int hi = text.length();
+        while (lo < hi) {
+            int mid = (lo + hi + 1) / 2;
+            if (estimateTokens(text.substring(0, mid)) <= maxTokens) {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        return text.substring(0, lo);
     }
 
     /** FAQ 直答没命中、设置了固定回答时的模型名 */

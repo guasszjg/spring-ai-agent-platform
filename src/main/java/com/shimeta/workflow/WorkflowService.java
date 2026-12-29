@@ -109,10 +109,11 @@ public class WorkflowService {
         return new PageResult<>(rows, found.size(), safePage, safeSize);
     }
 
-    /** @param template BLANK 只有开始和结束；DEMO 带一个条件分支的示例 */
+    /** @param template BLANK 只有开始和结束；DEMO 条件分支示例；MEMBER 会员问答 */
     public Detail create(CurrentActor actor, String name, String description, String template) {
         requireEditor(actor);
-        return insert(actor, name(name), text(description, 500), "DEMO".equals(template) ? demo() : blank());
+        return insert(actor, name(name), text(description, 500), "DEMO".equals(template) ? demo()
+                : "MEMBER".equals(template) ? member() : blank());
     }
 
     public Detail copy(CurrentActor actor, String id) {
@@ -410,6 +411,38 @@ public class WorkflowService {
                  {"from":"preview","port":"next","to":"end"},
                  {"from":"normal","port":"next","to":"end"}],
                 "layout":{"start":[0,140],"route":[260,140],"preview":[540,20],"normal":[540,260],"end":[820,140]}}
+                """);
+    }
+
+    /** 会员问答：FAQ 命中直接回标准答案；没命中查知识库让模型只按资料答；查不到和出错给固定提示 */
+    private WorkflowDefinition member() {
+        return parse("""
+                {"schemaVersion":1,"nodes":[
+                 {"id":"start","type":"START","config":{"inputs":[]}},
+                 {"id":"faq","type":"FAQ","config":{}},
+                 {"id":"faqReply","type":"REPLY","config":{"from":"faq"}},
+                 {"id":"search","type":"RETRIEVE","config":{}},
+                 {"id":"model","type":"LLM","config":{"prompt":"回答要简短、直接。","inheritAgentPrompt":true,"useHistory":true,"evidence":"search"}},
+                 {"id":"modelReply","type":"REPLY","config":{"from":"model"}},
+                 {"id":"unknown","type":"REPLY","config":{"text":"这个问题我暂时无法确认，请咨询服务台。"}},
+                 {"id":"down","type":"REPLY","config":{"text":"服务暂时不可用，请稍后再试。"}},
+                 {"id":"end","type":"END","config":{}}],
+                "edges":[
+                 {"from":"start","port":"next","to":"faq"},
+                 {"from":"faq","port":"hit","to":"faqReply"},
+                 {"from":"faq","port":"miss","to":"search"},
+                 {"from":"faq","port":"error","to":"down"},
+                 {"from":"search","port":"found","to":"model"},
+                 {"from":"search","port":"empty","to":"unknown"},
+                 {"from":"search","port":"error","to":"down"},
+                 {"from":"model","port":"next","to":"modelReply"},
+                 {"from":"model","port":"error","to":"down"},
+                 {"from":"faqReply","port":"next","to":"end"},
+                 {"from":"modelReply","port":"next","to":"end"},
+                 {"from":"unknown","port":"next","to":"end"},
+                 {"from":"down","port":"next","to":"end"}],
+                "layout":{"start":[0,220],"faq":[260,220],"faqReply":[540,0],"search":[540,240],"model":[820,160],
+                          "modelReply":[1100,160],"unknown":[820,330],"down":[820,470],"end":[1380,220]}}
                 """);
     }
 
