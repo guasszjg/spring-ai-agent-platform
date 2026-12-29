@@ -126,7 +126,8 @@ public class KnowledgeEntityService {
             Map<String, KnowledgeEntity> byKey = new LinkedHashMap<>();
             for (EntityParser.Record r : records) {
                 String key = EntityParser.nameKey(r.name());
-                if (key.isEmpty() || byKey.containsKey(key)) {
+                String uniq = key + "|" + java.util.Objects.toString(location(r.fields()), "");
+                if (key.isEmpty() || byKey.containsKey(uniq)) {
                     continue;
                 }
                 KnowledgeEntity e = new KnowledgeEntity();
@@ -137,7 +138,7 @@ public class KnowledgeEntityService {
                 e.setCategory(r.category() == null ? null : cut(r.category(), 200));
                 e.setAttributes(json(r.fields()));
                 e.setStatus(disabled.contains(key) ? KnowledgeEntity.DISABLED : KnowledgeEntity.ACTIVE);
-                byKey.put(key, e);
+                byKey.put(uniq, e);
             }
             repository.saveAll(byKey.values());
             documentRepository.findById(doc.getId()).ifPresent(d -> {
@@ -224,20 +225,69 @@ public class KnowledgeEntityService {
 
     // ==================== 管理 ====================
 
+    private com.shimeta.repository.KnowledgeEntityDecisionRepository decisionRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setDecisionRepository(com.shimeta.repository.KnowledgeEntityDecisionRepository decisionRepository) {
+        this.decisionRepository = decisionRepository;
+    }
+
+    /** 条目键：名称 + 位置，人工决定按它对应（重新提取后条目 ID 会变，键不变） */
+    static String entityKey(String name, String location) {
+        return EntityParser.nameKey(name) + "|" + (location == null ? "" : location.toLowerCase(Locale.ROOT).replaceAll("\\s", ""));
+    }
+
+    static Set<String> splitTags(String s) {
+        Set<String> out = new java.util.LinkedHashSet<>();
+        if (s != null) {
+            for (String t : s.split("[,，、]")) {
+                if (!t.isBlank()) {
+                    out.add(t.strip());
+                }
+            }
+        }
+        return out;
+    }
+
+    private Map<String, com.shimeta.model.KnowledgeEntityDecision> decisions(String kbId) {
+        Map<String, com.shimeta.model.KnowledgeEntityDecision> out = new HashMap<>();
+        if (decisionRepository != null) {
+            for (var d : decisionRepository.findByKnowledgeBaseId(kbId)) {
+                out.put(d.getEntityKey(), d);
+            }
+        }
+        return out;
+    }
+
     public Map<String, Object> list(String kbId, String keyword, String status, int page, int size, CurrentActor actor) {
+        return list(kbId, keyword, status, null, page, size, actor);
+    }
+
+    /** @param quality 为空不筛；TEMPLATE 只看有「多家相同描述」的；DECIDED 只看人工处理过的 */
+    public Map<String, Object> list(String kbId, String keyword, String status, String quality, int page, int size, CurrentActor actor) {
         KnowledgeBase kb = requireView(kbId, actor);
         String kw = keyword == null ? "" : keyword.strip().toLowerCase(Locale.ROOT);
         Map<String, String> docNames = new HashMap<>();
         for (KnowledgeDocument d : documentRepository.findByKnowledgeBaseId(kb.getId())) {
             docNames.put(d.getId(), d.getName());
         }
+        Map<String, com.shimeta.model.KnowledgeEntityDecision> decisions = decisions(kb.getId());
+        List<KnowledgeEntity> entities = repository.findByKnowledgeBaseIdOrderByNameAsc(kb.getId());
+        Map<String, Map<String, Integer>> templates = templateFields(entities);
         List<Map<String, Object>> rows = new ArrayList<>();
         Map<String, Long> categories = new LinkedHashMap<>();
         long active = 0;
-        for (KnowledgeEntity e : repository.findByKnowledgeBaseIdOrderByNameAsc(kb.getId())) {
+        long templated = 0;
+        for (KnowledgeEntity e : entities) {
             Map<String, String> attrs = attrs(e);
+            String loc = location(attrs);
+            var d = decisions.get(entityKey(e.getName(), loc));
+            Map<String, Integer> tpl = templates.getOrDefault(e.getId(), Map.of());
             if (KnowledgeEntity.ACTIVE.equals(e.getStatus())) {
                 active++;
+            }
+            if (!tpl.isEmpty()) {
+                templated++;
             }
             if (e.getCategory() != null) {
                 categories.merge(e.getCategory(), 1L, Long::sum);
@@ -245,17 +295,27 @@ public class KnowledgeEntityService {
             if (status != null && !status.isBlank() && !status.equalsIgnoreCase(e.getStatus())) {
                 continue;
             }
-            if (!kw.isEmpty() && !(e.getName() + " " + e.getCategory() + " " + attrs.values()).toLowerCase(Locale.ROOT).contains(kw)) {
+            if ("TEMPLATE".equalsIgnoreCase(quality) && tpl.isEmpty() || "DECIDED".equalsIgnoreCase(quality) && d == null) {
+                continue;
+            }
+            String text = (e.getName() + " " + e.getCategory() + " " + attrs.values() + " "
+                    + (d == null ? "" : d.getTags() + " " + d.getExcludedTags())).toLowerCase(Locale.ROOT);
+            if (!kw.isEmpty() && !text.contains(kw)) {
                 continue;
             }
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("id", e.getId());
             row.put("name", e.getName());
             row.put("category", e.getCategory());
-            row.put("location", location(attrs));
+            row.put("location", loc);
             row.put("attributes", attrs);
             row.put("status", e.getStatus());
             row.put("documentName", docNames.get(e.getDocumentId()));
+            row.put("tags", d == null ? List.of() : new ArrayList<>(splitTags(d.getTags())));
+            row.put("excludedTags", d == null ? List.of() : new ArrayList<>(splitTags(d.getExcludedTags())));
+            row.put("decidedBy", d == null ? null : d.getDecidedBy());
+            row.put("decidedAt", d == null || d.getDecidedAt() == null ? null : d.getDecidedAt().toString());
+            row.put("templateFields", tpl);
             rows.add(row);
         }
         int p = Math.max(1, page);
@@ -267,11 +327,13 @@ public class KnowledgeEntityService {
         out.put("size", s);
         out.put("items", rows.subList(from, Math.min(rows.size(), from + s)));
         out.put("activeCount", active);
-        out.put("allCount", repository.countByKnowledgeBaseId(kb.getId()));
+        out.put("allCount", entities.size());
+        out.put("templatedCount", templated);
+        out.put("decidedCount", decisions.size());
         out.put("categories", categories);
         out.put("entityAnswer", !Boolean.FALSE.equals(kb.getEntityAnswer()));
         out.put("pendingDocuments", documentRepository.findByKnowledgeBaseId(kb.getId()).stream()
-                .filter(d -> d.getEntityScannedAt() == null && "completed".equals(d.getIndexingStatus())).count());
+                .filter(x -> x.getEntityScannedAt() == null && "completed".equals(x.getIndexingStatus())).count());
         return out;
     }
 
@@ -290,6 +352,64 @@ public class KnowledgeEntityService {
         return Map.of("updated", n);
     }
 
+    /**
+     * 人工确认 / 排除标签（「这家是火锅」「这家不是火锅」）。action：CONFIRM 加确认标签、EXCLUDE 加排除标签、
+     * CLEAR 撤销这个标签（确认和排除都去掉）。按「名称 + 位置」保存，重新提取后保留；同一标签确认和排除互斥。
+     */
+    public Map<String, Object> decide(String kbId, List<String> ids, String tag, String action, CurrentActor actor) {
+        requireManage(kbId, actor);
+        if (decisionRepository == null) {
+            throw new IllegalStateException("人工审核不可用");
+        }
+        String t = tag == null ? "" : tag.strip();
+        if (t.isEmpty() || t.length() > 30 || t.matches(".*[,，、].*")) {
+            throw new IllegalArgumentException("标签要填 1～30 个字，不能有逗号");
+        }
+        String act = action == null ? "" : action.strip().toUpperCase(Locale.ROOT);
+        if (!Set.of("CONFIRM", "EXCLUDE", "CLEAR").contains(act)) {
+            throw new IllegalArgumentException("不认识的操作：" + action);
+        }
+        int n = 0;
+        for (KnowledgeEntity e : repository.findAllById(ids == null ? List.of() : ids)) {
+            if (!kbId.equals(e.getKnowledgeBaseId())) {
+                continue;
+            }
+            String key = entityKey(e.getName(), location(attrs(e)));
+            var d = decisionRepository.findByKnowledgeBaseIdAndEntityKey(kbId, key).orElseGet(() -> {
+                var x = new com.shimeta.model.KnowledgeEntityDecision();
+                x.setKnowledgeBaseId(kbId);
+                x.setEntityKey(key);
+                return x;
+            });
+            Set<String> tags = splitTags(d.getTags());
+            Set<String> excluded = splitTags(d.getExcludedTags());
+            tags.remove(t);
+            excluded.remove(t);
+            if ("CONFIRM".equals(act)) {
+                tags.add(t);
+            } else if ("EXCLUDE".equals(act)) {
+                excluded.add(t);
+            }
+            d.setEntityName(e.getName());
+            d.setTags(tags.isEmpty() ? null : String.join(",", tags));
+            d.setExcludedTags(excluded.isEmpty() ? null : String.join(",", excluded));
+            d.setDecidedBy(actor == null ? null : actor.getUsername());
+            d.setDecidedAt(LocalDateTime.now());
+            if (tags.isEmpty() && excluded.isEmpty()) {
+                if (d.getId() != null) {
+                    decisionRepository.delete(d);
+                }
+            } else {
+                decisionRepository.save(d);
+            }
+            n++;
+        }
+        cache.remove(kbId);
+        log.info("[审计] {} 对知识库 {} 的 {} 个条目{}标签「{}」", actor == null ? "-" : actor.getUsername(), kbId, n,
+                "CONFIRM".equals(act) ? "确认" : "EXCLUDE".equals(act) ? "排除" : "撤销", t);
+        return Map.of("updated", n);
+    }
+
     public Map<String, Object> setEntityAnswer(String kbId, boolean enabled, CurrentActor actor) {
         KnowledgeBase kb = requireManage(kbId, actor);
         kb.setEntityAnswer(enabled);
@@ -297,7 +417,7 @@ public class KnowledgeEntityService {
         return Map.of("entityAnswer", enabled);
     }
 
-    /** 试一试：一个问题会不会按名单回答、名单是什么（不看「参与回答」开关） */
+    /** 试一试：一个问题会怎么分层、平台直答和交给模型的名单各是什么（不看「参与回答」开关） */
     public Map<String, Object> preview(String kbId, String query, CurrentActor actor) {
         requireView(kbId, actor);
         Map<String, Object> out = new LinkedHashMap<>();
@@ -305,37 +425,73 @@ public class KnowledgeEntityService {
         out.put("intent", intent == null ? null : intent.name());
         out.put("terms", EntityQuery.terms(query));
         EntityQuery.Result r = EntityQuery.match(query, candidates(kbId));
-        out.put("matched", r != null);
+        out.put("matched", r != null && !r.all().isEmpty());
         if (r != null) {
-            out.put("usedTerms", r.terms());
-            out.put("secondary", r.secondary());
-            out.put("count", r.matches().size());
-            out.put("items", r.matches().stream().map(c -> {
-                Map<String, Object> m = new LinkedHashMap<>();
-                m.put("name", c.name());
-                m.put("location", c.location());
-                return m;
-            }).toList());
-            out.put("block", EntityQuery.block(r));
-        } else {
+            out.putAll(describe(r));
+            if (!r.all().isEmpty()) {
+                EntityQuery.Block b = EntityQuery.block(r, 1200);
+                out.put("block", b == null ? null : b.text());
+                out.put("direct", EntityQuery.direct(r).text());
+            }
+        }
+        if (r == null || r.all().isEmpty()) {
             out.put("reason", intent == null ? "不是「有哪些」「多少家」这类问题，照常检索回答"
+                    : r != null ? "符合条件的都被人工排除了，照常检索回答"
                     : "没有筛出条目（问题里没有条件词，或条件在条目里找不到），照常检索回答");
         }
         return out;
     }
 
+    /** 分层结果的说明（试一试和调用链共用） */
+    public static Map<String, Object> describe(EntityQuery.Result r) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("usedTerms", r.terms());
+        out.put("secondary", r.secondary());
+        out.put("confirmedCount", r.confirmed().size());
+        out.put("possibleCount", r.possible().size());
+        out.put("excludedCount", r.excluded().size());
+        out.put("brandCount", r.brandCount());
+        out.put("count", r.all().size());
+        java.util.function.Function<EntityQuery.Hit, Map<String, Object>> row = h -> {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("name", h.name());
+            m.put("location", h.candidate().location());
+            m.put("level", h.level() == null ? "EXCLUDED" : h.level().name());
+            m.put("levelLabel", h.level() == null ? "人工排除" : h.level().label);
+            m.put("field", h.field());
+            m.put("value", h.value());
+            return m;
+        };
+        out.put("confirmed", r.confirmed().stream().map(row).toList());
+        out.put("possible", r.possible().stream().map(row).toList());
+        out.put("excluded", r.excluded().stream().map(row).toList());
+        out.put("items", r.all().stream().map(row).toList());
+        return out;
+    }
+
     // ==================== 回答用 ====================
 
-    /** 一次回答的名单：拼进提示词的文字、筛选结果；以及知识库全部条目名称（答案核对用） */
-    public record Answer(String block, EntityQuery.Result result, List<String> knownNames) {
+    /**
+     * 一次回答的名单：分层结果、交给模型的名单（按预算裁剪后）及其展示的名称；知识库全部条目名称（答案核对用）。
+     */
+    public record Answer(String block, EntityQuery.Result result, List<String> knownNames, List<String> shownNames) {
+        public Answer(String block, EntityQuery.Result result, List<String> knownNames) {
+            this(block, result, knownNames, result == null ? List.of() : result.matches().stream().map(EntityQuery.Candidate::name).toList());
+        }
+
+        /** 实际给模型看到的名称（没展示的不算漏答） */
         public List<String> listedNames() {
-            return result == null ? List.of() : result.matches().stream().map(EntityQuery.Candidate::name).toList();
+            return shownNames == null ? List.of() : shownNames;
+        }
+
+        public Answer withBlock(EntityQuery.Block b) {
+            return new Answer(b == null ? null : b.text(), result, knownNames, b == null ? List.of() : b.shownNames());
         }
     }
 
     /**
-     * 枚举、统计问题：在开了「结构化条目参与回答」的知识库里筛选；不是这类问题、没筛出来时 block 为空，
-     * knownNames 仍返回（用于核对回答里有没有资料外的名称）。没有任何条目时返回 null。
+     * 枚举、统计问题：在开了「结构化条目参与回答」的知识库里筛选；不是这类问题、没筛出来时 result 为空，
+     * knownNames 仍返回（用于核对回答里有没有资料外的名称）。没有任何条目时返回 null。名单文字由调用方按预算生成。
      */
     public Answer answer(Collection<String> kbIds, String query) {
         List<EntityQuery.Candidate> all = new ArrayList<>();
@@ -351,7 +507,10 @@ public class KnowledgeEntityService {
         }
         List<String> known = all.stream().map(EntityQuery.Candidate::name).distinct().toList();
         EntityQuery.Result r = EntityQuery.match(query, all);
-        return new Answer(r == null ? null : EntityQuery.block(r), r, known);
+        if (r != null && r.all().isEmpty()) {
+            r = null;
+        }
+        return new Answer(null, r, known, List.of());
     }
 
     /** 问题里是否出现了某个条目名称（检索时按「问名称」调权重用） */
@@ -375,31 +534,79 @@ public class KnowledgeEntityService {
         if (c != null && c.version() == version) {
             return c.candidates();
         }
+        List<KnowledgeEntity> entities = repository.findByKnowledgeBaseIdOrderByNameAsc(kbId);
+        Map<String, Map<String, Integer>> templates = templateFields(entities);
+        Map<String, com.shimeta.model.KnowledgeEntityDecision> decisions = decisions(kbId);
         List<EntityQuery.Candidate> list = new ArrayList<>();
-        for (KnowledgeEntity e : repository.findByKnowledgeBaseIdOrderByNameAsc(kbId)) {
+        for (KnowledgeEntity e : entities) {
             if (!KnowledgeEntity.ACTIVE.equals(e.getStatus())) {
                 continue;
             }
-            list.add(candidate(e, attrs(e)));
+            Map<String, String> attrs = attrs(e);
+            var d = decisions.get(entityKey(e.getName(), location(attrs)));
+            list.add(candidate(e, attrs, d == null ? Set.of() : splitTags(d.getTags()),
+                    d == null ? Set.of() : splitTags(d.getExcludedTags()), templates.getOrDefault(e.getId(), Map.of())));
         }
         cache.put(kbId, new CacheEntry(version, list));
         return list;
     }
 
     static EntityQuery.Candidate candidate(KnowledgeEntity e, Map<String, String> attrs) {
-        StringBuilder primary = new StringBuilder(e.getName()).append(' ');
-        if (e.getCategory() != null) {
-            primary.append(e.getCategory()).append(' ');
-        }
-        for (String k : PRIMARY_KEYS) {
-            if (attrs.containsKey(k)) {
-                primary.append(attrs.get(k)).append(' ');
+        return candidate(e, attrs, Set.of(), Set.of(), Map.of());
+    }
+
+    static EntityQuery.Candidate candidate(KnowledgeEntity e, Map<String, String> attrs, Set<String> tags, Set<String> excluded,
+                                           Map<String, Integer> templateFields) {
+        return new EntityQuery.Candidate(e.getId(), e.getKnowledgeBaseId(), e.getName(), location(attrs), e.getCategory(),
+                attrs, tags, excluded, templateFields);
+    }
+
+    /** 不算「照抄」的字段：位置、分类、时间这些天然会重复 */
+    static final Set<String> NATURAL_REPEAT = Set.of("位置", "楼层", "区域", "铺位号", "分类", "类别", "类型", "所属分类",
+            "经营品类", "品类", "业态", "营业时间", "时间", "电话", "联系电话");
+    static final int TEMPLATE_MIN_COUNT = 5;
+    static final int TEMPLATE_MIN_LENGTH = 8;
+
+    /**
+     * 识别批量照抄的字段：同一知识库里，一个长文本字段（主营范围、特色等）的值一字不差出现在至少 5 个条目里。
+     * 只是降权提示，不删除、不停用。返回 条目 ID → (字段名 → 出现次数)。
+     */
+    static Map<String, Map<String, Integer>> templateFields(List<KnowledgeEntity> entities) {
+        Map<String, Integer> counts = new HashMap<>();
+        Map<String, Map<String, String>> attrsById = new HashMap<>();
+        ObjectMapper m = new ObjectMapper();
+        for (KnowledgeEntity e : entities) {
+            Map<String, String> attrs;
+            try {
+                attrs = e.getAttributes() == null ? Map.of()
+                        : m.readValue(e.getAttributes(), new TypeReference<LinkedHashMap<String, String>>() {
+                        });
+            } catch (Exception ex) {
+                attrs = Map.of();
+            }
+            attrsById.put(e.getId(), attrs);
+            for (Map.Entry<String, String> a : attrs.entrySet()) {
+                String v = a.getValue() == null ? "" : a.getValue().replaceAll("\\s", "");
+                if (!NATURAL_REPEAT.contains(a.getKey().strip()) && v.length() >= TEMPLATE_MIN_LENGTH) {
+                    counts.merge(a.getKey().strip() + "\u0001" + v, 1, Integer::sum);
+                }
             }
         }
-        StringBuilder full = new StringBuilder(primary);
-        attrs.values().forEach(v -> full.append(v).append(' '));
-        return new EntityQuery.Candidate(e.getId(), e.getKnowledgeBaseId(), e.getName(), location(attrs),
-                primary.toString().toLowerCase(Locale.ROOT), full.toString().toLowerCase(Locale.ROOT));
+        Map<String, Map<String, Integer>> out = new HashMap<>();
+        attrsById.forEach((id, attrs) -> {
+            Map<String, Integer> t = new LinkedHashMap<>();
+            for (Map.Entry<String, String> a : attrs.entrySet()) {
+                String v = a.getValue() == null ? "" : a.getValue().replaceAll("\\s", "");
+                Integer n = counts.get(a.getKey().strip() + "\u0001" + v);
+                if (n != null && n >= TEMPLATE_MIN_COUNT) {
+                    t.put(a.getKey().strip(), n);
+                }
+            }
+            if (!t.isEmpty()) {
+                out.put(id, t);
+            }
+        });
+        return out;
     }
 
     static String location(Map<String, String> attrs) {
@@ -415,7 +622,8 @@ public class KnowledgeEntityService {
 
     private long version(String kbId) {
         // 条目变化（提取、停用）都会清缓存；这里再按条数兜底
-        return repository.countByKnowledgeBaseId(kbId);
+        return repository.countByKnowledgeBaseId(kbId) * 100_000L
+                + (decisionRepository == null ? 0 : decisionRepository.findByKnowledgeBaseId(kbId).size());
     }
 
     Map<String, String> attrs(KnowledgeEntity e) {
@@ -461,6 +669,9 @@ public class KnowledgeEntityService {
     /** 删除知识库时清掉条目 */
     public void deleteByKnowledgeBase(String kbId) {
         repository.deleteByKnowledgeBaseId(kbId);
+        if (decisionRepository != null) {
+            decisionRepository.deleteByKnowledgeBaseId(kbId);
+        }
         cache.remove(kbId);
     }
 }

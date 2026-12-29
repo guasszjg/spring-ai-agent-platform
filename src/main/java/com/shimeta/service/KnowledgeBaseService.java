@@ -740,9 +740,13 @@ public class KnowledgeBaseService {
             if (entityService != null) {
                 try {
                     entityAnswer = entityService.answer(knowledgeBaseIds, query);
-                    if (entityAnswer != null && entityAnswer.block() != null) {
-                        // 中文约一个字一个 token
-                        entityTokens = entityAnswer.block().length() + 20;
+                    if (entityAnswer != null && entityAnswer.result() != null) {
+                        // 名单最多占这次知识库预算的三分之二，放不下时整条去掉（不截断半个店名）；中文约一个字一个 token
+                        entityAnswer = entityAnswer.withBlock(com.shimeta.service.entity.EntityQuery.block(
+                                entityAnswer.result(), Math.max(0, contextBudget * 2 / 3)));
+                        if (entityAnswer.block() != null) {
+                            entityTokens = entityAnswer.block().length() + 20;
+                        }
                     }
                 } catch (RuntimeException e) {
                     log.warn("整理结构化名单失败: {}", e.getMessage());
@@ -756,13 +760,19 @@ public class KnowledgeBaseService {
             // P2 阶段：Token 预算裁剪 (修复 F4 缺陷)
             ContextBudgetPruner.PruneResult mergePrune = null;
             if (budgetPruner != null) {
-                mergePrune = budgetPruner.prune(allChunks, Math.max(200, contextBudget - entityTokens));
-                allChunks = mergePrune.prunedChunks();
+                // 名单占掉的预算从正文里扣；扣完不剩时不放正文（不能回退到默认的大预算）
+                int chunkBudget = contextBudget - entityTokens;
+                if (chunkBudget > 0) {
+                    mergePrune = budgetPruner.prune(allChunks, chunkBudget);
+                    allChunks = mergePrune.prunedChunks();
+                } else {
+                    allChunks = new ArrayList<>();
+                }
             }
             int figureDropped = 0;
             String figureDropReason = null;
             if (!figureChunks.isEmpty()) {
-                int used = allChunks.stream().mapToInt(c -> c.tokenCount() != null ? c.tokenCount() : 0).sum();
+                int used = entityTokens + allChunks.stream().mapToInt(c -> c.tokenCount() != null ? c.tokenCount() : 0).sum();
                 int allowed = contextBudget < MIN_BUDGET_FOR_FIGURE_CHUNKS ? 0 : MAX_FIGURE_CHUNKS;
                 List<RetrievedChunk> kept = new ArrayList<>(allChunks);
                 int added = 0;
@@ -866,8 +876,14 @@ public class KnowledgeBaseService {
                     Map<String, Object> list = new LinkedHashMap<>();
                     list.put("intent", entityAnswer.result().intent() == com.shimeta.service.entity.EntityQuery.Intent.COUNT ? "数量" : "列举");
                     list.put("terms", entityAnswer.result().terms());
-                    list.put("count", entityAnswer.result().matches().size());
+                    list.put("count", entityAnswer.result().all().size());
+                    list.put("confirmed", entityAnswer.result().confirmed().size());
+                    list.put("possible", entityAnswer.result().possible().size());
+                    list.put("excluded", entityAnswer.result().excluded().size());
+                    list.put("shown", entityAnswer.listedNames().size());
+                    list.put("complete", entityAnswer.listedNames().size() >= entityAnswer.result().all().size());
                     list.put("names", entityAnswer.listedNames().stream().limit(20).toList());
+                    list.put("tokens", entityTokens);
                     list.put("secondary", entityAnswer.result().secondary());
                     kbEndDetail.put("entityList", list);
                 }

@@ -23,6 +23,16 @@
 | 3 检索策略 | 默认 5:5 时自动权重（名称 / 型号 3:7，操作方法 6:4，手动调过不动）；第一次一条都没留下时用少见又在资料中出现的词二次检索，问的东西资料里没有时不硬找 | `SpringAiKnowledgeBaseProvider.weightMode`、`Bm25KeywordIndex.coreTerms/searchAll` |
 | 4 答案核对与诊断 | 回答后核对：名单外的条目、漏掉的、列表里资料中没有的名称，写进调用链「答案核对」（只提示不改回答）；调用链显示分词、长词拆分、融合权重、二次检索 | `EntityQuery.check`、`AiChatService.checkAgainstEntities`、`searchDetail` |
 
+## 2.3.3 结构化知识优化（按《结构化知识优化任务书》A、B、C 三批）
+
+| 批次 | 内容 | 实现 |
+| --- | --- | --- |
+| A 名单准确 | 楼层、区域按位置字段精确比对（L1 不带出 L10）；同义词只留等价词（去掉小吃、美食→餐饮）；短词只去店、馆、厅等后缀；单字和后一个词合并（烧+肉店）；名称加位置去重；证据分「可以确认」（人工、名称、单一分类）和「还不能确认」（合并分类、相同描述、其他文字），问数量只报可以确认的；名单按预算（上下文 2/3）放整条名称，资料片段预算扣减；核对只看本次列出的名称 | `EntityQuery.match/evidence/block(r,maxChars)`，`KnowledgeBaseService` |
+| B 人工确认 | 多家一字不差共用的介绍（≥8 字、≥5 家）标「相同描述」，只降可信度；勾选条目「确认是 / 确认不是 / 撤销」某标签，按名称+位置保存，重新提取不丢，记操作人 | V88 `knowledge_entity_decisions`；`KnowledgeEntityService.decide/templateFields`；`POST /api/knowledge-bases/{id}/entities/decide` |
+| C 回答方式 | 智能体「名单回答」：模型整理（默认）/ 自动 / 平台直接回答；平台回答每页 10 条，「第N页」翻页；FAQ 直答优先，提示词覆盖时交给模型；调试页草稿、发布生效 | V88 `agents.entity_answer_mode`；`AiChatService.tryEntityDirectAnswer`、`EntityQuery.direct` |
+
+暂缓：严格模式（发送前校验流式回答，D 批）、模型辅助分类、准确率 / 召回率指标（需要标注集）。
+
 ## 验证
 
 - 单元测试：解析（含 PDF 换行拆词）、枚举（火锅 / 咖啡 / 楼层 / 数量 / 不触发）、核对、自动权重、二次检索核心词。

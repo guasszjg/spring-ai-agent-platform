@@ -64,6 +64,9 @@ public class Agent {
     /** 按需看图每天最多几次（超过后只用文字回答），默认 200 */
     @Column(name = "vision_daily_limit")
     private Integer visionDailyLimit;
+    /** 「有哪些 / 多少家」的回答方式（V88）：MODEL 模型整理（为空同此）、AUTO 自动、DIRECT 平台直接回答 */
+    @Column(name = "entity_answer_mode", length = 16)
+    private String entityAnswerMode;
     /** FAQ 优先直答：问题与知识库 FAQ 匹配得足够准时直接返回 FAQ 标准答案，不调用模型；默认关闭，null 表示更新请求未修改 */
     @Column(name = "faq_direct_answer")
     private Boolean faqDirectAnswer;
@@ -333,6 +336,18 @@ public class Agent {
     public Boolean getVisionAnswer() { return visionAnswer; }
     public void setVisionAnswer(Boolean visionAnswer) { this.visionAnswer = visionAnswer; }
     public Integer getVisionDailyLimit() { return visionDailyLimit; }
+    public String getEntityAnswerMode() { return entityAnswerMode; }
+    public void setEntityAnswerMode(String entityAnswerMode) { this.entityAnswerMode = entityAnswerMode; }
+
+    public static final String ENTITY_MODEL = "MODEL";
+    public static final String ENTITY_AUTO = "AUTO";
+    public static final String ENTITY_DIRECT = "DIRECT";
+
+    /** 回答方式写法统一；不认识的、空的都按 MODEL（老智能体保持原行为） */
+    public static String normalizeEntityAnswerMode(String raw) {
+        String m = raw == null ? "" : raw.strip().toUpperCase(java.util.Locale.ROOT);
+        return ENTITY_AUTO.equals(m) || ENTITY_DIRECT.equals(m) ? m : ENTITY_MODEL;
+    }
     public void setVisionDailyLimit(Integer visionDailyLimit) { this.visionDailyLimit = visionDailyLimit; }
 
     public boolean isApiPromptOverrideEnabled() {

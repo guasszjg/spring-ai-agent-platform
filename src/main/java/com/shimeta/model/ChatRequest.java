@@ -231,6 +231,17 @@ public class ChatRequest {
     private List<PromptVariable> promptVariablesDraft;
     private Integer memoryTurnsDraft;
     private Boolean memoryCompressionDraft;
+    /** 「有哪些 / 多少家」回答方式草稿（MODEL / AUTO / DIRECT），为空用智能体已发布的 */
+    private String entityAnswerModeDraft;
+
+    public String getEntityAnswerModeDraft() {
+        return entityAnswerModeDraft;
+    }
+
+    public void setEntityAnswerModeDraft(String entityAnswerModeDraft) {
+        this.entityAnswerModeDraft = entityAnswerModeDraft;
+    }
+
     /** 按需看图（M3）草稿：开关和每天最多看图次数 */
     private Boolean visionAnswerDraft;
     private Integer visionDailyLimitDraft;

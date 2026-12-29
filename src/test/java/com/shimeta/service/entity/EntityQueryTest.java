@@ -75,12 +75,22 @@ class EntityQueryTest {
         assertThat(r.terms()).containsExactly("火锅");
         assertThat(r.matches()).extracting(EntityQuery.Candidate::name)
                 .containsExactlyInAnyOrder("挽肉七米", "新京熹·北京涮肉火锅", "三出山·跷脚牛肉火锅");
-        // 资料把火锅和烤肉合在「火锅/烤肉店」一个分类里：名称带「火锅」的单独列，其余说明是按分类归的
+        // 资料把火锅和烤肉合在「火锅/烤肉店」一个分类里：名称带「火锅」的可以确认，只有合并分类的不能确认
+        assertThat(r.confirmed()).extracting(EntityQuery.Hit::name)
+                .containsExactlyInAnyOrder("新京熹·北京涮肉火锅", "三出山·跷脚牛肉火锅");
+        assertThat(r.possible()).extracting(EntityQuery.Hit::name).containsExactly("挽肉七米");
+        assertThat(r.possible().get(0).level()).isEqualTo(EntityQuery.Level.POSSIBLE_MERGED);
         String block = EntityQuery.block(r);
-        assertThat(block).contains("共 3 家", "火锅店：", "三出山·跷脚牛肉火锅（C区L3 CL306）",
-                "其他火锅/烤肉类的店：挽肉七米", "另外还有1家火锅/烤肉类的店", "不要说「名单」");
-        // 给模型的话里不再有生硬的说法，免得小模型照着念
+        assertThat(block).contains("可以确认的火锅店 2 家", "三出山·跷脚牛肉火锅（C区L3 CL306）",
+                "还不能确认的 1 家（资料里只写了「火锅/烤肉店」，没有细分）", "不要说成一共有 3 家火锅店", "也不要说只有 2 家");
         assertThat(block).doesNotContain("名称里明确带", "资料里分类为");
+        // 平台直答：确认的先说，不能确认的单独说
+        String direct = EntityQuery.direct(r).text();
+        assertThat(direct).startsWith("可以确认的火锅店有：").contains("另外还有 1 家", "不确定是不是火锅店");
+        // 问数量：不把可能相关的算进确定数
+        EntityQuery.Result count = EntityQuery.match("商场有多少家火锅店", candidates());
+        assertThat(EntityQuery.direct(count).text()).contains("可以确认的火锅店有 2 家", "暂时无法确认火锅店一共有几家")
+                .doesNotContain("一共有 3 家");
     }
 
     @Test
@@ -97,7 +107,7 @@ class EntityQueryTest {
         EntityQuery.Result r = EntityQuery.match("C区3楼有几家火锅", candidates());
         assertThat(r.intent()).isEqualTo(EntityQuery.Intent.COUNT);
         assertThat(r.matches()).hasSize(2);
-        assertThat(EntityQuery.block(r)).contains("共 2 家", "一共");
+        assertThat(EntityQuery.block(r)).contains("共 2 家", "先说一共 2 家");
         assertThat(EntityQuery.terms("负一楼有哪些店")).contains("b1");
         // 「餐厅」按分类「餐饮」筛，不只是名字带「餐厅」的
         assertThat(EntityQuery.match("C区3楼有哪些餐厅", candidates()).matches()).extracting(EntityQuery.Candidate::name)

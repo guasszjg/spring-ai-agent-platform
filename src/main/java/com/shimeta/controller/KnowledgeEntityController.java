@@ -36,6 +36,16 @@ public class KnowledgeEntityController {
     public record PreviewRequest(String query) {
     }
 
+    /** 人工确认 / 排除 / 撤销标签：{"ids": [...], "tag": "火锅", "action": "CONFIRM|EXCLUDE|CLEAR"} */
+    public record DecideRequest(List<String> ids, String tag, String action) {
+    }
+
+    @PostMapping("/api/knowledge-bases/{id}/entities/decide")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> decide(@PathVariable String id, @RequestBody DecideRequest body) {
+        return wrap(() -> service.decide(id, body == null ? null : body.ids(), body == null ? null : body.tag(),
+                body == null ? null : body.action(), CurrentActor.get()), null);
+    }
+
     @PostMapping("/api/knowledge-bases/{id}/entities/preview")
     public ResponseEntity<ApiResponse<Map<String, Object>>> preview(@PathVariable String id, @RequestBody PreviewRequest body) {
         return wrap(() -> service.preview(id, body == null ? "" : body.query(), CurrentActor.get()), null);
@@ -45,9 +55,10 @@ public class KnowledgeEntityController {
     public ResponseEntity<ApiResponse<Map<String, Object>>> list(@PathVariable String id,
                                                                  @RequestParam(required = false) String keyword,
                                                                  @RequestParam(required = false) String status,
+                                                                 @RequestParam(required = false) String quality,
                                                                  @RequestParam(defaultValue = "1") int page,
                                                                  @RequestParam(defaultValue = "20") int size) {
-        return wrap(() -> service.list(id, keyword, status, page, size, CurrentActor.get()), null);
+        return wrap(() -> service.list(id, keyword, status, quality, page, size, CurrentActor.get()), null);
     }
 
     @PostMapping("/api/knowledge-bases/{id}/entities/status")

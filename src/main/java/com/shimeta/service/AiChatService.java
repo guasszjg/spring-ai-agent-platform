@@ -384,6 +384,11 @@ public class AiChatService {
         if (direct != null) {
             return direct;
         }
+        // 「有哪些 / 多少家」：按智能体的回答方式，可判定的由平台按结构化条目直接回答，不调用模型
+        direct = tryEntityDirectAnswer(agent, request, knowledgeBaseIds, sink, startTime, traceCtx, prepareStepId);
+        if (direct != null) {
+            return direct;
+        }
 
         String userMessage = request.getMessage();
         String reply;
@@ -688,6 +693,75 @@ public class AiChatService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setFaqDirectAnswerService(FaqDirectAnswerService faqDirectAnswerService) {
         this.faqDirectAnswerService = faqDirectAnswerService;
+    }
+
+    /** 平台按结构化条目直接回答的模型名 */
+    public static final String ENTITY_DIRECT_MODEL = "entity-direct";
+
+    private com.shimeta.service.entity.KnowledgeEntityService entityService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setEntityService(@org.springframework.context.annotation.Lazy com.shimeta.service.entity.KnowledgeEntityService entityService) {
+        this.entityService = entityService;
+    }
+
+    /**
+     * 回答方式：DIRECT 只要筛出了条目就由平台回答；AUTO 问数量、问精确名单时平台回答，问推荐、比较或只在介绍里找到时交给模型；
+     * MODEL（默认，老智能体）一律交给模型（名单放进提示词）。传了提示词覆盖时也交给模型。
+     */
+    static boolean shouldAnswerDirectly(String mode, com.shimeta.service.entity.EntityQuery.Result r, String query) {
+        if (r == null || r.all().isEmpty()) {
+            return false;
+        }
+        if (Agent.ENTITY_DIRECT.equals(mode)) {
+            return true;
+        }
+        if (!Agent.ENTITY_AUTO.equals(mode)) {
+            return false;
+        }
+        if (com.shimeta.service.entity.EntityQuery.looksLikeRecommendation(query)) {
+            return false;
+        }
+        return r.intent() == com.shimeta.service.entity.EntityQuery.Intent.COUNT || !r.secondary();
+    }
+
+    private ChatResponse tryEntityDirectAnswer(Agent agent, ChatRequest request, List<String> knowledgeBaseIds,
+                                               StreamSink sink, long startTime, ChatTraceContext traceCtx, String prepareStepId) {
+        String mode = Agent.normalizeEntityAnswerMode(request.getEntityAnswerModeDraft() != null
+                ? request.getEntityAnswerModeDraft() : agent.getEntityAnswerMode());
+        if (entityService == null || Agent.ENTITY_MODEL.equals(mode) || knowledgeBaseIds == null || knowledgeBaseIds.isEmpty()
+                || request.getMessage() == null || request.getMessage().isBlank() || request.isPromptOverridden()) {
+            return null;
+        }
+        com.shimeta.service.entity.KnowledgeEntityService.Answer answer;
+        try {
+            answer = entityService.answer(knowledgeBaseIds, request.getMessage());
+        } catch (RuntimeException e) {
+            log.warn("结构化名单出错，改走正常流程: {}", e.getMessage());
+            return null;
+        }
+        var r = answer == null ? null : answer.result();
+        if (!shouldAnswerDirectly(mode, r, request.getMessage())) {
+            return null;
+        }
+        var d = com.shimeta.service.entity.EntityQuery.direct(r);
+        if (traceCtx != null) {
+            java.util.Map<String, Object> detail = new java.util.LinkedHashMap<>(
+                    com.shimeta.service.entity.KnowledgeEntityService.describe(r));
+            detail.put("mode", mode);
+            detail.put("page", d.page() + " / " + d.pages());
+            detail.put("shown", d.shownNames().size());
+            detail.put("modelCalls", 0);
+            traceCtx.recordInstantStep("ENTITY_DIRECT", "平台直接回答", "ok",
+                    String.format("可以确认 %d 家 · 还不能确认 %d 家 · 不调用模型", r.confirmed().size(), r.possible().size()), detail);
+            if (prepareStepId != null) {
+                traceCtx.finishStep(prepareStepId, "按结构化条目直接回答，不调用模型", java.util.Map.of());
+            }
+        }
+        ChatResponse response = directResponse(agent, request, d.text(), List.of(), List.of(), ENTITY_DIRECT_MODEL, sink,
+                startTime, traceCtx);
+        response.setSource("ENTITY");
+        return response;
     }
 
     /** FAQ 直答没命中、设置了固定回答时的模型名 */
