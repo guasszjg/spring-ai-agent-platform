@@ -29,6 +29,15 @@ public class OpenWorkflowController {
         return service.send(id, request, http);
     }
 
+    public record FeedbackRequest(String rating, String comment, String user) {
+    }
+
+    @PostMapping("/messages/{messageId}/feedback")
+    public Object feedback(@PathVariable String id, @PathVariable String messageId,
+                           @RequestBody FeedbackRequest request) {
+        return service.feedback(id, messageId, request.rating(), request.comment(), request.user());
+    }
+
     @GetMapping
     public Object info(@PathVariable String id) {
         return service.info(id);

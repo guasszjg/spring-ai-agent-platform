@@ -8,6 +8,8 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Optional;
 
 public interface WorkflowRunRepository extends JpaRepository<WorkflowRun, String>, JpaSpecificationExecutor<WorkflowRun> {
 
@@ -15,4 +17,9 @@ public interface WorkflowRunRepository extends JpaRepository<WorkflowRun, String
     @Modifying
     @Query("delete from WorkflowRun r where r.startedAt < :before")
     int deleteBefore(@Param("before") LocalDateTime before);
+
+    Optional<WorkflowRun> findFirstByWorkflowIdAndMessageId(String workflowId, String messageId);
+
+    List<WorkflowRun> findTop200ByWorkflowIdAndChannelNotAndStartedAtAfterOrderByStartedAtDesc(
+            String workflowId, String channel, LocalDateTime after);
 }

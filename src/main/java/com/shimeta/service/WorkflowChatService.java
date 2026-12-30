@@ -245,7 +245,7 @@ public class WorkflowChatService {
         } finally {
             runLog.record(new com.shimeta.workflow.WorkflowRunService.Entry(workflowId, versionNo, channel,
                     request.getNewConversationId(), request.getAccount(), request.getMessage(), result, failure,
-                    sink != null && sink.cancelled(), System.currentTimeMillis() - began, startedAt));
+                    sink != null && sink.cancelled(), System.currentTimeMillis() - began, startedAt, request.getMessageId()));
         }
     }
 

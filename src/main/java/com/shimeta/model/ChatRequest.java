@@ -344,4 +344,14 @@ public class ChatRequest {
     public void setTraceEnabled(Boolean traceEnabled) {
         this.traceEnabled = traceEnabled;
     }
+    /** 开放接口本轮的 message_id，写进工作流运行记录 */
+    private String messageId;
+
+    public String getMessageId() {
+        return messageId;
+    }
+
+    public void setMessageId(String messageId) {
+        this.messageId = messageId;
+    }
 }

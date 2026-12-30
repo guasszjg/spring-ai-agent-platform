@@ -49,8 +49,15 @@ public class HandoffNotifier {
             return;
         }
         String who = account == null ? "" : account.length() > 24 ? account.substring(0, 24) + "…" : account;
-        String text = "【转人工】" + workflowName + "\n来源：" + channel + " " + who + "\n问题："
-                + WorkflowRunService.summary(question);
+        sendText(url, "【转人工】" + workflowName + "\n来源：" + channel + " " + who + "\n问题："
+                + WorkflowRunService.summary(question));
+    }
+
+    /** 往群机器人发一段文字，异步，失败只记日志 */
+    public void sendText(String url, String text) {
+        if (!allowed(url)) {
+            return;
+        }
         try {
             HttpRequest request = HttpRequest.newBuilder(URI.create(url.strip()))
                     .timeout(Duration.ofSeconds(10))
@@ -59,11 +66,11 @@ public class HandoffNotifier {
                             StandardCharsets.UTF_8))
                     .build();
             http.sendAsync(request, HttpResponse.BodyHandlers.discarding()).exceptionally(e -> {
-                log.warn("转人工通知发送失败: {}", e.getMessage());
+                log.warn("群机器人通知发送失败: {}", e.getMessage());
                 return null;
             });
         } catch (Exception e) {
-            log.warn("转人工通知发送失败: {}", e.getMessage());
+            log.warn("群机器人通知发送失败: {}", e.getMessage());
         }
     }
 }

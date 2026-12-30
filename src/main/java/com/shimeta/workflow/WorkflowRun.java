@@ -53,6 +53,15 @@ public class WorkflowRun {
     private int completionTokens;
     @Column(name = "started_at", nullable = false)
     private LocalDateTime startedAt;
+    /** 开放接口返回的 message_id，点赞点踩靠它找到这一轮 */
+    @Column(name = "message_id", length = 40)
+    private String messageId;
+    @Column(length = 4)
+    private String feedback;
+    @Column(name = "feedback_note", length = 500)
+    private String feedbackNote;
+    @Column(name = "feedback_at")
+    private LocalDateTime feedbackAt;
 
     public WorkflowRun() {
     }
@@ -76,6 +85,18 @@ public class WorkflowRun {
         this.promptTokens = promptTokens;
         this.completionTokens = completionTokens;
         this.startedAt = startedAt;
+    }
+
+    public String getMessageId() { return messageId; }
+    public void setMessageId(String messageId) { this.messageId = messageId; }
+    public String getFeedback() { return feedback; }
+    public String getFeedbackNote() { return feedbackNote; }
+
+    /** rating 为空表示撤销 */
+    public void rate(String rating, String note) {
+        this.feedback = rating;
+        this.feedbackNote = rating == null ? null : note;
+        this.feedbackAt = rating == null ? null : LocalDateTime.now();
     }
 
     public String getId() { return id; }

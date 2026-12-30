@@ -42,15 +42,26 @@ public class WorkflowRunService {
     /** 一条待写的记录 */
     public record Entry(String workflowId, Integer versionNo, String channel, String conversationId, String account,
                         String message, WorkflowExecutor.Result result, String failure, boolean stopped,
-                        long durationMs, LocalDateTime startedAt) {
+                        long durationMs, LocalDateTime startedAt, String messageId) {
+        public Entry(String workflowId, Integer versionNo, String channel, String conversationId, String account,
+                     String message, WorkflowExecutor.Result result, String failure, boolean stopped,
+                     long durationMs, LocalDateTime startedAt) {
+            this(workflowId, versionNo, channel, conversationId, account, message, result, failure, stopped,
+                    durationMs, startedAt, null);
+        }
     }
 
     public record Filter(String status, String channel, Integer version, String node, String keyword,
-                         LocalDate from, LocalDate to) {
+                         LocalDate from, LocalDate to, String feedback) {
+        public Filter(String status, String channel, Integer version, String node, String keyword,
+                      LocalDate from, LocalDate to) {
+            this(status, channel, version, node, keyword, from, to, null);
+        }
     }
 
     public record Row(String id, Integer version, String channel, String account, String status, String message,
-                      String reply, long durationMs, int tokens, LocalDateTime startedAt) {
+                      String reply, long durationMs, int tokens, LocalDateTime startedAt, String feedback,
+                      String feedbackNote) {
     }
 
     public record Detail(Row row, String conversationId, String error, List<WorkflowExecutor.Step> steps) {
@@ -62,8 +73,25 @@ public class WorkflowRunService {
     public record Exit(String nodeId, String type, String port, long count) {
     }
 
+    public record Group(String key, long total, long failed, long avgMs) {
+    }
+
+    /** bad：出错或被点踩的次数 */
+    public record Question(String message, long total, long bad) {
+    }
+
     public record Stats(long total, double successRate, long avgMs, long p95Ms, long promptTokens,
-                        long completionTokens, List<Day> days, List<Exit> exits) {
+                        long completionTokens, List<Day> days, List<Exit> exits, long up, long down,
+                        List<Group> channels, List<Group> versions, List<Question> questions, List<Row> complaints) {
+    }
+
+    public record NodeStat(String nodeId, long count, long errors, long avgMs) {
+    }
+
+    public record EdgeStat(String source, String port, String target, long count) {
+    }
+
+    public record NodeStats(long total, List<NodeStat> nodes, List<EdgeStat> edges) {
     }
 
     private final WorkflowRunRepository runs;
@@ -117,12 +145,25 @@ public class WorkflowRunService {
         } catch (JsonProcessingException ex) {
             text = "[]";
         }
-        return new WorkflowRun("run-" + UUID.randomUUID().toString().replace("-", "").substring(0, 20),
+        WorkflowRun run = new WorkflowRun("run-" + UUID.randomUUID().toString().replace("-", "").substring(0, 20),
                 e.workflowId(), e.versionNo(), cut(e.channel() == null ? "api" : e.channel(), 16),
                 cut(e.conversationId(), 100), cut(e.account(), 100), status, summary(e.failure()),
                 summary(e.message()), summary(result == null ? null : result.reply()), path.toString(), text,
                 e.durationMs(), result == null ? 0 : result.promptTokens(),
                 result == null ? 0 : result.completionTokens(), e.startedAt());
+        run.setMessageId(cut(e.messageId(), 40));
+        return run;
+    }
+
+    /** 点赞点踩。account 必须和这一轮的一致，别人的回答不能评 */
+    public boolean feedback(String workflowId, String messageId, String account, String rating, String note) {
+        WorkflowRun run = runs.findFirstByWorkflowIdAndMessageId(workflowId, messageId).orElse(null);
+        if (run == null || !java.util.Objects.equals(run.getAccount(), cut(account, 100))) {
+            return false;
+        }
+        run.rate(rating, summary(note));
+        runs.save(run);
+        return true;
     }
 
     /** 先脱敏再截断，避免截断后号码匹配不上 */
@@ -197,7 +238,80 @@ public class WorkflowRunService {
                 n == 0 ? 0 : durations.get((int) Math.ceil(n * 0.95) - 1), prompt, completion,
                 byDay.entrySet().stream().map(e -> new Day(e.getKey(), e.getValue()[0], e.getValue()[1])).toList(),
                 exits.values().stream().sorted((a, b) -> a.nodeId().equals(b.nodeId())
-                        ? Long.compare(b.count(), a.count()) : a.nodeId().compareTo(b.nodeId())).toList());
+                        ? Long.compare(b.count(), a.count()) : a.nodeId().compareTo(b.nodeId())).toList(),
+                rows.stream().filter(r -> "up".equals(r.getFeedback())).count(),
+                rows.stream().filter(r -> "down".equals(r.getFeedback())).count(),
+                groups(rows, WorkflowRun::getChannel),
+                groups(rows, r -> r.getVersionNo() == null ? "-" : String.valueOf(r.getVersionNo())),
+                questions(rows),
+                rows.stream().filter(r -> "down".equals(r.getFeedback())).limit(10).map(WorkflowRunService::row).toList());
+    }
+
+    private static boolean failed(WorkflowRun r) {
+        return WorkflowRun.ERROR.equals(r.getStatus()) || WorkflowRun.FAILED.equals(r.getStatus());
+    }
+
+    private static List<Group> groups(List<WorkflowRun> rows, java.util.function.Function<WorkflowRun, String> key) {
+        Map<String, long[]> sums = new LinkedHashMap<>();
+        for (WorkflowRun r : rows) {
+            long[] s = sums.computeIfAbsent(key.apply(r), k -> new long[3]);
+            s[0]++;
+            s[1] += failed(r) ? 1 : 0;
+            s[2] += r.getDurationMs();
+        }
+        return sums.entrySet().stream()
+                .map(e -> new Group(e.getKey(), e.getValue()[0], e.getValue()[1], e.getValue()[2] / e.getValue()[0]))
+                .sorted((a, b) -> Long.compare(b.total(), a.total())).toList();
+    }
+
+    /** 问得最多的 10 句（去掉空格和句末标点后算同一句） */
+    private static List<Question> questions(List<WorkflowRun> rows) {
+        Map<String, long[]> sums = new LinkedHashMap<>();
+        Map<String, String> text = new LinkedHashMap<>();
+        for (WorkflowRun r : rows) {
+            if (r.getMessage() == null || r.getMessage().isBlank()) {
+                continue;
+            }
+            String key = r.getMessage().toLowerCase().replaceAll("[\\s?？。.!！~～]+", "");
+            text.putIfAbsent(key, r.getMessage());
+            long[] s = sums.computeIfAbsent(key, k -> new long[2]);
+            s[0]++;
+            s[1] += failed(r) || "down".equals(r.getFeedback()) ? 1 : 0;
+        }
+        return sums.entrySet().stream()
+                .sorted((a, b) -> Long.compare(b.getValue()[0], a.getValue()[0])).limit(10)
+                .map(e -> new Question(text.get(e.getKey()), e.getValue()[0], e.getValue()[1])).toList();
+    }
+
+    /** 画布热力图：每个节点的次数、出错、平均耗时，和每条连线走了多少次 */
+    public NodeStats nodeStats(String workflowId, int days, Integer version) {
+        int span = Math.max(1, Math.min(keepDays, days));
+        LocalDate today = LocalDate.now();
+        Specification<WorkflowRun> spec = where(workflowId,
+                new Filter(null, null, version, null, null, today.minusDays(span - 1L), today))
+                .and((root, query, cb) -> cb.notEqual(root.get("channel"), "debug"));
+        List<WorkflowRun> rows = runs.findAll(spec,
+                PageRequest.of(0, STATS_LIMIT, Sort.by(Sort.Direction.DESC, "startedAt"))).getContent();
+        Map<String, long[]> nodes = new LinkedHashMap<>();
+        Map<List<String>, Long> edges = new LinkedHashMap<>();
+        for (WorkflowRun run : rows) {
+            List<WorkflowExecutor.Step> steps = steps(run);
+            for (int i = 0; i < steps.size(); i++) {
+                var step = steps.get(i);
+                long[] s = nodes.computeIfAbsent(step.nodeId(), k -> new long[3]);
+                s[0]++;
+                s[1] += "error".equals(step.port()) ? 1 : 0;
+                s[2] += step.ms();
+                if (i + 1 < steps.size() && step.port() != null) {
+                    edges.merge(List.of(step.nodeId(), step.port(), steps.get(i + 1).nodeId()), 1L, Long::sum);
+                }
+            }
+        }
+        return new NodeStats(rows.size(),
+                nodes.entrySet().stream().map(e -> new NodeStat(e.getKey(), e.getValue()[0], e.getValue()[1],
+                        e.getValue()[2] / e.getValue()[0])).toList(),
+                edges.entrySet().stream().map(e -> new EdgeStat(e.getKey().get(0), e.getKey().get(1),
+                        e.getKey().get(2), e.getValue())).toList());
     }
 
     @Scheduled(cron = "0 30 3 * * *")
@@ -214,6 +328,9 @@ public class WorkflowRunService {
             all.add(cb.equal(root.get("workflowId"), workflowId));
             if (f.status() != null && !f.status().isBlank()) {
                 all.add(cb.equal(root.get("status"), f.status()));
+            }
+            if (f.feedback() != null && !f.feedback().isBlank()) {
+                all.add(cb.equal(root.get("feedback"), f.feedback()));
             }
             if (f.channel() != null && !f.channel().isBlank()) {
                 all.add(cb.equal(root.get("channel"), f.channel()));
@@ -245,10 +362,15 @@ public class WorkflowRunService {
 
     private static Row row(WorkflowRun r) {
         return new Row(r.getId(), r.getVersionNo(), r.getChannel(), r.getAccount(), r.getStatus(), r.getMessage(),
-                r.getReply(), r.getDurationMs(), r.getPromptTokens() + r.getCompletionTokens(), r.getStartedAt());
+                r.getReply(), r.getDurationMs(), r.getPromptTokens() + r.getCompletionTokens(), r.getStartedAt(),
+                r.getFeedback(), r.getFeedbackNote());
     }
 
     private List<WorkflowExecutor.Step> steps(WorkflowRun run) {
+        return steps(json, run);
+    }
+
+    static List<WorkflowExecutor.Step> steps(ObjectMapper json, WorkflowRun run) {
         if (run.getSteps() == null) {
             return List.of();
         }

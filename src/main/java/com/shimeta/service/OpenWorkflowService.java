@@ -174,6 +174,7 @@ public class OpenWorkflowService {
         chat.setWebSearchQuota(new com.shimeta.tool.WebSearchCounter(
                 terminals != null ? terminals.webSearchQuota(client) : null));
 
+        chat.setMessageId(messageId());
         String baseUrl = publicUrls.baseUrl(http);
         if (!"blocking".equalsIgnoreCase(request.responseMode())) {
             return stream(workflowId, chat, policy, baseUrl, release, onTokens);
@@ -189,7 +190,7 @@ public class OpenWorkflowService {
             onTokens.accept(run.result().promptTokens() + run.result().completionTokens());
             Map<String, Object> data = new LinkedHashMap<>();
             data.put("conversation_id", run.conversationId());
-            data.put("message_id", messageId());
+            data.put("message_id", chat.getMessageId());
             data.put("reply", reply);
             data.putAll(media(run, baseUrl, output.isBlocked()));
             if (!output.isBlocked() && !run.result().options().isEmpty()) {
@@ -249,7 +250,7 @@ public class OpenWorkflowService {
     }
 
     private static String messageId() {
-        return "msg-" + UUID.randomUUID().toString().substring(0, 8);
+        return "msg-" + UUID.randomUUID().toString().replace("-", "").substring(0, 20);
     }
 
     private Object stream(String workflowId, ChatRequest chat, GuardrailPolicy policy, String baseUrl, Runnable release,
@@ -257,7 +258,7 @@ public class OpenWorkflowService {
         SseEmitter emitter = new SseEmitter(180_000L);
         OpenApiContext ctx = OpenApiContext.get();
         Stream writer = new Stream(emitter, contentGuard.createStreamingGuard(policy), workflowId,
-                chat.getNewConversationId(), messageId());
+                chat.getNewConversationId(), chat.getMessageId());
         emitter.onCompletion(() -> writer.closed = true);
         emitter.onTimeout(() -> writer.closed = true);
         emitter.onError(e -> writer.closed = true);
@@ -383,6 +384,34 @@ public class OpenWorkflowService {
                 closed = true;
             }
         }
+    }
+
+    private com.shimeta.workflow.WorkflowRunService runLog;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setRunLog(com.shimeta.workflow.WorkflowRunService runLog) {
+        this.runLog = runLog;
+    }
+
+    /** 点赞点踩。只能评自己会话里的回答 */
+    public ResponseEntity<?> feedback(String workflowId, String messageId, String rating, String comment, String user) {
+        OpenApiContext ctx = OpenApiContext.get();
+        ResponseEntity<?> denied = check(ctx, workflowId, OpenApiScopes.WORKFLOWS_RUN);
+        if (denied != null) {
+            return denied;
+        }
+        String value = rating == null || rating.isBlank() ? null : rating.strip().toLowerCase();
+        if (value != null && !value.equals("up") && !value.equals("down")) {
+            return error(HttpStatus.BAD_REQUEST, "invalid_rating", "rating 只能是 up、down 或空");
+        }
+        String account = user == null || user.isBlank() ? "API-Caller" : user.strip();
+        if (ctx.getKey().getManagedBy() == null) {
+            account = "key:" + OpenApiKeyService.sha256(ctx.getKey().getId() + ":" + account);
+        }
+        if (runLog == null || !runLog.feedback(workflowId, messageId, account, value, comment)) {
+            return error(HttpStatus.NOT_FOUND, "message_not_found", "没有找到这条回答");
+        }
+        return ResponseEntity.ok(ApiResponse.ok("success", Map.of("message_id", messageId)));
     }
 
     public ResponseEntity<?> info(String workflowId) {

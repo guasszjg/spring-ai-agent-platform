@@ -336,10 +336,11 @@ public class WorkflowController {
             @RequestParam(required = false) String node, @RequestParam(required = false) String keyword,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(required = false) String feedback,
             @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "10") int size) {
         service.detail(CurrentActor.get(), id);
         return ApiResponse.ok(runLog.list(id,
-                new WorkflowRunService.Filter(status, channel, version, node, keyword, from, to), page, size));
+                new WorkflowRunService.Filter(status, channel, version, node, keyword, from, to, feedback), page, size));
     }
 
     @GetMapping("/workflows/{id}/runs/{runId}")
@@ -356,6 +357,32 @@ public class WorkflowController {
                                                           @RequestParam(required = false) String channel) {
         service.detail(CurrentActor.get(), id);
         return ApiResponse.ok(runLog.stats(id, days, version, channel));
+    }
+
+    /** 画布热力图 */
+    @GetMapping("/workflows/{id}/node-stats")
+    public ApiResponse<WorkflowRunService.NodeStats> nodeStats(@PathVariable String id,
+                                                               @RequestParam(defaultValue = "7") int days,
+                                                               @RequestParam(required = false) Integer version) {
+        service.detail(CurrentActor.get(), id);
+        return ApiResponse.ok(runLog.nodeStats(id, days, version));
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private WorkflowAlertService alerts;
+
+    @GetMapping("/workflows/{id}/alerts")
+    public ApiResponse<WorkflowAlertService.View> alerts(@PathVariable String id) {
+        service.detail(CurrentActor.get(), id);
+        return ApiResponse.ok(alerts.view(id));
+    }
+
+    @AuditedAction(action = "workflow.alert.save", resourceType = "WORKFLOW", riskLevel = "MEDIUM")
+    @PutMapping("/workflows/{id}/alerts")
+    public ApiResponse<WorkflowAlertService.View> saveAlerts(@PathVariable String id,
+                                                             @RequestBody WorkflowAlertService.Save request) {
+        service.detail(CurrentActor.get(), id);
+        return ApiResponse.ok(alerts.save(id, request));
     }
 
     @ExceptionHandler(WorkflowException.class)

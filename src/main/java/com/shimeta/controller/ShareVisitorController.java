@@ -98,6 +98,16 @@ public class ShareVisitorController {
                 body != null ? body.inputs() : null, request);
     }
 
+    public record FeedbackRequest(String rating, String comment) {
+    }
+
+    @PostMapping("/messages/{messageId}/feedback")
+    public Object feedback(@PathVariable String code, @PathVariable String messageId,
+                           @RequestHeader(value = TOKEN_HEADER, required = false) String token,
+                           @RequestBody FeedbackRequest body, HttpServletRequest request) {
+        return chatService.feedback(code, token, messageId, body.rating(), body.comment(), request);
+    }
+
     @ExceptionHandler(ShareAccessException.class)
     public ResponseEntity<ApiResponse<Map<String, Object>>> rejected(ShareAccessException e) {
         Map<String, Object> data = new LinkedHashMap<>();

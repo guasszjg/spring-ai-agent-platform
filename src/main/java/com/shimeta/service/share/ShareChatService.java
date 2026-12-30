@@ -100,6 +100,9 @@ public class ShareChatService {
         v.put("variables", s.agent().getPromptVariables() == null ? List.of()
                 : s.agent().getPromptVariables().stream().filter(p -> p != null && !fixed.containsKey(p.getKey())).toList());
         v.put("showRecordNotice", !Boolean.FALSE.equals(link.getShowRecordNotice()));
+        if (WorkflowShareTargets.isWorkflow(s.agent().getId())) {
+            v.put("feedback", true);
+        }
         v.put("visitorId", s.visitor().getId());
         v.put("tokenExpiresAt", s.visitor().getTokenExpiresAt());
         return v;
@@ -277,6 +280,30 @@ public class ShareChatService {
                     : openChatService.chat(request, httpRequest, response -> recordTokens(linkId, visitorId,
                             response.getTokensUsed() != null ? response.getTokensUsed() : 0));
             return sanitizeRejection(result);
+        } finally {
+            OpenApiContext.clear();
+            CurrentActor.clear();
+        }
+    }
+
+    /** 访客给工作流的回答点赞点踩 */
+    public Object feedback(String code, String token, String messageId, String rating, String comment,
+                           HttpServletRequest httpRequest) {
+        ShareAccessService.VisitorSession s = accessService.authenticate(code, token);
+        String target = s.agent().getId();
+        if (workflowService == null || !WorkflowShareTargets.isWorkflow(target)) {
+            throw new ShareAccessException(ShareAccessException.BAD_REQUEST, HttpStatus.BAD_REQUEST, "这个链接不支持评价");
+        }
+        OpenApiKey key = keyService.findUsableManaged(s.link().getApiKeyId()).orElseThrow(ShareAccessException::linkInvalid);
+        String account = account(s);
+        OpenApiContext ctx = new OpenApiContext("share-" + UUID.randomUUID().toString().substring(0, 12), key, s.owner(),
+                clientIp(httpRequest));
+        ctx.setEndUser(account);
+        OpenApiContext.set(ctx);
+        CurrentActor.set(ctx.asActor());
+        try {
+            return sanitizeRejection(workflowService.feedback(WorkflowShareTargets.workflowId(target), messageId,
+                    rating, comment, account));
         } finally {
             OpenApiContext.clear();
             CurrentActor.clear();
