@@ -1,10 +1,7 @@
 package com.shimeta.workflow;
 
-import com.shimeta.model.Agent;
 import com.shimeta.model.UserRole;
-import com.shimeta.repository.AgentRepository;
 import com.shimeta.security.CurrentActor;
-import com.shimeta.service.AgentService;
 import com.shimeta.service.OwnerNameResolver;
 import com.shimeta.service.ResourceAuthorizationService;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,9 +26,7 @@ class WorkflowServiceTest {
 
     private final Map<String, WorkflowRecord> records = new LinkedHashMap<>();
     private final Map<String, WorkflowVersion> versionRows = new LinkedHashMap<>();
-    private final Map<String, WorkflowBinding> bindingRows = new LinkedHashMap<>();
-    private final Map<String, Agent> agentRows = new LinkedHashMap<>();
-    private final List<WorkflowBindingLog> logRows = new ArrayList<>();
+    private final List<WorkflowReleaseLog> logRows = new ArrayList<>();
 
     private final CurrentActor alice = new CurrentActor("u1", "alice", UserRole.DEVELOPER);
     private final CurrentActor bob = new CurrentActor("u2", "bob", UserRole.DEVELOPER);
@@ -67,52 +62,20 @@ class WorkflowServiceTest {
         when(versions.findFirstByWorkflowIdOrderByVersionNoDesc(anyString()))
                 .thenAnswer(i -> versionsOf(i.getArgument(0)).stream().findFirst());
 
-        WorkflowBindingRepository bindings = mock(WorkflowBindingRepository.class);
-        when(bindings.save(any())).thenAnswer(i -> {
-            WorkflowBinding b = i.getArgument(0);
-            bindingRows.put(b.getAgentId(), b);
-            return b;
-        });
-        when(bindings.findById(anyString())).thenAnswer(i -> Optional.ofNullable(bindingRows.get(i.<String>getArgument(0))));
-        when(bindings.lock(anyString())).thenAnswer(i -> Optional.ofNullable(bindingRows.get(i.<String>getArgument(0))));
-        when(bindings.findByWorkflowId(anyString())).thenAnswer(i -> bindingRows.values().stream()
-                .filter(b -> b.getWorkflowId().equals(i.getArgument(0))).toList());
-
-        WorkflowBindingLogRepository logs = mock(WorkflowBindingLogRepository.class);
+        WorkflowReleaseLogRepository logs = mock(WorkflowReleaseLogRepository.class);
         when(logs.save(any())).thenAnswer(i -> {
             logRows.add(0, i.getArgument(0));
             return i.getArgument(0);
         });
-        when(logs.findTop20ByAgentIdOrderByCreatedAtDesc(anyString())).thenReturn(logRows);
+        when(logs.findTop30ByWorkflowIdOrderByCreatedAtDesc(anyString())).thenReturn(logRows);
 
-        AgentRepository agents = mock(AgentRepository.class);
-        when(agents.findById(anyString())).thenAnswer(i -> Optional.ofNullable(agentRows.get(i.<String>getArgument(0))));
-        when(agents.existsById(anyString())).thenAnswer(i -> agentRows.containsKey(i.<String>getArgument(0)));
-        when(agents.save(any())).thenAnswer(i -> i.getArgument(0));
-
-        AgentService agentService = mock(AgentService.class);
-        when(agentService.copyAgent(anyString(), any())).thenAnswer(i -> {
-            Agent copy = new Agent();
-            copy.setId("copy-" + agentRows.size());
-            copy.setName("副本");
-            copy.setOwnerId(i.<CurrentActor>getArgument(1).getUserId());
-            agentRows.put(copy.getId(), copy);
-            return copy;
-        });
         ResourceAuthorizationService authorization = mock(ResourceAuthorizationService.class);
-        when(authorization.canViewAgent(any(), any())).thenAnswer(i -> owns(i.getArgument(0), i.getArgument(1)));
-        when(authorization.canManageAgent(any(), any())).thenAnswer(i -> owns(i.getArgument(0), i.getArgument(1)));
         OwnerNameResolver names = mock(OwnerNameResolver.class);
         when(names.usernames(any())).thenReturn(Map.of());
 
-        service = new WorkflowService(workflows, versions, bindings, logs, new WorkflowValidator(), agents,
-                agentService, authorization, names, new WorkflowResources(
-                        mock(com.shimeta.repository.KnowledgeBaseRepository.class), authorization,
+        service = new WorkflowService(workflows, versions, logs, new WorkflowValidator(), names,
+                new WorkflowResources(mock(com.shimeta.repository.KnowledgeBaseRepository.class), authorization,
                         mock(com.shimeta.service.LlmGatewayService.class)));
-    }
-
-    private static boolean owns(CurrentActor actor, Agent agent) {
-        return actor.isSuperAdmin() || actor.getUserId().equals(agent.getOwnerId());
     }
 
     private List<WorkflowVersion> versionsOf(String workflowId) {
@@ -154,43 +117,34 @@ class WorkflowServiceTest {
     }
 
     @Test
-    void publishBindRollbackAndArchive() {
+    void publishGoOnlineSwitchRollbackAndOffline() {
         WorkflowService.Detail flow = service.create(alice, "问答", null, "DEMO");
         WorkflowService.VersionInfo v1 = service.publish(alice, flow.id(), 1L, "首版");
         assertThat(service.publish(alice, flow.id(), 1L, null).id()).isEqualTo(v1.id());
+        assertThat(flow.releaseState()).isEqualTo("DRAFT");
 
-        WorkflowService.BindingInfo bound = service.createWorkflowAgent(alice, flow.id(), "source", v1.id(), "问答助手");
-        assertThat(bound.version()).isEqualTo(1);
-        assertThat(bound.agentName()).isEqualTo("问答助手");
+        WorkflowService.Detail live = service.online(alice, flow.id(), v1.id(), 1L, null);
+        assertThat(live.releaseState()).isEqualTo("ONLINE");
+        assertThat(live.onlineVersion()).isEqualTo(1);
 
-        // 改草稿、发新版本都不动线上绑定
         service.saveDraft(alice, flow.id(), 1L, flow.definition());
-        assertThat(service.detail(alice, flow.id()).unpublished()).isTrue();
         WorkflowService.VersionInfo v2 = service.publish(alice, flow.id(), 2L, null);
-        assertThat(v2.version()).isEqualTo(2);
-        assertThat(service.agentBinding(alice, bound.agentId()).version()).isEqualTo(1);
-
-        assertThat(service.switchVersion(alice, bound.agentId(), v2.id(), 1L, "升级").version()).isEqualTo(2);
-        assertThat(status(() -> service.switchVersion(alice, bound.agentId(), v1.id(), 1L, null))).isEqualTo(HttpStatus.CONFLICT);
-        WorkflowService.BindingInfo back = service.switchVersion(alice, bound.agentId(), v1.id(), 2L, "回滚");
-        assertThat(back.version()).isEqualTo(1);
-        assertThat(back.history()).extracting(WorkflowService.LogInfo::toVersion).containsExactly(1, 2, 1);
-        assertThat(status(() -> service.switchVersion(bob, bound.agentId(), v2.id(), 3L, null))).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(service.detail(alice, flow.id()).onlineVersion()).isEqualTo(1);
+        assertThat(service.online(alice, flow.id(), v2.id(), 2L, "升级").onlineVersion()).isEqualTo(2);
+        assertThat(status(() -> service.online(alice, flow.id(), v1.id(), 2L, null))).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(service.online(alice, flow.id(), v1.id(), 3L, "回滚").onlineVersion()).isEqualTo(1);
+        assertThat(status(() -> service.online(bob, flow.id(), v2.id(), 4L, null))).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(service.versions(alice, flow.id())).filteredOn(WorkflowService.VersionInfo::online)
+                .extracting(WorkflowService.VersionInfo::version).containsExactly(1);
 
         assertThat(status(() -> service.update(alice, flow.id(), null, null, "ARCHIVED"))).isEqualTo(HttpStatus.CONFLICT);
-        agentRows.clear();
+        assertThat(status(() -> service.delete(alice, flow.id()))).isEqualTo(HttpStatus.CONFLICT);
+        WorkflowService.Detail off = service.offline(alice, flow.id(), 4L, "停一下");
+        assertThat(off.releaseState()).isEqualTo("OFFLINE");
+        assertThat(off.onlineVersion()).isNull();
+        assertThat(service.releases(alice, flow.id())).extracting(WorkflowService.LogInfo::action)
+                .containsExactly("OFFLINE", "SWITCH", "SWITCH", "ONLINE");
         assertThat(service.update(alice, flow.id(), null, null, "ARCHIVED").status()).isEqualTo("ARCHIVED");
-        assertThat(status(() -> service.publish(alice, flow.id(), 2L, null))).isEqualTo(HttpStatus.CONFLICT);
-    }
-
-    @Test
-    void newAgentsCanBeSwitchedOffForRollback() {
-        WorkflowService.Detail flow = service.create(alice, "问答", null, "DEMO");
-        WorkflowService.VersionInfo v1 = service.publish(alice, flow.id(), 1L, null);
-        org.springframework.test.util.ReflectionTestUtils.setField(service, "newAgentsEnabled", false);
-        assertThat(status(() -> service.createWorkflowAgent(alice, flow.id(), "source", v1.id(), "新的")))
-                .isEqualTo(HttpStatus.FORBIDDEN);
-        assertThat(bindingRows).isEmpty();
     }
 
     @Test
@@ -203,12 +157,7 @@ class WorkflowServiceTest {
         assertThat(service.copy(alice, flow.id()).icon()).isEqualTo("gift");
         assertThat(status(() -> service.update(alice, flow.id(), null, null, null, "x"))).isEqualTo(HttpStatus.BAD_REQUEST);
 
-        service.saveDraft(alice, flow.id(), 1L, service.create(alice, "示例", null, "DEMO").definition());
-        WorkflowService.VersionInfo v1 = service.publish(alice, flow.id(), 2L, null);
-        service.createWorkflowAgent(alice, flow.id(), "source", v1.id(), "在用");
-        assertThat(status(() -> service.delete(alice, flow.id()))).isEqualTo(HttpStatus.CONFLICT);
         assertThat(status(() -> service.delete(bob, flow.id()))).isEqualTo(HttpStatus.NOT_FOUND);
-        agentRows.clear();
         service.delete(alice, flow.id());
         assertThat(records).doesNotContainKey(flow.id());
     }

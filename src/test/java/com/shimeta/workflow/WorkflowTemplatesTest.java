@@ -28,7 +28,7 @@ class WorkflowTemplatesTest {
 
     @Test
     void everyBuiltinTemplatePassesValidationOnceFilled() {
-        WorkflowService real = new WorkflowService(null, null, null, null, null, null, null, null, null, null);
+        WorkflowService real = new WorkflowService(null, null, null, null, null, null);
         WorkflowService service = mock(WorkflowService.class);
         when(service.member()).thenReturn(real.member());
         when(service.navigation()).thenReturn(real.navigation());

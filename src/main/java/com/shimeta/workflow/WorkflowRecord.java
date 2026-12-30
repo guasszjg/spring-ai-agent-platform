@@ -13,6 +13,10 @@ import java.time.LocalDateTime;
 public class WorkflowRecord {
     public static final String ACTIVE = "ACTIVE";
     public static final String ARCHIVED = "ARCHIVED";
+    /** 上线状态 */
+    public static final String DRAFT = "DRAFT";
+    public static final String ONLINE = "ONLINE";
+    public static final String OFFLINE = "OFFLINE";
 
     @Id
     @Column(length = 64)
@@ -31,6 +35,13 @@ public class WorkflowRecord {
     private long revision = 1;
     @Column(nullable = false, length = 16)
     private String status = ACTIVE;
+    @Column(name = "online_version_id", length = 64)
+    private String onlineVersionId;
+    @Column(name = "release_state", nullable = false, length = 16)
+    private String releaseState = DRAFT;
+    /** 上线操作的修订号，防止两个人同时切版本 */
+    @Column(name = "release_revision", nullable = false)
+    private long releaseRevision = 1;
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
     @Column(name = "updated_at", nullable = false)
@@ -46,6 +57,16 @@ public class WorkflowRecord {
     public void setDescription(String description) { this.description = description; }
     public String getIcon() { return icon; }
     public void setIcon(String icon) { this.icon = icon; }
+    public String getOnlineVersionId() { return onlineVersionId; }
+    public String getReleaseState() { return releaseState; }
+    public long getReleaseRevision() { return releaseRevision; }
+
+    public void release(String versionId, String state) {
+        this.onlineVersionId = versionId;
+        this.releaseState = state;
+        this.releaseRevision++;
+    }
+
     public String getDraft() { return draft; }
     public void setDraft(String draft) { this.draft = draft; }
     public long getRevision() { return revision; }

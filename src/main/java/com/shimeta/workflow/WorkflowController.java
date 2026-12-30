@@ -52,10 +52,7 @@ public class WorkflowController {
     public record PublishRequest(Long revision, String note) {
     }
 
-    public record CreateAgentRequest(String sourceAgentId, String versionId, String name) {
-    }
-
-    public record SwitchRequest(String versionId, Long revision, String reason) {
+    public record ReleaseRequest(String versionId, Long revision, String reason) {
     }
 
     private final WorkflowService service;
@@ -215,32 +212,22 @@ public class WorkflowController {
         return ApiResponse.ok(service.versions(CurrentActor.get(), id));
     }
 
-    @GetMapping("/workflows/{id}/bindings")
-    public ApiResponse<List<WorkflowService.BindingInfo>> bindings(@PathVariable String id) {
-        return ApiResponse.ok(service.bindings(CurrentActor.get(), id));
+    @AuditedAction(action = "workflow.online", resourceType = "WORKFLOW", riskLevel = "HIGH")
+    @PutMapping("/workflows/{id}/online")
+    public ApiResponse<WorkflowService.Detail> online(@PathVariable String id, @RequestBody ReleaseRequest request) {
+        return ApiResponse.ok(service.online(CurrentActor.get(), id, request.versionId(), request.revision(),
+                request.reason()));
     }
 
-    @PostMapping("/workflows/{id}/agents")
-    public ApiResponse<WorkflowService.BindingInfo> createAgent(@PathVariable String id,
-                                                                @RequestBody CreateAgentRequest request) {
-        WorkflowService.BindingInfo binding = service.createWorkflowAgent(CurrentActor.get(), id,
-                request.sourceAgentId(), request.versionId(), request.name());
-        audit("workflow.agent.create", "AGENT", binding.agentId(), "MEDIUM",
-                "workflow:" + id + " v" + binding.version());
-        return ApiResponse.ok(binding);
+    @AuditedAction(action = "workflow.offline", resourceType = "WORKFLOW", riskLevel = "HIGH")
+    @PostMapping("/workflows/{id}/offline")
+    public ApiResponse<WorkflowService.Detail> offline(@PathVariable String id, @RequestBody ReleaseRequest request) {
+        return ApiResponse.ok(service.offline(CurrentActor.get(), id, request.revision(), request.reason()));
     }
 
-    @GetMapping("/agents/{agentId}/workflow-binding")
-    public ApiResponse<WorkflowService.BindingInfo> agentBinding(@PathVariable String agentId) {
-        return ApiResponse.ok(service.agentBinding(CurrentActor.get(), agentId));
-    }
-
-    @AuditedAction(action = "workflow.binding.switch", resourceType = "AGENT", riskLevel = "HIGH")
-    @PutMapping("/agents/{agentId}/workflow-binding")
-    public ApiResponse<WorkflowService.BindingInfo> switchVersion(@PathVariable String agentId,
-                                                                  @RequestBody SwitchRequest request) {
-        return ApiResponse.ok(service.switchVersion(CurrentActor.get(), agentId, request.versionId(),
-                request.revision(), request.reason()));
+    @GetMapping("/workflows/{id}/releases")
+    public ApiResponse<List<WorkflowService.LogInfo>> releases(@PathVariable String id) {
+        return ApiResponse.ok(service.releases(CurrentActor.get(), id));
     }
 
     @ExceptionHandler(WorkflowException.class)

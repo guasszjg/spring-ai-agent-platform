@@ -379,14 +379,6 @@ public class AiChatService {
         // 上下文记忆：只带最近 N 轮问答（0 = 不带历史），无论调用方传了多少条
         request.setHistory(recentTurns(request.getHistory(), effectiveMemoryTurns, request.getMessage()));
 
-        // 工作流智能体：按绑定的版本执行，只走图里画出的节点
-        if (workflowChatService != null) {
-            var online = workflowChatService.online(agent.getId());
-            if (online.isPresent()) {
-                return workflowAnswer(agent, request, online.get(), knowledgeBaseIds, sink, startTime, traceCtx, prepareStepId);
-            }
-        }
-
         // FAQ 优先直答：问题与 FAQ 匹配得足够准时直接返回标准答案，不调用模型
         ChatResponse direct = tryFaqDirectAnswer(agent, request, knowledgeBaseIds, sink, startTime, traceCtx, prepareStepId);
         if (direct != null) {
@@ -772,91 +764,6 @@ public class AiChatService {
         return response;
     }
 
-    private WorkflowChatService workflowChatService;
-
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setWorkflowChatService(@org.springframework.context.annotation.Lazy WorkflowChatService workflowChatService) {
-        this.workflowChatService = workflowChatService;
-    }
-
-    /** 整个流程没有调用模型时记的模型名 */
-    public static final String WORKFLOW_MODEL = "workflow";
-
-    private ChatResponse workflowAnswer(Agent agent, ChatRequest request, WorkflowChatService.Online online,
-                                        List<String> knowledgeBaseIds, StreamSink sink, long startTime,
-                                        ChatTraceContext traceCtx, String prepareStepId) {
-        // 分享链接和 IM 入口还没验证过，先拒绝，不能悄悄走普通回答
-        if ("share".equals(request.getChannel()) || "im".equals(request.getChannel())) {
-            throw new IllegalStateException("工作流智能体暂时只支持调试页和开放接口");
-        }
-        if (traceCtx != null && prepareStepId != null) {
-            traceCtx.finishStep(prepareStepId, "按工作流 v" + online.version() + " 执行", java.util.Map.of());
-        }
-        boolean[] streamed = {false};
-        java.util.function.Consumer<String> push = sink == null ? null : text -> {
-            streamed[0] = true;
-            sink.onDelta(text);
-        };
-        com.shimeta.workflow.WorkflowExecutor.Result result;
-        try {
-            result = workflowChatService.run(online.definition(), request.getMessage(),
-                    WorkflowChatService.terminalInputs(online.definition(), request),
-                    workflowChatService.services(agent, request, knowledgeBaseIds, sink, "v" + online.version()), push);
-        } catch (RuntimeException e) {
-            if (!request.isEvaluation()) {
-                agentService.recordInvocation(agent.getId(), System.currentTimeMillis() - startTime, 0, 0, false, false, 0);
-            }
-            if (traceCtx != null) {
-                traceCtx.recordInstantStep("WORKFLOW", "工作流执行失败", "error", e.getMessage(), java.util.Map.of());
-            }
-            throw e;
-        }
-        String reply = result.reply() == null ? "" : result.reply();
-        if (sink != null && !streamed[0] && !sink.cancelled()) {
-            sink.onDelta(reply);
-        }
-        if (traceCtx != null) {
-            for (var step : result.path()) {
-                java.util.Map<String, Object> detail = new java.util.LinkedHashMap<>();
-                detail.put("nodeId", step.nodeId());
-                detail.put("nodeType", step.type());
-                if (step.port() != null) {
-                    detail.put("port", step.port());
-                }
-                detail.put("costMs", step.ms());
-                traceCtx.recordInstantStep("WORKFLOW", "节点 " + step.nodeId(), "error".equals(step.port()) ? "error" : "ok",
-                        step.detail() == null ? step.type() : step.detail(), detail);
-            }
-        }
-        long latencyMs = System.currentTimeMillis() - startTime;
-        int tokens = result.promptTokens() + result.completionTokens();
-        String model = result.model() == null ? WORKFLOW_MODEL : result.model();
-        if (!request.isEvaluation()) {
-            agentService.recordInvocation(agent.getId(), latencyMs, result.promptTokens(), result.completionTokens(), true, false, 0);
-        }
-        ChatResponse response = new ChatResponse(agent.getId(), agent.getName(), reply, latencyMs, model, tokens);
-        response.setImages(result.images().stream().distinct().toList());
-        response.setVideos(result.videos().stream().distinct().toList());
-        response.setPromptTokens(result.promptTokens());
-        response.setCachedPromptTokens(0);
-        response.setCompletionTokens(result.completionTokens());
-        response.setDegraded(false);
-        response.setSource("WORKFLOW");
-        response.setFaqId(result.faqId());
-        if (traceCtx != null) {
-            ChatTrace chatTrace = traceCtx.snapshotOk(model, null, null, null, result.promptTokens(), 0, result.completionTokens());
-            response.setTrace(chatTrace);
-            traceCtx.setSerializedTrace(serializeTrace(chatTrace));
-        }
-        if (request.isEvaluation()) {
-            return response;
-        }
-        AgentConversation conversation = conversationService.appendTurn(agent.getId(), request.getConversationId(),
-                request.getAccount(), request.getMessage(), reply, model, latencyMs, tokens, request.getNewConversationId());
-        response.setConversationId(conversation.getId());
-        return response;
-    }
-
     /** 工作流的大模型节点：用智能体的模型通道生成，不带工具、不自动检索；资料放不下时截短 */
     com.shimeta.workflow.WorkflowExecutor.Generation generateForWorkflow(Agent agent, ChatRequest request,
             com.shimeta.workflow.WorkflowExecutor.LlmCall call, StreamSink sink) {
@@ -931,10 +838,8 @@ public class AiChatService {
      * 只能调用这个智能体启用了的工具。参数按工具声明的类型转换。
      */
     String callWorkflowTool(Agent agent, ChatRequest request, String function, java.util.Map<String, Object> arguments) {
-        // 不借智能体时，工具就是节点选的那一个
-        boolean standalone = agent.getId().startsWith(WorkflowChatService.STANDALONE);
-        List<String> enabled = standalone ? List.of(function)
-                : request.getEnabledTools() != null ? request.getEnabledTools() : savedToolNames(agent.getToolsConfig());
+        // 工具就是节点选的那一个
+        List<String> enabled = List.of(function);
         try {
             if (platformToolService != null) {
                 toolRegistry.setPlatformConfigs(platformToolService.runtimeConfigs());
@@ -945,7 +850,7 @@ public class AiChatService {
                 toolRegistry.setMcpTools(mcpServerService.runtimeSpecs());
             }
             applyToolParamBindings(request, agent, agent.getPromptVariables());
-            if (standalone && arguments.get("device_id") instanceof String device && !device.isBlank()) {
+            if (arguments.get("device_id") instanceof String device && !device.isBlank()) {
                 // 走和智能体参数绑定相同的通道，导航工具才认这个设备号并保持会话
                 com.shimeta.tool.ToolParamTurn.begin(java.util.Map.of(function, java.util.Map.of("device_id", "device")),
                         java.util.Map.of("device", device));

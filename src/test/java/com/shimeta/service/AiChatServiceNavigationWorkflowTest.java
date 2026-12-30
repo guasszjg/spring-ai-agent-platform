@@ -8,8 +8,8 @@ import com.shimeta.model.LlmProtocolType;
 import com.shimeta.model.LlmProvider;
 import com.shimeta.model.LlmProviderType;
 import com.shimeta.tool.AgentToolRegistry;
-import com.shimeta.workflow.WorkflowBinding;
-import com.shimeta.workflow.WorkflowBindingRepository;
+import com.shimeta.workflow.WorkflowRecord;
+import com.shimeta.workflow.WorkflowRecordRepository;
 import com.shimeta.workflow.WorkflowExecutor;
 import com.shimeta.workflow.WorkflowService;
 import com.shimeta.workflow.WorkflowValidator;
@@ -49,6 +49,7 @@ class AiChatServiceNavigationWorkflowTest {
     private String intent = "nav";
     private Map<String, Object> navResult;
     private AiChatService service;
+    private WorkflowChatService runtime;
 
     private static Map<String, Object> def(String name) {
         return Map.of("type", "function", "function", Map.of("name", name, "parameters",
@@ -97,7 +98,7 @@ class AiChatServiceNavigationWorkflowTest {
 
         var method = WorkflowService.class.getDeclaredMethod("navigation");
         method.setAccessible(true);
-        WorkflowService templates = new WorkflowService(null, null, null, null, null, null, null, null, null, null);
+        WorkflowService templates = new WorkflowService(null, null, null, null, null, null);
         var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
         var tree = mapper.valueToTree(method.invoke(templates));
         for (var node : tree.path("nodes")) {
@@ -107,22 +108,32 @@ class AiChatServiceNavigationWorkflowTest {
             }
         }
         String definition = mapper.writeValueAsString(tree);
-        WorkflowBindingRepository bindings = mock(WorkflowBindingRepository.class);
+        WorkflowRecord record = new WorkflowRecord();
+        record.setId("w1");
+        record.setOwnerId("u1");
+        record.setName("流程");
+        record.release("v1", WorkflowRecord.ONLINE);
+        WorkflowRecordRepository workflows = mock(WorkflowRecordRepository.class);
+        when(workflows.findById("w1")).thenReturn(Optional.of(record));
         WorkflowVersionRepository versions = mock(WorkflowVersionRepository.class);
-        when(bindings.findById("a1")).thenReturn(Optional.of(new WorkflowBinding("a1", "w1", "v1", "u1")));
         when(versions.findById("v1")).thenReturn(Optional.of(new WorkflowVersion("v1", "w1", 1, definition, 1, null, "u1")));
-        service.setWorkflowChatService(new WorkflowChatService(bindings, versions,
-                new WorkflowExecutor(new WorkflowValidator()), null, mock(KnowledgeBaseService.class), service,
-                agentService, mock(ResourceAuthorizationService.class)));
+        var users = mock(com.shimeta.repository.UserRepository.class);
+        var owner = new com.shimeta.model.AppUser();
+        owner.setId("u1");
+        owner.setUsername("alice");
+        owner.setRole("DEVELOPER");
+        when(users.findById("u1")).thenReturn(Optional.of(owner));
+        runtime = new WorkflowChatService(versions, new WorkflowExecutor(new WorkflowValidator()), null,
+                mock(KnowledgeBaseService.class), service);
+        runtime.setResources(mock(com.shimeta.workflow.WorkflowResources.class), workflows, users);
     }
 
-    private com.shimeta.model.ChatResponse ask(String message, String device) {
+    private WorkflowChatService.Run ask(String message, String device) {
         ChatRequest request = new ChatRequest();
-        request.setAgentId("a1");
         request.setMessage(message);
         request.setConversationId("conv-1");
         request.setNavigationBinding(new com.shimeta.mcp.NavigationTurn.Binding(device, "session-" + device));
-        return service.chat(request);
+        return runtime.run("w1", request, null);
     }
 
     private static Map<String, Object> candidates(String device) {
@@ -140,13 +151,13 @@ class AiChatServiceNavigationWorkflowTest {
     void candidatesThenPickSecondReturnsMap() {
         navResult = candidates("D01");
         var first = ask("书店怎么走", "D01");
-        assertThat(first.getReply()).contains("1. 书店一 L1 101", "2. 书店二 L2 202", "第几个");
-        assertThat(first.getNavigation()).isNull();
+        assertThat(first.result().reply()).contains("1. 书店一 L1 101", "2. 书店二 L2 202", "第几个");
+        assertThat(first.card()).isNull();
 
         navResult = route("D01");
         var second = ask("第二家", "D01");
-        assertThat(second.getReply()).isEqualTo("往前走到扶梯上二楼。");
-        assertThat(second.getNavigation().mapUrl()).contains("device=D01");
+        assertThat(second.result().reply()).isEqualTo("往前走到扶梯上二楼。");
+        assertThat(second.card().mapUrl()).contains("device=D01");
         assertThat(calls).hasSize(2);
         assertThat(calls.get(1)).startsWith(SELECT).contains("\"index\":1");
     }
@@ -165,23 +176,23 @@ class AiChatServiceNavigationWorkflowTest {
     void failureOrMissingToolNeverInventsRoute() {
         navResult = null;
         var failed = ask("书店怎么走", "D01");
-        assertThat(failed.getReply()).isEqualTo("服务暂时不可用，请稍后再试。");
-        assertThat(failed.getNavigation()).isNull();
+        assertThat(failed.result().reply()).isEqualTo("服务暂时不可用，请稍后再试。");
+        assertThat(failed.card()).isNull();
 
         navResult = Map.of("device_id", "D01", "state", "idle", "code", "NOT_FOUND", "speak", "未找到该目的地。");
-        assertThat(ask("火星馆怎么走", "D01").getReply()).isEqualTo("未找到该目的地。");
+        assertThat(ask("火星馆怎么走", "D01").result().reply()).isEqualTo("未找到该目的地。");
 
-        agent.setToolsConfig("[]");
+        when(registry.getToolDefinitions(any())).thenReturn(List.of());
         calls.clear();
         var missing = ask("书店怎么走", "D01");
-        assertThat(missing.getReply()).isEqualTo("服务暂时不可用，请稍后再试。");
+        assertThat(missing.result().reply()).isEqualTo("服务暂时不可用，请稍后再试。");
         assertThat(calls).isEmpty();
     }
 
     @Test
     void unclearIntentAsksForClarification() {
         intent = "我觉得是问路";
-        assertThat(ask("那个", "D01").getReply()).startsWith("请说要去的完整店名");
+        assertThat(ask("那个", "D01").result().reply()).startsWith("请说要去的完整店名");
         assertThat(calls).isEmpty();
     }
 

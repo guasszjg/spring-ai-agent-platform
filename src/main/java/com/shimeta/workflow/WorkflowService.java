@@ -1,14 +1,9 @@
 package com.shimeta.workflow;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.shimeta.model.Agent;
 import com.shimeta.model.PageResult;
-import com.shimeta.repository.AgentRepository;
 import com.shimeta.security.CurrentActor;
-import com.shimeta.service.AgentService;
 import com.shimeta.service.OwnerNameResolver;
-import com.shimeta.service.ResourceAuthorizationService;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -40,57 +35,40 @@ public class WorkflowService {
             "car", "ticket", "headset", "bolt");
 
     /** 列表行 */
-    public record Summary(String id, String name, String description, String icon, String status, String ownerId, String ownerName,
-                          long revision, Integer latestVersion, boolean unpublished, int bindingCount,
-                          LocalDateTime updatedAt) {
+    public record Summary(String id, String name, String description, String icon, String status, String ownerId,
+                          String ownerName, long revision, Integer latestVersion, boolean unpublished,
+                          String releaseState, Integer onlineVersion, LocalDateTime updatedAt) {
     }
 
     public record Detail(String id, String name, String description, String icon, String status, long revision,
                          WorkflowDefinition definition, Integer latestVersion, boolean unpublished,
-                         LocalDateTime updatedAt) {
+                         String releaseState, Integer onlineVersion, long releaseRevision, LocalDateTime updatedAt) {
     }
 
     public record VersionInfo(String id, int version, String note, String publishedByName, LocalDateTime publishedAt,
-                              int bindingCount) {
+                              boolean online) {
     }
 
-    public record LogInfo(Integer fromVersion, int toVersion, String reason, String actorName, LocalDateTime at) {
-    }
-
-    public record BindingInfo(String agentId, String agentName, String workflowId, String workflowName,
-                              String versionId, int version, long revision, List<LogInfo> history) {
+    public record LogInfo(String action, Integer fromVersion, Integer toVersion, String reason, String actorName,
+                          LocalDateTime at) {
     }
 
     private final WorkflowRecordRepository workflows;
     private final WorkflowVersionRepository versions;
-    private final WorkflowBindingRepository bindings;
-    private final WorkflowBindingLogRepository logs;
+    private final WorkflowReleaseLogRepository logs;
     private final WorkflowValidator validator;
-    private final AgentRepository agents;
-    private final AgentService agentService;
-    private final ResourceAuthorizationService authorization;
     private final OwnerNameResolver names;
     private final ObjectMapper json = new ObjectMapper();
     private final WorkflowResources resources;
 
-    /** 回滚开关：关掉后不能再新建工作流智能体，已有的照常运行、可切版本 */
-    @Value("${app.workflow.new-agents-enabled:true}")
-    private boolean newAgentsEnabled = true;
-
     public WorkflowService(WorkflowRecordRepository workflows, WorkflowVersionRepository versions,
-                           WorkflowBindingRepository bindings, WorkflowBindingLogRepository logs,
-                           WorkflowValidator validator, AgentRepository agents, AgentService agentService,
-                           ResourceAuthorizationService authorization, OwnerNameResolver names,
+                           WorkflowReleaseLogRepository logs, WorkflowValidator validator, OwnerNameResolver names,
                            WorkflowResources resources) {
         this.resources = resources;
         this.workflows = workflows;
         this.versions = versions;
-        this.bindings = bindings;
         this.logs = logs;
         this.validator = validator;
-        this.agents = agents;
-        this.agentService = agentService;
-        this.authorization = authorization;
         this.names = names;
     }
 
@@ -116,7 +94,7 @@ public class WorkflowService {
             return new Summary(w.getId(), w.getName(), w.getDescription(), w.getIcon(), w.getStatus(), w.getOwnerId(),
                     OwnerNameResolver.lookup(owners, w.getOwnerId()), w.getRevision(),
                     latest == null ? null : latest.getVersionNo(), unpublished(w, latest),
-                    liveBindings(w.getId()).size(), w.getUpdatedAt());
+                    w.getReleaseState(), onlineNo(w), w.getUpdatedAt());
         }).toList();
         return new PageResult<>(rows, found.size(), safePage, safeSize);
     }
@@ -172,8 +150,8 @@ public class WorkflowService {
             if (!WorkflowRecord.ACTIVE.equals(status) && !WorkflowRecord.ARCHIVED.equals(status)) {
                 throw bad("状态只能是 ACTIVE 或 ARCHIVED");
             }
-            if (WorkflowRecord.ARCHIVED.equals(status) && !liveBindings(id).isEmpty()) {
-                throw new WorkflowException(HttpStatus.CONFLICT, "还有智能体绑定着这个工作流，不能归档");
+            if (WorkflowRecord.ARCHIVED.equals(status) && WorkflowRecord.ONLINE.equals(record.getReleaseState())) {
+                throw new WorkflowException(HttpStatus.CONFLICT, "工作流还在线上，先下线再归档");
             }
             record.setStatus(status);
         }
@@ -197,10 +175,9 @@ public class WorkflowService {
     /** 连版本一起删掉；还有智能体在用时不能删。绑定切换记录保留备查 */
     public void delete(CurrentActor actor, String id) {
         WorkflowRecord record = locked(actor, id);
-        if (!liveBindings(id).isEmpty()) {
-            throw new WorkflowException(HttpStatus.CONFLICT, "还有智能体在用这个工作流，先删掉那些智能体");
+        if (WorkflowRecord.ONLINE.equals(record.getReleaseState())) {
+            throw new WorkflowException(HttpStatus.CONFLICT, "工作流还在线上，先下线再删除");
         }
-        bindings.deleteAll(bindings.findByWorkflowId(id));
         versions.deleteAll(versions.findByWorkflowIdOrderByVersionNoDesc(id));
         workflows.delete(record);
     }
@@ -215,7 +192,7 @@ public class WorkflowService {
         }
         WorkflowVersion latest = versions.findFirstByWorkflowIdOrderByVersionNoDesc(id).orElse(null);
         if (latest != null && latest.getSourceRevision() == record.getRevision()) {
-            return info(latest, names.username(latest.getPublishedBy()), 0);
+            return info(latest, names.username(latest.getPublishedBy()), latest.getId().equals(record.getOnlineVersionId()));
         }
         List<WorkflowValidator.Issue> issues = new ArrayList<>(validator.validate(parse(record.getDraft())));
         issues.addAll(resources.issues(parse(record.getDraft()), actor));
@@ -225,92 +202,70 @@ public class WorkflowService {
         WorkflowVersion version = versions.save(new WorkflowVersion(UUID.randomUUID().toString(), id,
                 latest == null ? 1 : latest.getVersionNo() + 1, record.getDraft(), record.getRevision(),
                 text(note, 200), actor.getUserId()));
-        return info(version, actor.getUsername(), 0);
+        return info(version, actor.getUsername(), false);
     }
 
     @Transactional(readOnly = true)
     public List<VersionInfo> versions(CurrentActor actor, String id) {
-        readable(actor, id);
+        WorkflowRecord record = readable(actor, id);
         List<WorkflowVersion> list = versions.findByWorkflowIdOrderByVersionNoDesc(id);
         Map<String, String> publishers = names.usernames(list.stream().map(WorkflowVersion::getPublishedBy)
                 .filter(Objects::nonNull).collect(Collectors.toSet()));
-        Map<String, Long> bound = liveBindings(id).stream()
-                .collect(Collectors.groupingBy(WorkflowBinding::getOnlineVersionId, Collectors.counting()));
+        boolean live = WorkflowRecord.ONLINE.equals(record.getReleaseState());
         return list.stream().map(v -> info(v, OwnerNameResolver.lookup(publishers, v.getPublishedBy()),
-                bound.getOrDefault(v.getId(), 0L).intValue())).toList();
+                live && v.getId().equals(record.getOnlineVersionId()))).toList();
     }
 
-    // ==================== 智能体绑定 ====================
+    // ==================== 上线 ====================
 
-    @Transactional(readOnly = true)
-    public List<BindingInfo> bindings(CurrentActor actor, String workflowId) {
-        WorkflowRecord record = readable(actor, workflowId);
-        return liveBindings(workflowId).stream()
-                .map(b -> info(b, record, agents.findById(b.getAgentId()).orElseThrow()))
-                .filter(i -> authorization.canViewAgent(actor, agents.findById(i.agentId()).orElseThrow()))
-                .toList();
-    }
-
-    /**
-     * 复制一个智能体作为工作流智能体并绑定版本。不改动原智能体。
-     */
-    public BindingInfo createWorkflowAgent(CurrentActor actor, String workflowId, String sourceAgentId,
-                                           String versionId, String agentName) {
-        if (!newAgentsEnabled) {
-            throw new WorkflowException(HttpStatus.FORBIDDEN, "已暂停新建工作流智能体");
+    /** 上线某个版本；已经在线时就是切换版本（回滚也走这里） */
+    public Detail online(CurrentActor actor, String id, String versionId, Long releaseRevision, String reason) {
+        WorkflowRecord record = editable(actor, id);
+        checkRelease(record, releaseRevision);
+        WorkflowVersion target = version(id, versionId);
+        boolean live = WorkflowRecord.ONLINE.equals(record.getReleaseState());
+        if (live && target.getId().equals(record.getOnlineVersionId())) {
+            return detail(record);
         }
-        WorkflowRecord record = editable(actor, workflowId);
-        WorkflowVersion version = version(workflowId, versionId);
-        if (sourceAgentId == null || sourceAgentId.isBlank()) {
-            throw bad("请选择一个要复制的智能体");
-        }
-        Agent copy = agentService.copyAgent(sourceAgentId, actor);
-        if (agentName != null && !agentName.isBlank()) {
-            copy.setName(text(agentName, 200));
-            copy = agents.save(copy);
-        }
-        WorkflowBinding binding = bindings.save(new WorkflowBinding(copy.getId(), workflowId, version.getId(), actor.getUserId()));
-        logs.save(new WorkflowBindingLog(copy.getId(), workflowId, null, version.getVersionNo(), "新建工作流智能体",
+        Integer from = live ? onlineNo(record) : null;
+        record.release(target.getId(), WorkflowRecord.ONLINE);
+        logs.save(new WorkflowReleaseLog(id, live ? "SWITCH" : "ONLINE", from, target.getVersionNo(), text(reason, 200),
                 actor.getUserId(), actor.getUsername()));
-        return info(binding, record, copy);
+        return detail(workflows.save(record));
+    }
+
+    /** 下线后对外接口立即拒绝调用 */
+    public Detail offline(CurrentActor actor, String id, Long releaseRevision, String reason) {
+        WorkflowRecord record = locked(actor, id);
+        checkRelease(record, releaseRevision);
+        if (!WorkflowRecord.ONLINE.equals(record.getReleaseState())) {
+            throw new WorkflowException(HttpStatus.CONFLICT, "这个工作流没有在线上");
+        }
+        Integer from = onlineNo(record);
+        record.release(record.getOnlineVersionId(), WorkflowRecord.OFFLINE);
+        logs.save(new WorkflowReleaseLog(id, "OFFLINE", from, null, text(reason, 200), actor.getUserId(),
+                actor.getUsername()));
+        return detail(workflows.save(record));
     }
 
     @Transactional(readOnly = true)
-    public BindingInfo agentBinding(CurrentActor actor, String agentId) {
-        Agent agent = agents.findById(agentId).orElse(null);
-        if (agent == null || !authorization.canViewAgent(actor, agent)) {
-            throw notFound("智能体不存在");
+    public List<LogInfo> releases(CurrentActor actor, String id) {
+        readable(actor, id);
+        return logs.findTop30ByWorkflowIdOrderByCreatedAtDesc(id).stream().map(l -> new LogInfo(l.getAction(),
+                l.getFromVersionNo(), l.getToVersionNo(), l.getReason(), l.getActorName(), l.getCreatedAt())).toList();
+    }
+
+    private static void checkRelease(WorkflowRecord record, Long revision) {
+        if (revision == null || revision != record.getReleaseRevision()) {
+            throw new WorkflowException(HttpStatus.CONFLICT, "别人刚刚改过上线状态，请刷新后再试");
         }
-        WorkflowBinding binding = bindings.findById(agentId).orElse(null);
-        if (binding == null) {
+    }
+
+    private Integer onlineNo(WorkflowRecord record) {
+        if (!WorkflowRecord.ONLINE.equals(record.getReleaseState())) {
             return null;
         }
-        return info(binding, readable(actor, binding.getWorkflowId()), agent);
-    }
-
-    /** 换线上版本，升级和回滚都走这里 */
-    public BindingInfo switchVersion(CurrentActor actor, String agentId, String versionId, Long revision, String reason) {
-        Agent agent = agents.findById(agentId).orElse(null);
-        if (agent == null || !authorization.canViewAgent(actor, agent)) {
-            throw notFound("智能体不存在");
-        }
-        if (!authorization.canManageAgent(actor, agent)) {
-            throw new WorkflowException(HttpStatus.FORBIDDEN, "权限不足：无法修改该智能体");
-        }
-        WorkflowBinding binding = bindings.lock(agentId).orElseThrow(() -> notFound("这个智能体没有绑定工作流"));
-        WorkflowRecord record = editable(actor, binding.getWorkflowId());
-        if (revision == null || revision != binding.getRevision()) {
-            throw new WorkflowException(HttpStatus.CONFLICT, "绑定已经被别人改过，请刷新后再试");
-        }
-        WorkflowVersion target = version(record.getId(), versionId);
-        if (!target.getId().equals(binding.getOnlineVersionId())) {
-            Integer from = versions.findById(binding.getOnlineVersionId()).map(WorkflowVersion::getVersionNo).orElse(null);
-            binding.switchTo(target.getId(), actor.getUserId());
-            bindings.save(binding);
-            logs.save(new WorkflowBindingLog(agentId, record.getId(), from, target.getVersionNo(), text(reason, 200),
-                    actor.getUserId(), actor.getUsername()));
-        }
-        return info(binding, record, agent);
+        return versions.findById(record.getOnlineVersionId()).map(WorkflowVersion::getVersionNo).orElse(null);
     }
 
     // ==================== 内部 ====================
@@ -355,11 +310,6 @@ public class WorkflowService {
         return version;
     }
 
-    /** 智能体删掉后绑定记录会留下，这里过滤掉 */
-    private List<WorkflowBinding> liveBindings(String workflowId) {
-        return bindings.findByWorkflowId(workflowId).stream().filter(b -> agents.existsById(b.getAgentId())).toList();
-    }
-
     private Detail insert(CurrentActor actor, String name, String description, String icon,
                           WorkflowDefinition definition) {
         WorkflowRecord record = new WorkflowRecord();
@@ -378,7 +328,8 @@ public class WorkflowService {
         WorkflowVersion latest = versions.findFirstByWorkflowIdOrderByVersionNoDesc(record.getId()).orElse(null);
         return new Detail(record.getId(), record.getName(), record.getDescription(), record.getIcon(), record.getStatus(),
                 record.getRevision(), parse(record.getDraft()), latest == null ? null : latest.getVersionNo(),
-                unpublished(record, latest), record.getUpdatedAt());
+                unpublished(record, latest), record.getReleaseState(), onlineNo(record), record.getReleaseRevision(),
+                record.getUpdatedAt());
     }
 
     /** 只挪了节点位置也算有改动：修订号不同就提示未发布 */
@@ -386,17 +337,8 @@ public class WorkflowService {
         return latest == null || latest.getSourceRevision() != record.getRevision();
     }
 
-    private static VersionInfo info(WorkflowVersion v, String publisher, int bound) {
-        return new VersionInfo(v.getId(), v.getVersionNo(), v.getNote(), publisher, v.getPublishedAt(), bound);
-    }
-
-    private BindingInfo info(WorkflowBinding binding, WorkflowRecord record, Agent agent) {
-        int no = versions.findById(binding.getOnlineVersionId()).map(WorkflowVersion::getVersionNo).orElse(0);
-        List<LogInfo> history = logs.findTop20ByAgentIdOrderByCreatedAtDesc(binding.getAgentId()).stream()
-                .map(l -> new LogInfo(l.getFromVersionNo(), l.getToVersionNo(), l.getReason(), l.getActorName(), l.getCreatedAt()))
-                .toList();
-        return new BindingInfo(agent.getId(), agent.getName(), record.getId(), record.getName(),
-                binding.getOnlineVersionId(), no, binding.getRevision(), history);
+    private static VersionInfo info(WorkflowVersion v, String publisher, boolean online) {
+        return new VersionInfo(v.getId(), v.getVersionNo(), v.getNote(), publisher, v.getPublishedAt(), online);
     }
 
     private static String name(String name) {

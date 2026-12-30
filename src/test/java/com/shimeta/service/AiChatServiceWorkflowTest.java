@@ -7,8 +7,8 @@ import com.shimeta.model.KnowledgeFaq;
 import com.shimeta.model.LlmProtocolType;
 import com.shimeta.model.LlmProvider;
 import com.shimeta.model.LlmProviderType;
-import com.shimeta.workflow.WorkflowBinding;
-import com.shimeta.workflow.WorkflowBindingRepository;
+import com.shimeta.workflow.WorkflowRecord;
+import com.shimeta.workflow.WorkflowRecordRepository;
 import com.shimeta.workflow.WorkflowExecutor;
 import com.shimeta.workflow.WorkflowService;
 import com.shimeta.workflow.WorkflowValidator;
@@ -47,6 +47,7 @@ class AiChatServiceWorkflowTest {
     private final FaqDirectAnswerService faqService = mock(FaqDirectAnswerService.class);
     private final Agent agent = new Agent();
     private AiChatService service;
+    private WorkflowChatService runtime;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -80,15 +81,27 @@ class AiChatServiceWorkflowTest {
         // 用 WorkflowService 里同一份会员模板
         var member = WorkflowService.class.getDeclaredMethod("member");
         member.setAccessible(true);
-        WorkflowService templates = new WorkflowService(null, null, null, null, null, null, null, null, null, null);
-        String definition = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(member.invoke(templates));
-        WorkflowBindingRepository bindings = mock(WorkflowBindingRepository.class);
+        WorkflowService templates = new WorkflowService(null, null, null, null, null, null);
+        String definition = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(member.invoke(templates))
+                .replace("\"knowledgeBaseIds\":[]", "\"knowledgeBaseIds\":[\"kb1\"]");
+        WorkflowRecord record = new WorkflowRecord();
+        record.setId("w1");
+        record.setOwnerId("u1");
+        record.setName("流程");
+        record.release("v1", WorkflowRecord.ONLINE);
+        WorkflowRecordRepository workflows = mock(WorkflowRecordRepository.class);
+        when(workflows.findById("w1")).thenReturn(Optional.of(record));
         WorkflowVersionRepository versions = mock(WorkflowVersionRepository.class);
-        when(bindings.findById("a1")).thenReturn(Optional.of(new WorkflowBinding("a1", "w1", "v1", "u1")));
         when(versions.findById("v1")).thenReturn(Optional.of(new WorkflowVersion("v1", "w1", 1, definition, 1, null, "u1")));
-        service.setWorkflowChatService(new WorkflowChatService(bindings, versions,
-                new WorkflowExecutor(new WorkflowValidator()), faqService, knowledgeBaseService, service,
-                agentService, mock(ResourceAuthorizationService.class)));
+        var users = mock(com.shimeta.repository.UserRepository.class);
+        var owner = new com.shimeta.model.AppUser();
+        owner.setId("u1");
+        owner.setUsername("alice");
+        owner.setRole("DEVELOPER");
+        when(users.findById("u1")).thenReturn(Optional.of(owner));
+        runtime = new WorkflowChatService(versions, new WorkflowExecutor(new WorkflowValidator()), faqService,
+                knowledgeBaseService, service);
+        runtime.setResources(mock(com.shimeta.workflow.WorkflowResources.class), workflows, users);
     }
 
     /** 不借智能体：节点自己选知识库；没权限或没选时走「出错」 */
@@ -97,15 +110,14 @@ class AiChatServiceWorkflowTest {
         var member = WorkflowService.class.getDeclaredMethod("member");
         member.setAccessible(true);
         String json = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(member.invoke(
-                new WorkflowService(null, null, null, null, null, null, null, null, null, null)));
+                new WorkflowService(null, null, null, null, null, null)));
         var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
         var picked = mapper.readValue(json.replace("\"knowledgeBaseIds\":[]", "\"knowledgeBaseIds\":[\"kb9\"]"),
                 com.shimeta.workflow.WorkflowDefinition.class);
         var blank = mapper.readValue(json, com.shimeta.workflow.WorkflowDefinition.class);
         var resources = mock(com.shimeta.workflow.WorkflowResources.class);
-        WorkflowChatService runtime = new WorkflowChatService(mock(WorkflowBindingRepository.class),
-                mock(WorkflowVersionRepository.class), new WorkflowExecutor(new WorkflowValidator()), faqService,
-                knowledgeBaseService, service, agentService, mock(ResourceAuthorizationService.class));
+        WorkflowChatService runtime = new WorkflowChatService(mock(WorkflowVersionRepository.class),
+                new WorkflowExecutor(new WorkflowValidator()), faqService, knowledgeBaseService, service);
         runtime.setResources(resources, null, null);
         var actor = new com.shimeta.security.CurrentActor("u1", "alice", com.shimeta.model.UserRole.DEVELOPER);
         miss();
@@ -164,13 +176,12 @@ class AiChatServiceWorkflowTest {
         when(outcome.match()).thenReturn(match);
         when(faqService.match(any(), any(), anyDouble())).thenReturn(outcome);
 
-        var response = service.chat(request("消费1元积几分？"));
+        var response = runtime.run("w1", request("消费1元积几分？"), null).result();
 
-        assertThat(response.getReply()).isEqualTo("积1分。餐饮和超市除外。");
-        assertThat(response.getImages()).containsExactly("/a.png");
-        assertThat(response.getSource()).isEqualTo("WORKFLOW");
-        assertThat(response.getFaqId()).isEqualTo("f1");
-        assertThat(response.getPromptTokens()).isZero();
+        assertThat(response.reply()).isEqualTo("积1分。餐饮和超市除外。");
+        assertThat(response.images()).containsExactly("/a.png");
+        assertThat(response.faqId()).isEqualTo("f1");
+        assertThat(response.promptTokens()).isZero();
         verifyNoModelCall();
         verify(knowledgeBaseService, never()).buildRetrieval(any(), any());
     }
@@ -181,11 +192,11 @@ class AiChatServiceWorkflowTest {
         miss();
         evidence("停车前2小时免费。".repeat(400));
 
-        var response = service.chat(request("停车怎么收费"));
+        var response = runtime.run("w1", request("停车怎么收费"), null).result();
 
-        assertThat(response.getReply()).isEqualTo("按资料回答");
-        assertThat(response.getPromptTokens()).isEqualTo(100);
-        assertThat(response.getCompletionTokens()).isEqualTo(5);
+        assertThat(response.reply()).isEqualTo("按资料回答");
+        assertThat(response.promptTokens()).isEqualTo(100);
+        assertThat(response.completionTokens()).isEqualTo(5);
         ArgumentCaptor<List<Map<String, Object>>> messages = ArgumentCaptor.forClass(List.class);
         ArgumentCaptor<List<Map<String, Object>>> tools = ArgumentCaptor.forClass(List.class);
         verify(openAiClient).chatWithTools(anyString(), any(), anyString(), any(), anyBoolean(), messages.capture(),
@@ -205,15 +216,15 @@ class AiChatServiceWorkflowTest {
         miss();
         when(knowledgeBaseService.buildRetrieval(any(), any()))
                 .thenReturn(new KnowledgeBaseService.RetrievalContext("", List.of(), List.of(), List.of(), true));
-        assertThat(service.chat(request("有没有空中花园")).getReply()).contains("暂时无法确认");
+        assertThat(runtime.run("w1", request("有没有空中花园"), null).result().reply()).contains("暂时无法确认");
         verifyNoModelCall();
 
         when(faqService.match(any(), any(), anyDouble())).thenThrow(new IllegalStateException("向量服务超时"));
-        assertThat(service.chat(request("停车怎么收费")).getReply()).contains("服务暂时不可用");
+        assertThat(runtime.run("w1", request("停车怎么收费"), null).result().reply()).contains("服务暂时不可用");
     }
 
     @Test
-    void streamsModelTextAndOtherEntriesAreRejected() {
+    void streamsModelTextAndReportsVersion() {
         miss();
         evidence("资料");
         when(openAiClient.chatWithToolsStreaming(anyString(), any(), anyString(), any(), anyBoolean(), any(), any(), any(),
@@ -224,7 +235,7 @@ class AiChatServiceWorkflowTest {
             return new OpenAiCompatibleClient.ChatResult("前两小时免费", 10, 4, 14);
         });
         List<String> pushed = new ArrayList<>();
-        var response = service.chat(request("停车怎么收费"), new AiChatService.StreamSink() {
+        var run = runtime.run("w1", request("停车怎么收费"), new AiChatService.StreamSink() {
             @Override
             public void onDelta(String text) {
                 pushed.add(text);
@@ -236,10 +247,10 @@ class AiChatServiceWorkflowTest {
             }
         });
         assertThat(pushed).containsExactly("前两小时", "免费");
-        assertThat(response.getReply()).isEqualTo("前两小时免费");
+        assertThat(run.result().reply()).isEqualTo("前两小时免费");
+        assertThat(run.version()).isEqualTo(1);
+        assertThat(run.conversationId()).isNotBlank();
 
-        ChatRequest share = request("你好");
-        share.setChannel("share");
-        assertThatThrownBy(() -> service.chat(share)).hasMessageContaining("暂时只支持调试页和开放接口");
+        assertThatThrownBy(() -> runtime.run("missing", request("你好"), null)).hasMessageContaining("不存在");
     }
 }

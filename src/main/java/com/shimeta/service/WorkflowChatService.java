@@ -4,8 +4,6 @@ import com.shimeta.model.Agent;
 import com.shimeta.model.ChatRequest;
 import com.shimeta.model.FaqDirectSettings;
 import com.shimeta.security.CurrentActor;
-import com.shimeta.workflow.WorkflowBinding;
-import com.shimeta.workflow.WorkflowBindingRepository;
 import com.shimeta.workflow.WorkflowDefinition;
 import com.shimeta.workflow.WorkflowExecutor;
 import com.shimeta.workflow.WorkflowException;
@@ -19,17 +17,14 @@ import org.springframework.stereotype.Service;
 
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
 /** 工作流和平台能力之间的适配：找线上版本，给执行器提供 FAQ、检索和模型调用。 */
 @Service
 public class WorkflowChatService {
 
-    /** 绑定的线上版本 */
-    public record Online(WorkflowDefinition definition, int version, String workflowId) {
-        public Online(WorkflowDefinition definition, int version) {
-            this(definition, version, null);
-        }
+    /** 调用线上版本一轮的结果 */
+    public record Run(WorkflowExecutor.Result result, com.shimeta.mcp.NavigationTurn.MapCard card,
+                      String conversationId, int version) {
     }
 
     /** 工作流不借智能体运行时用的占位智能体编号前缀 */
@@ -38,14 +33,11 @@ public class WorkflowChatService {
     public record ToolOption(String name, String label, List<String> params) {
     }
 
-    private final WorkflowBindingRepository bindings;
     private final WorkflowVersionRepository versions;
     private final WorkflowExecutor executor;
     private final FaqDirectAnswerService faqs;
     private final KnowledgeBaseService knowledgeBases;
     private final AiChatService chat;
-    private final AgentService agents;
-    private final ResourceAuthorizationService authorization;
     private final ObjectMapper json = new ObjectMapper();
     private com.shimeta.workflow.WorkflowSessions sessions = new com.shimeta.workflow.WorkflowSessions();
 
@@ -68,39 +60,62 @@ public class WorkflowChatService {
     }
 
     @Autowired
-    public WorkflowChatService(WorkflowBindingRepository bindings, WorkflowVersionRepository versions,
-                               WorkflowExecutor executor, @Autowired(required = false) FaqDirectAnswerService faqs,
-                               KnowledgeBaseService knowledgeBases, @Lazy AiChatService chat, AgentService agents,
-                               ResourceAuthorizationService authorization) {
-        this.bindings = bindings;
+    public WorkflowChatService(WorkflowVersionRepository versions, WorkflowExecutor executor,
+                               @Autowired(required = false) FaqDirectAnswerService faqs,
+                               KnowledgeBaseService knowledgeBases, @Lazy AiChatService chat) {
         this.versions = versions;
         this.executor = executor;
         this.faqs = faqs;
         this.knowledgeBases = knowledgeBases;
         this.chat = chat;
-        this.agents = agents;
-        this.authorization = authorization;
     }
 
-    /** 没绑定返回空（普通智能体）；绑定了但版本读不到时直接失败，不悄悄走普通回答 */
-    public Optional<Online> online(String agentId) {
-        WorkflowBinding binding = bindings.findById(agentId).orElse(null);
-        if (binding == null) {
-            return Optional.empty();
+    /**
+     * 执行线上版本的一轮对话。按工作流负责人的权限用知识库；会话变量按版本、用户、会话和终端隔离。
+     *
+     * @param sink 非空时推送回答文字
+     */
+    public Run run(String workflowId, ChatRequest request, AiChatService.StreamSink sink) {
+        var record = workflows.findById(workflowId)
+                .orElseThrow(() -> new WorkflowException(HttpStatus.NOT_FOUND, "工作流不存在"));
+        if (!com.shimeta.workflow.WorkflowRecord.ONLINE.equals(record.getReleaseState())) {
+            throw new WorkflowException(HttpStatus.CONFLICT, "工作流没有上线");
         }
-        WorkflowVersion version = versions.findById(binding.getOnlineVersionId())
-                .orElseThrow(() -> new IllegalStateException("工作流版本不存在，请到工作流里重新绑定"));
+        WorkflowVersion version = versions.findById(record.getOnlineVersionId())
+                .orElseThrow(() -> new IllegalStateException("上线版本不存在，请重新上线"));
+        WorkflowDefinition definition;
         try {
-            return Optional.of(new Online(json.readValue(version.getDefinition(), WorkflowDefinition.class),
-                    version.getVersionNo(), version.getWorkflowId()));
+            definition = json.readValue(version.getDefinition(), WorkflowDefinition.class);
         } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
-            throw new IllegalStateException("工作流版本内容损坏", e);
+            throw new IllegalStateException("上线版本数据损坏", e);
         }
-    }
-
-    public WorkflowExecutor.Result run(WorkflowDefinition definition, String message, Map<String, Object> inputs,
-                                       WorkflowExecutor.Services services, java.util.function.Consumer<String> sink) {
-        return executor.execute(definition, message, inputs, services, sink);
+        var user = users.findById(record.getOwnerId()).orElse(null);
+        CurrentActor owner = user == null ? null : new CurrentActor(user.getId(), user.getUsername(),
+                com.shimeta.model.UserRole.fromRaw(user.getRole()));
+        Agent agent = new Agent();
+        agent.setId(STANDALONE + workflowId);
+        agent.setName(record.getName());
+        if (request.getConversationId() == null || request.getConversationId().isBlank()) {
+            if (request.getNewConversationId() == null) {
+                request.setNewConversationId(AgentConversationService.newConversationId());
+            }
+        } else {
+            request.setNewConversationId(request.getConversationId().trim());
+        }
+        boolean[] streamed = {false};
+        java.util.function.Consumer<String> push = sink == null ? null : text -> {
+            streamed[0] = true;
+            sink.onDelta(text);
+        };
+        try (var navigation = new com.shimeta.mcp.NavigationTurn(request.getNavigationBinding())) {
+            WorkflowExecutor.Result result = executor.execute(definition, request.getMessage(),
+                    terminalInputs(definition, request),
+                    services(agent, request, sink, "v" + version.getVersionNo(), owner), push);
+            if (sink != null && !streamed[0] && !sink.cancelled() && result.reply() != null) {
+                sink.onDelta(result.reply());
+            }
+            return new Run(result, navigation.card(), request.getNewConversationId(), version.getVersionNo());
+        }
     }
 
     /** 页面试运行：按节点自己选的知识库、模型和工具实际执行；不写会话、不记统计 */
@@ -132,7 +147,7 @@ public class WorkflowChatService {
         // 编辑器每次打开用一个试运行会话号，多轮之间的会话变量靠它接上
         request.setNewConversationId(session != null && session.matches("[A-Za-z0-9_-]{8,64}")
                 ? session : AgentConversationService.newConversationId());
-        WorkflowExecutor.Services services = services(agent, request, List.of(), null, "debug", actor);
+        WorkflowExecutor.Services services = services(agent, request, null, "debug", actor);
         if (!realTools) {
             return run.apply(simulated(services));
         }
@@ -187,37 +202,23 @@ public class WorkflowChatService {
         };
     }
 
-    /** @param sink 调用方的推送出口；节点内部的模型调用要用它判断调用方是否断开 */
-    public WorkflowExecutor.Services services(Agent agent, ChatRequest request, List<String> knowledgeBaseIds,
-                                              AiChatService.StreamSink sink, String scope) {
-        return services(agent, request, knowledgeBaseIds, sink, scope, null);
-    }
-
-    /** 按节点选的知识库查时，用这个账号检查权限；空表示用工作流负责人 */
-    private List<String> nodeKnowledge(com.shimeta.workflow.WorkflowDefinition.Node node, CurrentActor actor,
-                                       Agent agent, List<String> fallback) {
+    private List<String> nodeKnowledge(com.shimeta.workflow.WorkflowDefinition.Node node, CurrentActor actor) {
         List<String> ids = node == null ? List.of() : com.shimeta.workflow.WorkflowResources.knowledgeBaseIds(node);
         if (ids.isEmpty()) {
-            if (agent.getId().startsWith(STANDALONE)) {
-                throw new IllegalStateException("这个节点还没选知识库");
-            }
-            return fallback == null ? List.of() : fallback;
+            throw new IllegalStateException("这个节点还没选知识库");
         }
         if (resources != null) {
-            resources.requireKnowledgeBases(actor != null ? actor : owner(agent.getId()), ids);
+            resources.requireKnowledgeBases(actor, ids);
         }
         return ids;
     }
 
-    private CurrentActor owner(String agentId) {
-        var binding = bindings.findById(agentId).orElse(null);
-        var record = binding == null || workflows == null ? null : workflows.findById(binding.getWorkflowId()).orElse(null);
-        var user = record == null || users == null ? null : users.findById(record.getOwnerId()).orElse(null);
-        return user == null ? null : new CurrentActor(user.getId(), user.getUsername(), com.shimeta.model.UserRole.fromRaw(user.getRole()));
-    }
-
-    private WorkflowExecutor.Services services(Agent agent, ChatRequest request, List<String> knowledgeBaseIds,
-                                               AiChatService.StreamSink sink, String scope, CurrentActor actor) {
+    /**
+     * @param sink  调用方的推送出口；节点内部的模型调用要靠它判断调用方是否断开
+     * @param actor 用这个账号检查知识库权限
+     */
+    private WorkflowExecutor.Services services(Agent agent, ChatRequest request, AiChatService.StreamSink sink,
+                                               String scope, CurrentActor actor) {
         return new WorkflowExecutor.Services() {
             @Override
             public WorkflowExecutor.FaqResult faq(String query) {
@@ -226,10 +227,7 @@ public class WorkflowChatService {
 
             @Override
             public WorkflowExecutor.FaqResult faq(com.shimeta.workflow.WorkflowDefinition.Node node, String query) {
-                List<String> ids = nodeKnowledge(node, actor, agent, knowledgeBaseIds);
-                if (ids.isEmpty()) {
-                    return new WorkflowExecutor.FaqResult(null, "本轮不查知识库");
-                }
+                List<String> ids = nodeKnowledge(node, actor);
                 if (faqs == null) {
                     throw new IllegalStateException("FAQ 匹配不可用");
                 }
@@ -253,10 +251,7 @@ public class WorkflowChatService {
 
             @Override
             public WorkflowExecutor.Retrieved retrieve(com.shimeta.workflow.WorkflowDefinition.Node node, String query) {
-                List<String> ids = nodeKnowledge(node, actor, agent, knowledgeBaseIds);
-                if (ids.isEmpty()) {
-                    return new WorkflowExecutor.Retrieved(null, List.of(), List.of());
-                }
+                List<String> ids = nodeKnowledge(node, actor);
                 KnowledgeBaseService.RetrievalContext context = knowledgeBases.buildRetrieval(ids, query);
                 if (context == null || context.noEvidence()) {
                     return new WorkflowExecutor.Retrieved(null, List.of(), List.of());
