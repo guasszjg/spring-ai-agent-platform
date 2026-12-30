@@ -6,6 +6,7 @@ import com.shimeta.security.CurrentActor;
 import com.shimeta.security.audit.AuditedAction;
 import com.shimeta.service.AuditRecorder;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -24,10 +25,10 @@ import java.util.Map;
 @RequestMapping("/api")
 public class WorkflowController {
 
-    public record CreateRequest(String name, String description, String template) {
+    public record CreateRequest(String name, String description, String template, String icon) {
     }
 
-    public record UpdateRequest(String name, String description, String status) {
+    public record UpdateRequest(String name, String description, String status, String icon) {
     }
 
     public record DraftRequest(Long revision, WorkflowDefinition definition) {
@@ -80,7 +81,7 @@ public class WorkflowController {
     @PostMapping("/workflows")
     public ApiResponse<WorkflowService.Detail> create(@RequestBody CreateRequest request) {
         WorkflowService.Detail created = service.create(CurrentActor.get(), request.name(), request.description(),
-                request.template());
+                request.template(), request.icon());
         audit("workflow.create", "WORKFLOW", created.id(), "LOW", null);
         return ApiResponse.ok(created);
     }
@@ -93,7 +94,15 @@ public class WorkflowController {
     @AuditedAction(action = "workflow.update", resourceType = "WORKFLOW")
     @PatchMapping("/workflows/{id}")
     public ApiResponse<WorkflowService.Detail> update(@PathVariable String id, @RequestBody UpdateRequest request) {
-        return ApiResponse.ok(service.update(CurrentActor.get(), id, request.name(), request.description(), request.status()));
+        return ApiResponse.ok(service.update(CurrentActor.get(), id, request.name(), request.description(), request.status(),
+                request.icon()));
+    }
+
+    @AuditedAction(action = "workflow.delete", resourceType = "WORKFLOW", riskLevel = "HIGH")
+    @DeleteMapping("/workflows/{id}")
+    public ApiResponse<Void> delete(@PathVariable String id) {
+        service.delete(CurrentActor.get(), id);
+        return ApiResponse.ok(null);
     }
 
     @PostMapping("/workflows/{id}/copy")

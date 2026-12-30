@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -34,14 +35,17 @@ public class WorkflowService {
 
     static final int MAX_DRAFT_CHARS = 200_000;
     static final int MAX_EDGES = 200;
+    /** 页面可选的图标，和前端 utils/workflowIcons.js 一致 */
+    static final Set<String> ICONS = Set.of("flow", "chat", "route", "branch", "bot", "book", "shop", "gift",
+            "car", "ticket", "headset", "bolt");
 
     /** 列表行 */
-    public record Summary(String id, String name, String description, String status, String ownerId, String ownerName,
+    public record Summary(String id, String name, String description, String icon, String status, String ownerId, String ownerName,
                           long revision, Integer latestVersion, boolean unpublished, int bindingCount,
                           LocalDateTime updatedAt) {
     }
 
-    public record Detail(String id, String name, String description, String status, long revision,
+    public record Detail(String id, String name, String description, String icon, String status, long revision,
                          WorkflowDefinition definition, Integer latestVersion, boolean unpublished,
                          LocalDateTime updatedAt) {
     }
@@ -106,7 +110,7 @@ public class WorkflowService {
         Map<String, String> owners = names.usernames(slice.stream().map(WorkflowRecord::getOwnerId).collect(Collectors.toSet()));
         List<Summary> rows = slice.stream().map(w -> {
             WorkflowVersion latest = versions.findFirstByWorkflowIdOrderByVersionNoDesc(w.getId()).orElse(null);
-            return new Summary(w.getId(), w.getName(), w.getDescription(), w.getStatus(), w.getOwnerId(),
+            return new Summary(w.getId(), w.getName(), w.getDescription(), w.getIcon(), w.getStatus(), w.getOwnerId(),
                     OwnerNameResolver.lookup(owners, w.getOwnerId()), w.getRevision(),
                     latest == null ? null : latest.getVersionNo(), unpublished(w, latest),
                     liveBindings(w.getId()).size(), w.getUpdatedAt());
@@ -116,15 +120,21 @@ public class WorkflowService {
 
     /** @param template BLANK 只有开始和结束；DEMO 条件分支示例；MEMBER 会员问答 */
     public Detail create(CurrentActor actor, String name, String description, String template) {
+        return create(actor, name, description, template, null);
+    }
+
+    public Detail create(CurrentActor actor, String name, String description, String template, String icon) {
         requireEditor(actor);
-        return insert(actor, name(name), text(description, 500), "DEMO".equals(template) ? demo()
+        String chosen = icon != null ? icon(icon) : "MEMBER".equals(template) ? "chat"
+                : "NAVIGATION".equals(template) ? "route" : "DEMO".equals(template) ? "branch" : "flow";
+        return insert(actor, name(name), text(description, 500), chosen, "DEMO".equals(template) ? demo()
                 : "MEMBER".equals(template) ? member() : "NAVIGATION".equals(template) ? navigation() : blank());
     }
 
     public Detail copy(CurrentActor actor, String id) {
         WorkflowRecord source = readable(actor, id);
         String copyName = source.getName().length() > 94 ? source.getName().substring(0, 94) : source.getName();
-        return insert(actor, copyName + "（副本）", source.getDescription(), parse(source.getDraft()));
+        return insert(actor, copyName + "（副本）", source.getDescription(), source.getIcon(), parse(source.getDraft()));
     }
 
     @Transactional(readOnly = true)
@@ -133,7 +143,14 @@ public class WorkflowService {
     }
 
     public Detail update(CurrentActor actor, String id, String name, String description, String status) {
+        return update(actor, id, name, description, status, null);
+    }
+
+    public Detail update(CurrentActor actor, String id, String name, String description, String status, String icon) {
         WorkflowRecord record = locked(actor, id);
+        if (icon != null) {
+            record.setIcon(icon(icon));
+        }
         if (name != null) {
             record.setName(name(name));
         }
@@ -163,6 +180,17 @@ public class WorkflowService {
         record.setRevision(record.getRevision() + 1);
         record.setUpdatedAt(LocalDateTime.now());
         return detail(workflows.save(record));
+    }
+
+    /** 连版本一起删掉；还有智能体在用时不能删。绑定切换记录保留备查 */
+    public void delete(CurrentActor actor, String id) {
+        WorkflowRecord record = locked(actor, id);
+        if (!liveBindings(id).isEmpty()) {
+            throw new WorkflowException(HttpStatus.CONFLICT, "还有智能体在用这个工作流，先删掉那些智能体");
+        }
+        bindings.deleteAll(bindings.findByWorkflowId(id));
+        versions.deleteAll(versions.findByWorkflowIdOrderByVersionNoDesc(id));
+        workflows.delete(record);
     }
 
     // ==================== 版本 ====================
@@ -319,12 +347,14 @@ public class WorkflowService {
         return bindings.findByWorkflowId(workflowId).stream().filter(b -> agents.existsById(b.getAgentId())).toList();
     }
 
-    private Detail insert(CurrentActor actor, String name, String description, WorkflowDefinition definition) {
+    private Detail insert(CurrentActor actor, String name, String description, String icon,
+                          WorkflowDefinition definition) {
         WorkflowRecord record = new WorkflowRecord();
         record.setId(UUID.randomUUID().toString());
         record.setOwnerId(actor.getUserId());
         record.setName(name);
         record.setDescription(description);
+        record.setIcon(icon);
         record.setDraft(write(definition));
         record.setCreatedAt(LocalDateTime.now());
         record.setUpdatedAt(record.getCreatedAt());
@@ -333,7 +363,7 @@ public class WorkflowService {
 
     private Detail detail(WorkflowRecord record) {
         WorkflowVersion latest = versions.findFirstByWorkflowIdOrderByVersionNoDesc(record.getId()).orElse(null);
-        return new Detail(record.getId(), record.getName(), record.getDescription(), record.getStatus(),
+        return new Detail(record.getId(), record.getName(), record.getDescription(), record.getIcon(), record.getStatus(),
                 record.getRevision(), parse(record.getDraft()), latest == null ? null : latest.getVersionNo(),
                 unpublished(record, latest), record.getUpdatedAt());
     }
@@ -360,6 +390,13 @@ public class WorkflowService {
         String value = name == null ? "" : name.trim();
         if (value.isEmpty() || value.length() > 100) {
             throw bad("名称不能为空，最多 100 字");
+        }
+        return value;
+    }
+
+    private static String icon(String value) {
+        if (!ICONS.contains(value)) {
+            throw bad("没有这个图标");
         }
         return value;
     }

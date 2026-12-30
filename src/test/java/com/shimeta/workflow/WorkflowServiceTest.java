@@ -39,10 +39,12 @@ class WorkflowServiceTest {
     private final CurrentActor admin = new CurrentActor("u0", "admin", UserRole.SUPER_ADMIN);
 
     private WorkflowService service;
+    private WorkflowRecordRepository workflowRepo;
 
     @BeforeEach
     void setUp() {
         WorkflowRecordRepository workflows = mock(WorkflowRecordRepository.class);
+        workflowRepo = workflows;
         when(workflows.save(any())).thenAnswer(i -> {
             WorkflowRecord r = i.getArgument(0);
             records.put(r.getId(), r);
@@ -187,6 +189,25 @@ class WorkflowServiceTest {
         assertThat(status(() -> service.createWorkflowAgent(alice, flow.id(), "source", v1.id(), "新的")))
                 .isEqualTo(HttpStatus.FORBIDDEN);
         assertThat(bindingRows).isEmpty();
+    }
+
+    @Test
+    void iconsAndDelete() {
+        org.mockito.Mockito.doAnswer(i -> records.remove(i.<WorkflowRecord>getArgument(0).getId()))
+                .when(workflowRepo).delete(any());
+        WorkflowService.Detail flow = service.create(alice, "问答", null, "MEMBER");
+        assertThat(flow.icon()).isEqualTo("chat");
+        assertThat(service.update(alice, flow.id(), null, null, null, "gift").icon()).isEqualTo("gift");
+        assertThat(service.copy(alice, flow.id()).icon()).isEqualTo("gift");
+        assertThat(status(() -> service.update(alice, flow.id(), null, null, null, "x"))).isEqualTo(HttpStatus.BAD_REQUEST);
+
+        WorkflowService.VersionInfo v1 = service.publish(alice, flow.id(), 1L, null);
+        service.createWorkflowAgent(alice, flow.id(), "source", v1.id(), "在用");
+        assertThat(status(() -> service.delete(alice, flow.id()))).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(status(() -> service.delete(bob, flow.id()))).isEqualTo(HttpStatus.NOT_FOUND);
+        agentRows.clear();
+        service.delete(alice, flow.id());
+        assertThat(records).doesNotContainKey(flow.id());
     }
 
     @Test
