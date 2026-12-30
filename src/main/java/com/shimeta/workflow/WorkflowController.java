@@ -86,6 +86,11 @@ public class WorkflowController {
         return ApiResponse.ok(service.list(CurrentActor.get(), keyword, status, page, size));
     }
 
+    @GetMapping("/workflows/stats")
+    public ApiResponse<WorkflowService.Stats> stats() {
+        return ApiResponse.ok(service.stats(CurrentActor.get()));
+    }
+
     /** 节点可选的知识库、模型通道和工具 */
     @GetMapping("/workflows/resources")
     public ApiResponse<Map<String, Object>> resources() {

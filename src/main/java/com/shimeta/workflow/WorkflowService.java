@@ -40,6 +40,10 @@ public class WorkflowService {
                           String releaseState, Integer onlineVersion, LocalDateTime updatedAt) {
     }
 
+    /** 列表页顶部的数字 */
+    public record Stats(long total, long online, long changed, long archived) {
+    }
+
     public record Detail(String id, String name, String description, String icon, String status, long revision,
                          WorkflowDefinition definition, Integer latestVersion, boolean unpublished,
                          String releaseState, Integer onlineVersion, long releaseRevision, LocalDateTime updatedAt) {
@@ -97,6 +101,18 @@ public class WorkflowService {
                     w.getReleaseState(), onlineNo(w), w.getUpdatedAt());
         }).toList();
         return new PageResult<>(rows, found.size(), safePage, safeSize);
+    }
+
+    @Transactional(readOnly = true)
+    public Stats stats(CurrentActor actor) {
+        requireEditor(actor);
+        List<WorkflowRecord> all = actor.isSuperAdmin() ? workflows.findAll() : workflows.findByOwnerId(actor.getUserId());
+        List<WorkflowRecord> active = all.stream().filter(w -> WorkflowRecord.ACTIVE.equals(w.getStatus())).toList();
+        long changed = active.stream().filter(w -> unpublished(w,
+                versions.findFirstByWorkflowIdOrderByVersionNoDesc(w.getId()).orElse(null))).count();
+        return new Stats(active.size(),
+                active.stream().filter(w -> WorkflowRecord.ONLINE.equals(w.getReleaseState())).count(),
+                changed, all.size() - active.size());
     }
 
     /** @param template BLANK 只有开始和结束；DEMO 条件分支示例；MEMBER 会员问答 */
