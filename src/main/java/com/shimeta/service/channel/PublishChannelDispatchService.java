@@ -35,6 +35,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -44,6 +45,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 /**
@@ -69,7 +71,7 @@ public class PublishChannelDispatchService {
     private final OpenChatService openChatService;
     private final RateLimiter rateLimiter;
     private final ObjectMapper objectMapper;
-    private final HttpClient httpClient;
+    private HttpClient httpClient;
     private final ExecutorService executor;
 
     /** 事件去重缓存：避免飞书/企微/公众号重试导致重复调用大模型 */
@@ -111,8 +113,103 @@ public class PublishChannelDispatchService {
             String conversationId,
             long tokens,
             long latencyMs,
-            String error
-    ) {}
+            String error,
+            List<String> images,
+            List<String> videos
+    ) {
+        DispatchResult(boolean success, boolean ignored, String reply, String conversationId, long tokens,
+                       long latencyMs, String error) {
+            this(success, ignored, reply, conversationId, tokens, latencyMs, error, List.of(), List.of());
+        }
+    }
+
+    private ChannelMedia media = new ChannelMedia();
+    private com.shimeta.config.PublicUrlResolver urlResolver;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setMedia(ChannelMedia media, com.shimeta.config.PublicUrlResolver urlResolver) {
+        this.media = media;
+        this.urlResolver = urlResolver;
+    }
+
+    void setHttpClient(HttpClient httpClient) {
+        this.httpClient = httpClient;
+    }
+
+    /** 回调请求进来时用的地址：拼图片、视频链接用（配置了 app.public-base-url 时以配置为准） */
+    private String publicBase(HttpServletRequest request) {
+        return urlResolver == null ? "" : urlResolver.baseUrl(request);
+    }
+
+    private interface PictureSender {
+        void send(ChannelMedia.Picture picture) throws Exception;
+    }
+
+    /** 文字发完后逐张发图；读不出或发不出的图改发链接，不影响文字 */
+    private void sendImages(AgentPublishChannel ch, String platform, List<String> urls, String base,
+                            PictureSender sender, Consumer<String> textSender) {
+        List<String> failed = new ArrayList<>();
+        for (String url : urls) {
+            var picture = media.load(url, base);
+            if (picture.isEmpty()) {
+                failed.add(url);
+                continue;
+            }
+            try {
+                sender.send(picture.get());
+            } catch (Exception e) {
+                recordErrorSafe(ch.getId(), platform + "发送图片失败: " + e.getMessage());
+                failed.add(url);
+            }
+        }
+        if (!failed.isEmpty()) {
+            textSender.accept(ChannelMedia.withLinks("", "图片", failed, base));
+        }
+    }
+
+    private JsonNode send(HttpRequest.Builder builder) throws Exception {
+        HttpResponse<String> resp = httpClient.send(builder.timeout(Duration.ofSeconds(20)).build(),
+                HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        if (resp.statusCode() >= 300) {
+            throw new IllegalStateException("HTTP " + resp.statusCode() + ": " + truncate(resp.body(), 200));
+        }
+        JsonNode node = objectMapper.readTree(hasText(resp.body()) ? resp.body() : "{}");
+        int code = node.path("errcode").asInt(node.path("code").asInt(0));
+        if (code != 0) {
+            throw new IllegalStateException(code + " " + node.path("errmsg").asText(node.path("msg").asText(node.path("message").asText(""))));
+        }
+        return node;
+    }
+
+    private JsonNode postJson(String url, Object body, String... headers) throws Exception {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url))
+                .header("Content-Type", "application/json; charset=utf-8")
+                .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)));
+        if (headers.length > 0) {
+            builder.headers(headers);
+        }
+        return send(builder);
+    }
+
+    private JsonNode postFile(String url, Map<String, String> fields, String fileField,
+                              ChannelMedia.Picture picture, String... headers) throws Exception {
+        ChannelMedia.Multipart multipart = ChannelMedia.multipart(fields, fileField, picture);
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url))
+                .header("Content-Type", multipart.contentType())
+                .POST(HttpRequest.BodyPublishers.ofByteArray(multipart.body()));
+        if (headers.length > 0) {
+            builder.headers(headers);
+        }
+        return send(builder);
+    }
+
+    private static String required(JsonNode node, String field) {
+        String value = node.path(field).asText("");
+        if (!hasText(value)) {
+            throw new IllegalStateException("返回里没有 " + field);
+        }
+        return value;
+    }
 
     // ==================== 1. 飞书机器人 ====================
 
@@ -160,11 +257,12 @@ public class PublishChannelDispatchService {
             String text = contentJson.path("text").asText("");
             boolean isAtBot = !isGroup || message.path("mentions").isArray() && message.path("mentions").size() > 0;
             String remoteIp = clientIp(request);
+            String base = publicBase(request);
 
             executor.submit(() -> {
                 DispatchResult res = invokeAgent(ch, "feishu:" + chatId + ":" + senderId, text, isGroup, isAtBot, false, remoteIp);
                 if (!res.ignored() && hasText(res.reply()) && hasText(messageId)) {
-                    replyFeishuMessage(ch, config, secrets, messageId, res.reply());
+                    deliverFeishu(ch, config, secrets, messageId, res, base);
                 }
             });
             return ResponseEntity.ok(Map.of("code", 0, "msg", "ok"));
@@ -173,6 +271,20 @@ public class PublishChannelDispatchService {
             log.warn("Feishu webhook error channel={}: {}", ch.getId(), e.getMessage());
             return ResponseEntity.badRequest().body(Map.of("code", 400, "msg", e.getMessage()));
         }
+    }
+
+    private void deliverFeishu(AgentPublishChannel ch, Map<String, String> config, Map<String, String> secrets,
+                               String messageId, DispatchResult res, String base) {
+        replyFeishuMessage(ch, config, secrets, messageId, ChannelMedia.withLinks(res.reply(), "视频", res.videos(), base));
+        sendImages(ch, "飞书", res.images(), base, picture -> {
+            String token = getFeishuTenantToken(ch.getId(), config.get("appId"), secrets.get("appSecret"));
+            JsonNode uploaded = postFile("https://open.feishu.cn/open-apis/im/v1/images", Map.of("image_type", "message"),
+                    "image", picture, "Authorization", "Bearer " + token);
+            String imageKey = required(uploaded.path("data"), "image_key");
+            postJson("https://open.feishu.cn/open-apis/im/v1/messages/" + messageId + "/reply",
+                    Map.of("msg_type", "image", "content", objectMapper.writeValueAsString(Map.of("image_key", imageKey))),
+                    "Authorization", "Bearer " + token);
+        }, links -> replyFeishuMessage(ch, config, secrets, messageId, links));
     }
 
     private void replyFeishuMessage(AgentPublishChannel ch, Map<String, String> config, Map<String, String> secrets,
@@ -245,11 +357,15 @@ public class PublishChannelDispatchService {
             String sessionWebhook = root.path("sessionWebhook").asText("");
             String remoteIp = clientIp(request);
 
+            String base = publicBase(request);
             // 钉钉企业机器人 Outgoing 仅在被 @ 时回调（或私聊），因此 isAtBot = true
             executor.submit(() -> {
                 DispatchResult res = invokeAgent(ch, "dingtalk:" + convId + ":" + senderId, text, isGroup, true, false, remoteIp);
                 if (!res.ignored() && hasText(res.reply()) && hasText(sessionWebhook)) {
-                    replyDingTalkSessionWebhook(ch, sessionWebhook, res.reply());
+                    replyDingTalkSessionWebhook(ch, sessionWebhook, ChannelMedia.withLinks(res.reply(), "视频", res.videos(), base));
+                    // 钉钉机器人用 Markdown 带图，图片地址要钉钉能访问到
+                    res.images().forEach(url -> replyDingTalkSessionWebhook(ch, sessionWebhook,
+                            "![图片](" + ChannelMedia.absolute(url, base) + ")"));
                 }
             });
             return ResponseEntity.ok(Map.of("msgtype", "empty"));
@@ -341,7 +457,8 @@ public class PublishChannelDispatchService {
 
             // 兼容企微智能机器人 JSON 回调格式 与 企业微信自建应用 XML 回调格式
             if (dec.content().trim().startsWith("{")) {
-                return handleWeComJsonPayload(ch, dec.content(), dec.receiveId(), token, aesKey, timestamp, nonce, remoteIp);
+                return handleWeComJsonPayload(ch, dec.content(), dec.receiveId(), token, aesKey, timestamp, nonce, remoteIp,
+                        publicBase(request));
             }
             Map<String, String> xml = ChannelCryptoUtils.parseFlatXml(dec.content());
             String msgId = xml.getOrDefault("MsgId", "");
@@ -356,6 +473,8 @@ public class PublishChannelDispatchService {
             String toUser = xml.getOrDefault("ToUserName", dec.receiveId());
             String content = xml.getOrDefault("Content", "");
 
+            String base = publicBase(request);
+            boolean canPush = hasText(config.get("corpId")) && hasText(config.get("agentId")) && hasText(secrets.get("corpSecret"));
             CompletableFuture<DispatchResult> future = CompletableFuture.supplyAsync(
                     () -> invokeAgent(ch, "wecom:" + fromUser, content, false, true, false, remoteIp), executor);
             try {
@@ -363,14 +482,24 @@ public class PublishChannelDispatchService {
                 if (res.ignored() || !hasText(res.reply())) {
                     return ResponseEntity.ok("success");
                 }
-                String replyXml = ChannelCryptoUtils.buildWeChatTextReplyXml(fromUser, toUser, System.currentTimeMillis() / 1000, res.reply());
+                String replyText = ChannelMedia.withLinks(res.reply(), "视频", res.videos(), base);
+                if (!canPush) {
+                    replyText = ChannelMedia.withLinks(replyText, "图片", res.images(), base);
+                } else if (!res.images().isEmpty()) {
+                    executor.submit(() -> pushWeComImages(ch, config, secrets, fromUser, res.images(), base));
+                }
+                String replyXml = ChannelCryptoUtils.buildWeChatTextReplyXml(fromUser, toUser, System.currentTimeMillis() / 1000, replyText);
                 String encXml = ChannelCryptoUtils.buildWeChatEncryptedReplyXml(aesKey, token, dec.receiveId(), replyXml, timestamp, nonce);
                 return ResponseEntity.ok().header("Content-Type", "application/xml; charset=UTF-8").body(encXml);
             } catch (java.util.concurrent.TimeoutException te) {
                 // 超时则异步通过企微应用主动消息推送
                 future.thenAccept(res -> {
                     if (!res.ignored() && hasText(res.reply())) {
-                        pushWeComActiveMessage(ch, config, secrets, fromUser, res.reply());
+                        pushWeComActiveMessage(ch, config, secrets, fromUser,
+                                ChannelMedia.withLinks(res.reply(), "视频", res.videos(), base));
+                        if (canPush) {
+                            pushWeComImages(ch, config, secrets, fromUser, res.images(), base);
+                        }
                     }
                 });
                 return ResponseEntity.ok("success");
@@ -382,7 +511,8 @@ public class PublishChannelDispatchService {
     }
 
     private ResponseEntity<String> handleWeComJsonPayload(AgentPublishChannel ch, String jsonText, String receiveId,
-                                                          String token, String aesKey, String timestamp, String nonce, String remoteIp) throws Exception {
+                                                          String token, String aesKey, String timestamp, String nonce, String remoteIp,
+                                                          String base) throws Exception {
         JsonNode node = objectMapper.readTree(jsonText);
         String msgId = node.path("msgid").asText("");
         if (isDuplicate(ch.getId(), msgId)) {
@@ -396,10 +526,7 @@ public class PublishChannelDispatchService {
         if (res.ignored() || !hasText(res.reply())) {
             return ResponseEntity.ok("success");
         }
-        String plainReply = objectMapper.writeValueAsString(Map.of(
-                "msgtype", "markdown",
-                "markdown", Map.of("content", res.reply())
-        ));
+        String plainReply = objectMapper.writeValueAsString(weComBotReply(res, base));
         String encrypted = ChannelCryptoUtils.encryptWeChatAes(aesKey, plainReply, receiveId);
         String sig = ChannelCryptoUtils.sha1Signature(token, timestamp, nonce, encrypted);
         String respJson = objectMapper.writeValueAsString(Map.of(
@@ -409,6 +536,44 @@ public class PublishChannelDispatchService {
                 "nonce", nonce
         ));
         return ResponseEntity.ok().header("Content-Type", "application/json; charset=UTF-8").body(respJson);
+    }
+
+    /** 智能机器人：没有图时回 Markdown；有图时回一次性结束的流式消息，图片放在 msg_item 里（官方唯一支持带图的被动回复） */
+    private Map<String, Object> weComBotReply(DispatchResult res, String base) {
+        String content = ChannelMedia.withLinks(res.reply(), "视频", res.videos(), base);
+        List<Map<String, Object>> items = new ArrayList<>();
+        List<String> failed = new ArrayList<>();
+        for (String url : res.images()) {
+            var picture = media.load(url, base);
+            if (picture.isEmpty()) {
+                failed.add(url);
+                continue;
+            }
+            items.add(Map.of("msgtype", "image",
+                    "image", Map.of("base64", picture.get().base64(), "md5", picture.get().md5())));
+        }
+        content = ChannelMedia.withLinks(content, "图片", failed, base);
+        if (items.isEmpty()) {
+            return Map.of("msgtype", "markdown", "markdown", Map.of("content", content));
+        }
+        return Map.of("msgtype", "stream", "stream", Map.of(
+                "id", UUID.randomUUID().toString().replace("-", ""),
+                "finish", true,
+                "content", content,
+                "msg_item", items));
+    }
+
+    private void pushWeComImages(AgentPublishChannel ch, Map<String, String> config, Map<String, String> secrets,
+                                 String toUser, List<String> images, String base) {
+        sendImages(ch, "企业微信", images, base, picture -> {
+            String token = getWeComToken(ch.getId(), config.get("corpId"), secrets.get("corpSecret"));
+            String mediaId = required(postFile("https://qyapi.weixin.qq.com/cgi-bin/media/upload?access_token=" + token
+                    + "&type=image", Map.of(), "media", picture), "media_id");
+            postJson("https://qyapi.weixin.qq.com/cgi-bin/message/send?access_token=" + token,
+                    Map.of("touser", toUser, "msgtype", "image",
+                            "agentid", Integer.parseInt(config.get("agentId").trim()),
+                            "image", Map.of("media_id", mediaId)));
+        }, links -> pushWeComActiveMessage(ch, config, secrets, toUser, links));
     }
 
     private void pushWeComActiveMessage(AgentPublishChannel ch, Map<String, String> config, Map<String, String> secrets,
@@ -514,6 +679,8 @@ public class PublishChannelDispatchService {
             String content = xml.getOrDefault("Content", "");
             String remoteIp = clientIp(request);
 
+            String base = publicBase(request);
+            boolean canPush = hasText(config.get("appId")) && hasText(secrets.get("appSecret"));
             CompletableFuture<DispatchResult> future = CompletableFuture.supplyAsync(
                     () -> invokeAgent(ch, "wxmp:" + fromUser, content, false, true, false, remoteIp), executor);
             try {
@@ -521,12 +688,22 @@ public class PublishChannelDispatchService {
                 if (res.ignored() || !hasText(res.reply())) {
                     return ResponseEntity.ok("success");
                 }
-                return buildWeChatMpXmlResponse(fromUser, toUser, res.reply(), encrypted, aesKey, token, config.get("appId"), timestamp, nonce);
+                String replyText = ChannelMedia.withLinks(res.reply(), "视频", res.videos(), base);
+                if (!canPush) {
+                    replyText = ChannelMedia.withLinks(replyText, "图片", res.images(), base);
+                } else if (!res.images().isEmpty()) {
+                    executor.submit(() -> pushWeChatMpImages(ch, config, secrets, fromUser, res.images(), base));
+                }
+                return buildWeChatMpXmlResponse(fromUser, toUser, replyText, encrypted, aesKey, token, config.get("appId"), timestamp, nonce);
             } catch (java.util.concurrent.TimeoutException te) {
                 // 超过微信 5 秒限制：先返回 success，后台完成后调用客服消息接口回推
                 future.thenAccept(res -> {
                     if (!res.ignored() && hasText(res.reply())) {
-                        pushWeChatMpCustomMessage(ch, config, secrets, fromUser, res.reply());
+                        pushWeChatMpCustomMessage(ch, config, secrets, fromUser,
+                                ChannelMedia.withLinks(res.reply(), "视频", res.videos(), base));
+                        if (canPush) {
+                            pushWeChatMpImages(ch, config, secrets, fromUser, res.images(), base);
+                        }
                     }
                 });
                 return ResponseEntity.ok("success");
@@ -545,6 +722,17 @@ public class PublishChannelDispatchService {
                 ? ChannelCryptoUtils.buildWeChatEncryptedReplyXml(aesKey, token, appId, plainXml, timestamp, nonce)
                 : plainXml;
         return ResponseEntity.ok().header("Content-Type", "application/xml; charset=UTF-8").body(body);
+    }
+
+    private void pushWeChatMpImages(AgentPublishChannel ch, Map<String, String> config, Map<String, String> secrets,
+                                    String openId, List<String> images, String base) {
+        sendImages(ch, "公众号", images, base, picture -> {
+            String token = getWeChatMpToken(ch.getId(), config.get("appId"), secrets.get("appSecret"));
+            String mediaId = required(postFile("https://api.weixin.qq.com/cgi-bin/media/upload?access_token=" + token
+                    + "&type=image", Map.of(), "media", picture), "media_id");
+            postJson("https://api.weixin.qq.com/cgi-bin/message/custom/send?access_token=" + token,
+                    Map.of("touser", openId, "msgtype", "image", "image", Map.of("media_id", mediaId)));
+        }, links -> pushWeChatMpCustomMessage(ch, config, secrets, openId, links));
     }
 
     private void pushWeChatMpCustomMessage(AgentPublishChannel ch, Map<String, String> config, Map<String, String> secrets,
@@ -623,6 +811,11 @@ public class PublishChannelDispatchService {
         out.put("success", res.success());
         out.put("ignored", res.ignored());
         out.put("reply", res.reply());
+        String base = publicBase(request);
+        List<String> images = ChannelMedia.absolute(res.images(), base);
+        List<String> videos = ChannelMedia.absolute(res.videos(), base);
+        out.put("images", images);
+        out.put("videos", videos);
         out.put("conversationId", res.conversationId());
         out.put("tokens", res.tokens());
         out.put("latencyMs", res.latencyMs());
@@ -634,13 +827,14 @@ public class PublishChannelDispatchService {
         // 如配置了桥接端异步回复地址，同时回推（适配 Gewechat / Wechaty 异步回调）
         String replyUrl = channelService.readConfig(ch).get("replyWebhookUrl");
         if (!res.ignored() && hasText(res.reply()) && hasText(replyUrl)) {
-            executor.submit(() -> pushBridgeReply(ch, replyUrl, expectedSecret, body, res));
+            executor.submit(() -> pushBridgeReply(ch, replyUrl, expectedSecret, body, res, images, videos));
         }
         return ResponseEntity.ok(out);
     }
 
     private void pushBridgeReply(AgentPublishChannel ch, String replyUrl, String secret,
-                                 Map<String, Object> original, DispatchResult res) {
+                                 Map<String, Object> original, DispatchResult res,
+                                 List<String> images, List<String> videos) {
         try {
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("channelId", ch.getId());
@@ -648,6 +842,8 @@ public class PublishChannelDispatchService {
             payload.put("roomId", original.get("roomId"));
             payload.put("messageId", original.get("messageId"));
             payload.put("reply", res.reply());
+            payload.put("images", images);
+            payload.put("videos", videos);
             payload.put("conversationId", res.conversationId());
             HttpRequest req = HttpRequest.newBuilder(URI.create(replyUrl))
                     .timeout(Duration.ofSeconds(10))
@@ -697,6 +893,7 @@ public class PublishChannelDispatchService {
                 }
                 String content = d.path("content").asText("");
                 String remoteIp = clientIp(request);
+                String base = publicBase(request);
 
                 if ("C2C_MESSAGE_CREATE".equals(eventType)) {
                     String openid = d.path("author").path("user_openid").asText("");
@@ -704,7 +901,7 @@ public class PublishChannelDispatchService {
                         executor.submit(() -> {
                             DispatchResult res = invokeAgent(ch, "qq:c2c:" + openid, content, false, true, false, remoteIp);
                             if (!res.ignored() && hasText(res.reply())) {
-                                replyQqV2Message(ch, config, secrets, "/v2/users/" + openid + "/messages", msgId, res.reply());
+                                deliverQqV2(ch, config, secrets, "/v2/users/" + openid, msgId, res, base);
                             }
                         });
                     }
@@ -715,7 +912,7 @@ public class PublishChannelDispatchService {
                         executor.submit(() -> {
                             DispatchResult res = invokeAgent(ch, "qq:group:" + groupOpenid + ":" + memberOpenid, content, true, true, false, remoteIp);
                             if (!res.ignored() && hasText(res.reply())) {
-                                replyQqV2Message(ch, config, secrets, "/v2/groups/" + groupOpenid + "/messages", msgId, res.reply());
+                                deliverQqV2(ch, config, secrets, "/v2/groups/" + groupOpenid, msgId, res, base);
                             }
                         });
                     }
@@ -726,7 +923,7 @@ public class PublishChannelDispatchService {
                         executor.submit(() -> {
                             DispatchResult res = invokeAgent(ch, "qq:guild:" + channelId + ":" + userId, content, true, true, false, remoteIp);
                             if (!res.ignored() && hasText(res.reply())) {
-                                replyQqChannelMessage(ch, config, secrets, "/channels/" + channelId + "/messages", msgId, res.reply());
+                                deliverQqChannel(ch, config, secrets, "/channels/" + channelId + "/messages", msgId, res, base);
                             }
                         });
                     }
@@ -737,7 +934,7 @@ public class PublishChannelDispatchService {
                         executor.submit(() -> {
                             DispatchResult res = invokeAgent(ch, "qq:dm:" + guildId + ":" + userId, content, false, true, false, remoteIp);
                             if (!res.ignored() && hasText(res.reply())) {
-                                replyQqChannelMessage(ch, config, secrets, "/dms/" + guildId + "/messages", msgId, res.reply());
+                                deliverQqChannel(ch, config, secrets, "/dms/" + guildId + "/messages", msgId, res, base);
                             }
                         });
                     }
@@ -751,8 +948,49 @@ public class PublishChannelDispatchService {
         }
     }
 
+    private static String qqHost(Map<String, String> config) {
+        return "true".equalsIgnoreCase(config.get("sandbox"))
+                ? "https://sandbox.api.sgroup.qq.com" : "https://api.sgroup.qq.com";
+    }
+
+    /** 群聊、单聊：先传文件拿 file_info，再发富媒体消息；同一条消息的多次回复要用递增的 msg_seq */
+    private void deliverQqV2(AgentPublishChannel ch, Map<String, String> config, Map<String, String> secrets,
+                             String target, String msgId, DispatchResult res, String base) {
+        String messages = target + "/messages";
+        replyQqV2Message(ch, config, secrets, messages, msgId, 1,
+                ChannelMedia.withLinks(res.reply(), "视频", res.videos(), base));
+        AtomicLong seq = new AtomicLong(1);
+        sendImages(ch, "QQ ", res.images(), base, picture -> {
+            String token = getQqAccessToken(ch.getId(), config.get("appId"), secrets.get("appSecret"));
+            String[] headers = {"Authorization", "QQBot " + token, "X-Union-Appid", config.getOrDefault("appId", "")};
+            JsonNode uploaded = postJson(qqHost(config) + target + "/files",
+                    Map.of("file_type", 1, "file_data", picture.base64(), "srv_send_msg", false), headers);
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("content", " ");
+            body.put("msg_type", 7);
+            body.put("media", Map.of("file_info", required(uploaded, "file_info")));
+            if (hasText(msgId)) {
+                body.put("msg_id", msgId);
+                body.put("msg_seq", seq.incrementAndGet());
+            }
+            postJson(qqHost(config) + messages, body, headers);
+        }, links -> replyQqV2Message(ch, config, secrets, messages, msgId, (int) seq.incrementAndGet(), links));
+    }
+
+    /** 频道、频道私信：直接用 file_image 字段传图 */
+    private void deliverQqChannel(AgentPublishChannel ch, Map<String, String> config, Map<String, String> secrets,
+                                  String path, String msgId, DispatchResult res, String base) {
+        replyQqChannelMessage(ch, config, secrets, path, msgId,
+                ChannelMedia.withLinks(res.reply(), "视频", res.videos(), base));
+        sendImages(ch, "QQ 频道", res.images(), base, picture -> {
+            String token = getQqAccessToken(ch.getId(), config.get("appId"), secrets.get("appSecret"));
+            postFile(qqHost(config) + path, hasText(msgId) ? Map.of("msg_id", msgId) : Map.of(),
+                    "file_image", picture, "Authorization", "QQBot " + token);
+        }, links -> replyQqChannelMessage(ch, config, secrets, path, msgId, links));
+    }
+
     private void replyQqV2Message(AgentPublishChannel ch, Map<String, String> config, Map<String, String> secrets,
-                                  String path, String msgId, String replyText) {
+                                  String path, String msgId, int msgSeq, String replyText) {
         try {
             String token = getQqAccessToken(ch.getId(), config.get("appId"), secrets.get("appSecret"));
             String apiHost = "true".equalsIgnoreCase(config.get("sandbox"))
@@ -762,7 +1000,7 @@ public class PublishChannelDispatchService {
             body.put("msg_type", 0);
             if (hasText(msgId)) {
                 body.put("msg_id", msgId);
-                body.put("msg_seq", 1);
+                body.put("msg_seq", msgSeq);
             }
             HttpRequest req = HttpRequest.newBuilder(URI.create(apiHost + path))
                     .timeout(Duration.ofSeconds(10))
@@ -948,7 +1186,8 @@ public class PublishChannelDispatchService {
                         tokens = Math.max(0, num.longValue());
                     }
                     channelRepository.recordSuccessUsage(ch.getId(), tokens, today, LocalDateTime.now());
-                    return new DispatchResult(true, false, reply, resultConvId, tokens, elapsed(start), null);
+                    return new DispatchResult(true, false, reply, resultConvId, tokens, elapsed(start), null,
+                            ChannelMedia.imagesOf(data), ChannelMedia.videosOf(data));
                 }
                 String errMsg = extractErrorMessage(respBody, "HTTP " + entity.getStatusCode().value());
                 recordErrorSafe(ch.getId(), errMsg);
