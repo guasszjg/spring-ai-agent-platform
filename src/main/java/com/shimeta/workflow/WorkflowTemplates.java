@@ -119,8 +119,11 @@ public class WorkflowTemplates {
             config.remove("providerId");
             // 机器人地址带密钥，不进模板
             config.remove("webhook");
+            // 请求头里常带密钥
+            config.remove("headers");
             config.remove("model");
-            if (WorkflowDefinition.FAQ.equals(n.type()) || WorkflowDefinition.RETRIEVE.equals(n.type())) {
+            if (WorkflowDefinition.FAQ.equals(n.type()) || WorkflowDefinition.RETRIEVE.equals(n.type())
+                    || WorkflowDefinition.ENTITY.equals(n.type())) {
                 List<String> ids = WorkflowResources.knowledgeBaseIds(n);
                 if (!ids.isEmpty()) {
                     config.put("kbLabel", knowledge.computeIfAbsent(ids.stream().sorted().toList(),
@@ -140,7 +143,8 @@ public class WorkflowTemplates {
 
     /** 这个节点要不要填空位：知识库节点和没选工具的工具节点 */
     private static String slotKey(WorkflowDefinition.Node n) {
-        if (WorkflowDefinition.FAQ.equals(n.type()) || WorkflowDefinition.RETRIEVE.equals(n.type())) {
+        if (WorkflowDefinition.FAQ.equals(n.type()) || WorkflowDefinition.RETRIEVE.equals(n.type())
+                    || WorkflowDefinition.ENTITY.equals(n.type())) {
             return KNOWLEDGE + ":" + label(n, "kbLabel", "知识库");
         }
         if (WorkflowDefinition.TOOL.equals(n.type())) {

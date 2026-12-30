@@ -77,6 +77,16 @@ public class WorkflowExecutor {
 
         Generation generate(LlmCall call);
 
+        /** 发 HTTP 请求。variables 是当前可引用的值，密钥由实现方自己取 */
+        default ToolResult http(Node node, Map<String, Object> variables) {
+            throw new IllegalStateException("这里不能发请求");
+        }
+
+        /** 不含密钥的环境变量 */
+        default Map<String, String> env() {
+            return Map.of();
+        }
+
         /** 结构化名单查询，返回值的 answer 为空表示没查到 */
         default FaqResult entity(Node node, String query) {
             throw new IllegalStateException("这里不能查实体");
@@ -220,6 +230,7 @@ public class WorkflowExecutor {
         // 结构化的值（工具结果、提取结果、会话变量）另存一份原样的，列表要整个写进会话时用
         Map<String, Object> objects = new HashMap<>();
         if (services != null) {
+            services.env().forEach((name, value) -> variables.put(WorkflowDefinition.ENV + "." + name, value));
             services.session().forEach((name, value) -> {
                 objects.put(WorkflowDefinition.SESSION + "." + name, value);
                 flatten(WorkflowDefinition.SESSION + "." + name, value, variables, 0);
@@ -315,14 +326,26 @@ public class WorkflowExecutor {
                     } : null;
                     Object evidence = current.config().get("evidence");
                     try {
-                        Generation g = services.generate(new LlmCall(
+                        LlmCall call = new LlmCall(
                                 render(current.config().get("prompt"), variables),
                                 !Boolean.FALSE.equals(current.config().get("inheritAgentPrompt")),
                                 evidence == null ? null : (String) variables.get(evidence + ".text"),
                                 !Boolean.FALSE.equals(current.config().get("useHistory")),
-                                query, stream, setting(current, "providerId"), setting(current, "model")));
-                        if (g.text() == null || g.text().isBlank()) {
-                            throw new IllegalStateException("模型没有返回内容");
+                                query, stream, setting(current, "providerId"), setting(current, "model"));
+                        Generation g = null;
+                        for (int attempt = 0; g == null; attempt++) {
+                            try {
+                                g = services.generate(call);
+                                if (g.text() == null || g.text().isBlank()) {
+                                    g = null;
+                                    throw new IllegalStateException("模型没有返回内容");
+                                }
+                            } catch (RuntimeException e) {
+                                // 已经推给用户半段回答时不能重试
+                                if (emitted[0] || attempt >= retries(current)) {
+                                    throw e;
+                                }
+                            }
                         }
                         variables.put(current.id() + ".text", g.text());
                         promptTokens += g.promptTokens();
@@ -334,8 +357,14 @@ public class WorkflowExecutor {
                         if (emitted[0]) {
                             throw e;
                         }
-                        port = "error";
-                        detail = "生成失败：" + e.getMessage();
+                        String fallback = render(current.config().get("fallback"), variables);
+                        if (!fallback.isBlank()) {
+                            variables.put(current.id() + ".text", fallback);
+                            detail = "生成失败，用默认值：" + e.getMessage();
+                        } else {
+                            port = "error";
+                            detail = "生成失败：" + e.getMessage();
+                        }
                     }
                 }
                 case WorkflowDefinition.CLASSIFY -> {
@@ -368,10 +397,14 @@ public class WorkflowExecutor {
                     }
                     String function = String.valueOf(current.config().get("tool"));
                     try {
-                        ToolResult r = services.tool(function, arguments);
-                        port = r.failed() ? "error" : "ok";
+                        ToolResult r = attempt(current, () -> services.tool(function, arguments));
+                        String fallback = r.failed() ? render(current.config().get("fallback"), variables) : "";
+                        port = r.failed() && fallback.isBlank() ? "error" : "ok";
                         detail = function + (r.failed() ? " 失败：" + brief(r.text()) : " 返回 " + brief(r.text()));
-                        if (!r.failed()) {
+                        if (!fallback.isBlank()) {
+                            variables.put(current.id() + ".text", fallback);
+                            detail += "，用默认值";
+                        } else if (!r.failed()) {
                             variables.put(current.id() + ".text", r.text());
                             flatten(current.id() + ".data", r.data(), variables, 0);
                             objects.put(current.id() + ".data", r.data());
@@ -453,6 +486,53 @@ public class WorkflowExecutor {
                         flatten(prefix, value, variables, 0);
                     }
                     detail = (value == null ? "清掉 " : "记下 ") + name;
+                }
+                case WorkflowDefinition.HTTP -> {
+                    Map<String, Object> snapshot = new HashMap<>(variables);
+                    Node node = current;
+                    try {
+                        ToolResult r = attempt(current, () -> services.http(node, snapshot));
+                        String fallback = r.failed() ? render(current.config().get("fallback"), variables) : "";
+                        port = r.failed() && fallback.isBlank() ? "error" : "ok";
+                        detail = current.config().getOrDefault("method", "GET") + " " + (r.failed() ? "失败：" + brief(r.text()) : "返回 " + brief(r.text()));
+                        if (!fallback.isBlank()) {
+                            variables.put(current.id() + ".text", fallback);
+                            detail += "，用默认值";
+                        } else if (!r.failed()) {
+                            variables.put(current.id() + ".text", r.text());
+                            flatten(current.id() + ".data", r.data(), variables, 0);
+                            objects.put(current.id() + ".data", r.data());
+                        }
+                    } catch (RuntimeException e) {
+                        port = "error";
+                        detail = "请求失败：" + e.getMessage();
+                    }
+                }
+                case WorkflowDefinition.LOOP -> {
+                    Loop loop = loop(current, variables, objects, services, deadline);
+                    port = loop.failed() == 0 ? "ok" : "error";
+                    detail = "处理 " + loop.results().size() + " 项" + (loop.failed() == 0 ? "" : "，失败 " + loop.failed() + " 项：" + brief(loop.error()));
+                    Map<String, Object> data = new LinkedHashMap<>();
+                    data.put("results", loop.results());
+                    data.put("size", loop.results().size());
+                    variables.put(current.id() + ".text", String.join("\n", loop.texts()));
+                    flatten(current.id() + ".data", data, variables, 0);
+                    objects.put(current.id() + ".data", data);
+                }
+                case WorkflowDefinition.TRANSFORM -> {
+                    Map<String, Object> data = new LinkedHashMap<>();
+                    try {
+                        for (Map<?, ?> o : WorkflowValidator.items(current, "outputs")) {
+                            data.put(String.valueOf(o.get("name")), SafeExpressions.evaluate(
+                                    String.valueOf(o.get("expression")), path2 -> lookup(path2, objects, variables)));
+                        }
+                        flatten(current.id() + ".data", data, variables, 0);
+                        objects.put(current.id() + ".data", data);
+                        detail = brief(String.valueOf(data));
+                    } catch (RuntimeException e) {
+                        port = "error";
+                        detail = "处理失败：" + e.getMessage();
+                    }
                 }
                 case WorkflowDefinition.ENTITY -> {
                     try {
@@ -552,6 +632,105 @@ public class WorkflowExecutor {
         throw new IllegalStateException("流程没有走到结束节点");
     }
 
+    static final int MAX_LOOP = 10;
+    private static final java.util.concurrent.ExecutorService PARALLEL = java.util.concurrent.Executors.newFixedThreadPool(8, r -> {
+        Thread t = new Thread(r, "workflow-loop");
+        t.setDaemon(true);
+        return t;
+    });
+
+    private record Loop(List<Object> results, List<String> texts, int failed, String error) {
+    }
+
+    private static int retries(Node n) {
+        return n.config().get("retry") instanceof Number r ? Math.max(0, Math.min(3, r.intValue())) : 0;
+    }
+
+    /** 失败了按节点配置重试，最后一次的结果或异常原样给出 */
+    private static ToolResult attempt(Node n, java.util.function.Supplier<ToolResult> call) {
+        for (int i = 0; ; i++) {
+            try {
+                ToolResult r = call.get();
+                if (!r.failed() || i >= retries(n)) {
+                    return r;
+                }
+            } catch (RuntimeException e) {
+                if (i >= retries(n)) {
+                    throw e;
+                }
+            }
+        }
+    }
+
+    /** 列表每一项跑一次请求或工具；只有请求可以同时发（工具调用依赖当前线程上的会话信息） */
+    private Loop loop(Node node, Map<String, Object> variables, Map<String, Object> objects, Services services,
+                      long deadline) {
+        Object source = node.config().get("list") instanceof Map<?, ?> ref
+                ? lookup(ref.get("from") + "." + ref.get("field"), objects, variables) : null;
+        if (!(source instanceof List<?> list)) {
+            return new Loop(List.of(), List.of(), 1, "要处理的不是列表");
+        }
+        int max = node.config().get("max") instanceof Number m ? Math.max(1, Math.min(MAX_LOOP, m.intValue())) : MAX_LOOP;
+        boolean http = !"tool".equals(node.config().get("action"));
+        List<java.util.function.Supplier<ToolResult>> jobs = new ArrayList<>();
+        for (int i = 0; i < Math.min(list.size(), max); i++) {
+            Map<String, Object> scope = new HashMap<>(variables);
+            Object item = list.get(i);
+            flatten("item", item, scope, 0);
+            scope.put("item.value", item);
+            scope.put("item.index", i + 1);
+            if (http) {
+                jobs.add(() -> attempt(node, () -> services.http(node, scope)));
+            } else {
+                Map<String, Object> arguments = new LinkedHashMap<>();
+                if (node.config().get("args") instanceof Map<?, ?> args) {
+                    args.forEach((k, v) -> {
+                        String value = render(v, scope);
+                        if (!value.isBlank()) {
+                            arguments.put(String.valueOf(k), value);
+                        }
+                    });
+                }
+                String function = String.valueOf(node.config().get("tool"));
+                jobs.add(() -> attempt(node, () -> services.tool(function, arguments)));
+            }
+        }
+        List<java.util.concurrent.Future<ToolResult>> running = http && Boolean.TRUE.equals(node.config().get("parallel"))
+                ? jobs.stream().map(job -> PARALLEL.submit(job::get)).toList() : null;
+        List<Object> results = new ArrayList<>();
+        List<String> texts = new ArrayList<>();
+        int failed = 0;
+        String error = "";
+        for (int i = 0; i < jobs.size(); i++) {
+            ToolResult r;
+            try {
+                long left = deadline - System.currentTimeMillis();
+                if (left <= 0) {
+                    throw new IllegalStateException("流程运行超时");
+                }
+                r = running == null ? jobs.get(i).get()
+                        : running.get(i).get(left, java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (java.util.concurrent.ExecutionException e) {
+                r = new ToolResult(e.getCause() == null ? e.getMessage() : e.getCause().getMessage(), true);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("流程被中断", e);
+            } catch (java.util.concurrent.TimeoutException e) {
+                r = new ToolResult("超时", true);
+            } catch (RuntimeException e) {
+                r = new ToolResult(e.getMessage(), true);
+            }
+            if (r.failed()) {
+                failed++;
+                error = r.text();
+            } else {
+                results.add(r.data() != null ? r.data() : r.text());
+                texts.add(r.text());
+            }
+        }
+        return new Loop(results, texts, failed, error);
+    }
+
     static final String REWRITE_PROMPT = "结合上面的对话，把用户最后这句话改写成一个不看上文也能懂的完整问题。只输出改写后的问题，不要回答，不要解释。";
 
     public static String chosenLabel(Node n, String port) {
@@ -640,7 +819,8 @@ public class WorkflowExecutor {
         return WorkflowDefinition.FAQ.equals(type) || WorkflowDefinition.RETRIEVE.equals(type)
                 || WorkflowDefinition.LLM.equals(type) || WorkflowDefinition.CLASSIFY.equals(type)
                 || WorkflowDefinition.TOOL.equals(type) || WorkflowDefinition.EXTRACT.equals(type)
-                || WorkflowDefinition.ENTITY.equals(type) || WorkflowDefinition.REWRITE.equals(type);
+                || WorkflowDefinition.ENTITY.equals(type) || WorkflowDefinition.REWRITE.equals(type)
+                || WorkflowDefinition.HTTP.equals(type) || WorkflowDefinition.LOOP.equals(type);
     }
 
     private static String brief(String text) {

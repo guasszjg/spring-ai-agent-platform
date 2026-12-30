@@ -65,6 +65,15 @@ public class WorkflowChatService {
         this.handoffs = handoffs;
     }
 
+    private com.shimeta.workflow.WorkflowEnvService envs;
+    private com.shimeta.workflow.WorkflowHttp http;
+
+    @Autowired(required = false)
+    void setHttp(com.shimeta.workflow.WorkflowEnvService envs, com.shimeta.workflow.WorkflowHttp http) {
+        this.envs = envs;
+        this.http = http;
+    }
+
     @Autowired
     void setSessions(com.shimeta.workflow.WorkflowSessions sessions) {
         this.sessions = sessions;
@@ -316,6 +325,17 @@ public class WorkflowChatService {
             }
 
             @Override
+            public WorkflowExecutor.ToolResult http(com.shimeta.workflow.WorkflowDefinition.Node node,
+                                                    Map<String, Object> variables) {
+                return new WorkflowExecutor.ToolResult("（模拟：没有真的发请求）", false);
+            }
+
+            @Override
+            public Map<String, String> env() {
+                return real.env();
+            }
+
+            @Override
             public boolean hasHistory() {
                 return real.hasHistory();
             }
@@ -345,7 +365,23 @@ public class WorkflowChatService {
      */
     private WorkflowExecutor.Services services(Agent agent, ChatRequest request, AiChatService.StreamSink sink,
                                                String scope, CurrentActor actor) {
+        com.shimeta.workflow.WorkflowEnvService.Env env = envs == null ? com.shimeta.workflow.WorkflowEnvService.Env.EMPTY
+                : envs.env(agent.getId().substring(STANDALONE.length()));
         return new WorkflowExecutor.Services() {
+            @Override
+            public WorkflowExecutor.ToolResult http(com.shimeta.workflow.WorkflowDefinition.Node node,
+                                                    Map<String, Object> variables) {
+                if (http == null) {
+                    throw new IllegalStateException("HTTP 请求不可用");
+                }
+                return http.call(node.config(), variables, env);
+            }
+
+            @Override
+            public Map<String, String> env() {
+                return env.plain();
+            }
+
             @Override
             public WorkflowExecutor.FaqResult faq(String query) {
                 return faq((com.shimeta.workflow.WorkflowDefinition.Node) null, query);

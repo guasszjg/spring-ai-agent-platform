@@ -72,13 +72,16 @@ public class WorkflowController {
 
     private final com.shimeta.service.channel.PublishChannelService publishChannels;
 
-    public WorkflowController(com.shimeta.service.channel.PublishChannelService publishChannels,
+    private final WorkflowEnvService envs;
+
+    public WorkflowController(WorkflowEnvService envs, com.shimeta.service.channel.PublishChannelService publishChannels,
                               com.shimeta.service.share.ShareLinkService shareLinks, WorkflowRunService runLog, WorkflowService service, WorkflowValidator validator,
                               com.shimeta.service.WorkflowChatService runtime, AuditRecorder audit,
                               WorkflowResources resources, WorkflowTemplates templates) {
         this.runLog = runLog;
         this.shareLinks = shareLinks;
         this.publishChannels = publishChannels;
+        this.envs = envs;
         this.templates = templates;
         this.resources = resources;
         this.service = service;
@@ -202,6 +205,23 @@ public class WorkflowController {
         auditRealTools(id, request.realTools());
         return ApiResponse.ok(runtime.debug(CurrentActor.get(), id, request.definition(), request.message(),
                 request.inputs(), Boolean.TRUE.equals(request.realTools()), request.session(), request.history()));
+    }
+
+    public record EnvRequest(List<WorkflowEnvService.Var> variables) {
+    }
+
+    @GetMapping("/workflows/{id}/env")
+    public ApiResponse<List<WorkflowEnvService.View>> env(@PathVariable String id) {
+        service.detail(CurrentActor.get(), id);
+        return ApiResponse.ok(envs.view(id));
+    }
+
+    @PutMapping("/workflows/{id}/env")
+    public ApiResponse<List<WorkflowEnvService.View>> saveEnv(@PathVariable String id, @RequestBody EnvRequest request) {
+        service.detail(CurrentActor.get(), id);
+        List<WorkflowEnvService.View> saved = envs.save(id, request.variables());
+        audit("workflow.env.save", "WORKFLOW", id, "MEDIUM", saved.size() + " 个变量");
+        return ApiResponse.ok(saved);
     }
 
     /** 试运行的流式版本：delta 事件是正在生成的字，done 事件是完整结果 */

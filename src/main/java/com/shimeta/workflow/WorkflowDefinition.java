@@ -34,6 +34,13 @@ public record WorkflowDefinition(Integer schemaVersion, List<Node> nodes, List<E
     /** 结合历史把问题补全，下游都用补全后的问题 */
     public static final String REWRITE = "REWRITE";
     public static final String ENTITY = "ENTITY";
+    public static final String HTTP = "HTTP";
+    /** 用表达式整理数据 */
+    public static final String TRANSFORM = "TRANSFORM";
+    /** 对列表逐项发请求或调工具 */
+    public static final String LOOP = "LOOP";
+    /** 环境变量引用前缀 {{env.名字}} 和循环里的当前项 {{item.字段}}，节点 ID 不能叫这两个 */
+    public static final String ENV = "env";
     /** 会话变量的引用前缀：{{session.名字}}，节点 ID 不能叫这个 */
     public static final String SESSION = "session";
 

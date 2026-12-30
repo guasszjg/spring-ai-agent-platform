@@ -47,7 +47,8 @@ public class WorkflowValidator {
         Map<String, Node> nodes = new LinkedHashMap<>();
         for (Node n : def.nodes()) {
             if (n == null || n.id() == null || !ID.matcher(n.id()).matches()
-                    || WorkflowDefinition.SESSION.equals(n.id()) || "item".equals(n.id())) {
+                    || WorkflowDefinition.SESSION.equals(n.id()) || "item".equals(n.id())
+                    || WorkflowDefinition.ENV.equals(n.id())) {
                 issues.add(new Issue(n == null ? null : n.id(), "id", "BAD_ID", "节点 ID 只能用字母、数字、下划线和横线"));
                 continue;
             }
@@ -215,10 +216,11 @@ public class WorkflowValidator {
         if (WorkflowDefinition.RETRIEVE.equals(n.type())) {
             return List.of("found", "empty", "error");
         }
-        if (WorkflowDefinition.LLM.equals(n.type())) {
+        if (WorkflowDefinition.LLM.equals(n.type()) || WorkflowDefinition.TRANSFORM.equals(n.type())) {
             return List.of("next", "error");
         }
-        if (WorkflowDefinition.TOOL.equals(n.type())) {
+        if (WorkflowDefinition.TOOL.equals(n.type()) || WorkflowDefinition.HTTP.equals(n.type())
+                || WorkflowDefinition.LOOP.equals(n.type())) {
             return List.of("ok", "error");
         }
         if (WorkflowDefinition.EXTRACT.equals(n.type())) {
@@ -382,6 +384,40 @@ public class WorkflowValidator {
                     issues.add(new Issue(n.id(), "tool", "NO_TOOL", "请选择要调用的工具"));
                 }
             }
+            case WorkflowDefinition.HTTP -> checkHttp(n, issues);
+            case WorkflowDefinition.LOOP -> {
+                if (!(n.config().get("list") instanceof Map<?, ?> ref) || !(ref.get("from") instanceof String)
+                        || !(ref.get("field") instanceof String)) {
+                    issues.add(new Issue(n.id(), "list", "NO_LIST", "请选择要处理的列表"));
+                }
+                if ("tool".equals(n.config().get("action"))) {
+                    if (!(n.config().get("tool") instanceof String t) || t.isBlank()) {
+                        issues.add(new Issue(n.id(), "tool", "NO_TOOL", "请选择要调用的工具"));
+                    }
+                } else {
+                    checkHttp(n, issues);
+                }
+                if (n.config().get("max") != null
+                        && !(n.config().get("max") instanceof Number m && m.intValue() >= 1 && m.intValue() <= WorkflowExecutor.MAX_LOOP)) {
+                    issues.add(new Issue(n.id(), "max", "BAD_MAX", "一次最多处理 1 到 " + WorkflowExecutor.MAX_LOOP + " 项"));
+                }
+            }
+            case WorkflowDefinition.TRANSFORM -> {
+                List<Map<?, ?>> outputs = items(n, "outputs");
+                if (outputs.isEmpty() || outputs.size() > 8) {
+                    issues.add(new Issue(n.id(), "outputs", "NO_OUTPUT", "要算的内容需要 1 到 8 项"));
+                }
+                Set<String> names = new HashSet<>();
+                for (Map<?, ?> o : outputs) {
+                    if (!(o.get("name") instanceof String name) || !ID.matcher(name).matches() || !names.add(name)) {
+                        issues.add(new Issue(n.id(), "outputs", "BAD_OUTPUT", "每项要有不重复的英文或数字名称"));
+                    }
+                    String problem = SafeExpressions.check(o.get("expression") instanceof String e ? e : null);
+                    if (problem != null) {
+                        issues.add(new Issue(n.id(), "outputs", "BAD_EXPRESSION", problem));
+                    }
+                }
+            }
             case WorkflowDefinition.FAQ, WorkflowDefinition.RETRIEVE, WorkflowDefinition.ENTITY,
                  WorkflowDefinition.REWRITE, WorkflowDefinition.END -> {
             }
@@ -411,6 +447,22 @@ public class WorkflowValidator {
         }
     }
 
+    private void checkHttp(Node n, List<Issue> issues) {
+        if (!(n.config().get("url") instanceof String url) || url.isBlank() || url.length() > 2000
+                || !(url.strip().startsWith("http://") || url.strip().startsWith("https://") || url.strip().startsWith("{{env."))) {
+            issues.add(new Issue(n.id(), "url", "BAD_URL", "请填写 http(s) 开头的请求地址"));
+        }
+        if (!WorkflowHttp.METHODS.contains(String.valueOf(n.config().getOrDefault("method", "GET")))) {
+            issues.add(new Issue(n.id(), "method", "BAD_METHOD", "不支持的请求方法"));
+        }
+        if (items(n, "headers").size() > 20) {
+            issues.add(new Issue(n.id(), "headers", "TOO_MANY", "请求头最多 20 个"));
+        }
+        if (n.config().get("body") instanceof String b && b.length() > MAX_TEXT) {
+            issues.add(new Issue(n.id(), "body", "TOO_LONG", "请求体最多 " + MAX_TEXT + " 字"));
+        }
+    }
+
     /** REPLY 引用上游回答时的节点 ID；固定文字时为 null */
     static String from(Node n) {
         return n.config().get("from") instanceof String s && !s.isBlank() ? s : null;
@@ -432,7 +484,8 @@ public class WorkflowValidator {
             case WorkflowDefinition.LLM, WorkflowDefinition.TEMPLATE, WorkflowDefinition.REWRITE -> new String[]{"text", "next"};
             case WorkflowDefinition.ENTITY -> new String[]{"answer", "hit"};
             case WorkflowDefinition.OPTIONS -> new String[]{"choice", "*"};
-            case WorkflowDefinition.TOOL -> new String[]{"text", "ok"};
+            case WorkflowDefinition.TOOL, WorkflowDefinition.HTTP, WorkflowDefinition.LOOP -> new String[]{"text", "ok"};
+            case WorkflowDefinition.TRANSFORM -> new String[]{"data", "next"};
             case WorkflowDefinition.EXTRACT -> new String[]{"data", "found"};
             default -> null;
         };
@@ -448,7 +501,21 @@ public class WorkflowValidator {
             }
         }
         List<String[]> templates = new ArrayList<>();
-        for (String key : List.of("text", "prompt", "value", "images")) {
+        for (Map<?, ?> h : items(n, "headers")) {
+            if (h.get("value") instanceof String v) {
+                templates.add(new String[]{"headers", v});
+            }
+        }
+        for (Map<?, ?> o : items(n, "outputs")) {
+            if (o.get("expression") instanceof String v) {
+                templates.add(new String[]{"outputs", v});
+            }
+        }
+        if (n.config().get("list") instanceof Map<?, ?> ref) {
+            checkReference(n, "list", String.valueOf(ref.get("from")), String.valueOf(ref.get("field")),
+                    available, nodes, issues);
+        }
+        for (String key : List.of("text", "prompt", "value", "images", "url", "body", "fallback")) {
             if (n.config().get(key) instanceof String s && !(WorkflowDefinition.REPLY.equals(n.type()) && from(n) != null)) {
                 templates.add(new String[]{key, s});
             }
@@ -486,8 +553,11 @@ public class WorkflowValidator {
 
     private void checkReference(Node n, String key, String from, String field, Set<String> available,
                                 Map<String, Node> nodes, List<Issue> issues) {
-        // 会话变量随时可以引用，没记过就是空的
-        if (WorkflowDefinition.SESSION.equals(from)) {
+        // 会话变量、环境变量随时可以引用，没设过就是空的
+        if (WorkflowDefinition.SESSION.equals(from) || WorkflowDefinition.ENV.equals(from)) {
+            return;
+        }
+        if ("item".equals(from) && WorkflowDefinition.LOOP.equals(n.type())) {
             return;
         }
         Node source = nodes.get(from);
@@ -499,8 +569,9 @@ public class WorkflowValidator {
             return;
         }
         String[] out = source == null ? null : output(source.type());
-        boolean structured = source != null && (WorkflowDefinition.TOOL.equals(source.type())
-                || WorkflowDefinition.EXTRACT.equals(source.type())) && field.startsWith("data.");
+        boolean structured = source != null && Set.of(WorkflowDefinition.TOOL, WorkflowDefinition.EXTRACT,
+                WorkflowDefinition.HTTP, WorkflowDefinition.LOOP, WorkflowDefinition.TRANSFORM).contains(source.type())
+                && field.startsWith("data.");
         if (out == null || !(out[0].equals(field) || structured) || !available.contains(from + ":" + out[1])) {
             issues.add(new Issue(n.id(), key, "BAD_REFERENCE", "引用的变量在这条路上不一定有：" + from + "." + field));
         }
