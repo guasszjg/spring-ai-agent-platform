@@ -129,10 +129,19 @@ public class WorkflowChatService {
     /** 页面试运行：按节点自己选的知识库、模型和工具实际执行；不写会话、不记统计 */
     public WorkflowExecutor.Result debug(CurrentActor actor, String workflowId, WorkflowDefinition definition,
                                          String message, Map<String, Object> inputs, boolean realTools, String session) {
+        return debug(actor, workflowId, definition, message, inputs, realTools, session, null);
+    }
+
+    /** history 是试运行抽屉里前几轮对话，只给大模型节点参考 */
+    public WorkflowExecutor.Result debug(CurrentActor actor, String workflowId, WorkflowDefinition definition,
+                                         String message, Map<String, Object> inputs, boolean realTools, String session,
+                                         List<com.shimeta.model.ChatMessage> history) {
+        List<com.shimeta.model.ChatMessage> recent = history == null ? List.of()
+                : history.subList(Math.max(0, history.size() - 20), history.size());
         ChatRequest logRequest = new ChatRequest();
         logRequest.setMessage(message);
         logRequest.setAccount(actor.getUsername());
-        return standalone(actor, workflowId, message, inputs, realTools, session,
+        return standalone(actor, workflowId, message, inputs, realTools, session, recent,
                 services -> logged(workflowId, null, "debug", logRequest, null,
                         () -> executor.execute(definition, message, inputs, services, null)));
     }
@@ -166,12 +175,12 @@ public class WorkflowChatService {
     public WorkflowExecutor.NodeRun debugNode(CurrentActor actor, String workflowId, WorkflowDefinition definition,
                                               String nodeId, String message, Map<String, Object> inputs,
                                               Map<String, Object> variables, boolean realTools, String session) {
-        return standalone(actor, workflowId, message, inputs, realTools, session,
+        return standalone(actor, workflowId, message, inputs, realTools, session, List.of(),
                 services -> executor.runNode(definition, nodeId, message, inputs, variables, services));
     }
 
     private <T> T standalone(CurrentActor actor, String workflowId, String message, Map<String, Object> inputs,
-                             boolean realTools, String session,
+                             boolean realTools, String session, List<com.shimeta.model.ChatMessage> history,
                              java.util.function.Function<WorkflowExecutor.Services, T> run) {
         Agent agent = new Agent();
         agent.setId(STANDALONE + workflowId);
@@ -180,6 +189,7 @@ public class WorkflowChatService {
         request.setAgentId(agent.getId());
         request.setMessage(message);
         request.setInputs(inputs);
+        request.setHistory(history);
         request.setAccount(actor.getUsername());
         // 编辑器每次打开用一个试运行会话号，多轮之间的会话变量靠它接上
         request.setNewConversationId(session != null && session.matches("[A-Za-z0-9_-]{8,64}")

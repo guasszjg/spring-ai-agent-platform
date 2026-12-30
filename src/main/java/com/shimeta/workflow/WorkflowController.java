@@ -37,7 +37,7 @@ public class WorkflowController {
     }
 
     public record RunRequest(WorkflowDefinition definition, String message, Map<String, Object> inputs,
-                             Boolean realTools, String session) {
+                             Boolean realTools, String session, List<com.shimeta.model.ChatMessage> history) {
     }
 
     public record NodeRunRequest(WorkflowDefinition definition, String nodeId, String message,
@@ -199,7 +199,7 @@ public class WorkflowController {
         service.detail(CurrentActor.get(), id);
         auditRealTools(id, request.realTools());
         return ApiResponse.ok(runtime.debug(CurrentActor.get(), id, request.definition(), request.message(),
-                request.inputs(), Boolean.TRUE.equals(request.realTools()), request.session()));
+                request.inputs(), Boolean.TRUE.equals(request.realTools()), request.session(), request.history()));
     }
 
     /** 只试一个节点，上游的值手填 */
