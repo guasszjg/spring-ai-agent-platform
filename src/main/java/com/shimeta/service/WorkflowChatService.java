@@ -45,6 +45,13 @@ public class WorkflowChatService {
     private com.shimeta.workflow.WorkflowRecordRepository workflows;
     private com.shimeta.repository.UserRepository users;
 
+    private com.shimeta.workflow.WorkflowRunService runLog;
+
+    @Autowired
+    void setRunLog(com.shimeta.workflow.WorkflowRunService runLog) {
+        this.runLog = runLog;
+    }
+
     @Autowired
     void setSessions(com.shimeta.workflow.WorkflowSessions sessions) {
         this.sessions = sessions;
@@ -108,9 +115,10 @@ public class WorkflowChatService {
             sink.onDelta(text);
         };
         try (var navigation = new com.shimeta.mcp.NavigationTurn(request.getNavigationBinding())) {
-            WorkflowExecutor.Result result = executor.execute(definition, request.getMessage(),
-                    terminalInputs(definition, request),
-                    services(agent, request, sink, "v" + version.getVersionNo(), owner), push);
+            WorkflowExecutor.Result result = logged(workflowId, version.getVersionNo(), request.getChannel(), request,
+                    sink, () -> executor.execute(definition, request.getMessage(),
+                            terminalInputs(definition, request),
+                            services(agent, request, sink, "v" + version.getVersionNo(), owner), push));
             if (sink != null && !streamed[0] && !sink.cancelled() && result.reply() != null) {
                 sink.onDelta(result.reply());
             }
@@ -121,8 +129,37 @@ public class WorkflowChatService {
     /** 页面试运行：按节点自己选的知识库、模型和工具实际执行；不写会话、不记统计 */
     public WorkflowExecutor.Result debug(CurrentActor actor, String workflowId, WorkflowDefinition definition,
                                          String message, Map<String, Object> inputs, boolean realTools, String session) {
+        ChatRequest logRequest = new ChatRequest();
+        logRequest.setMessage(message);
+        logRequest.setAccount(actor.getUsername());
         return standalone(actor, workflowId, message, inputs, realTools, session,
-                services -> executor.execute(definition, message, inputs, services, null));
+                services -> logged(workflowId, null, "debug", logRequest, null,
+                        () -> executor.execute(definition, message, inputs, services, null)));
+    }
+
+    /** 执行并记一条运行记录；页面试运行的版本号为空 */
+    private WorkflowExecutor.Result logged(String workflowId, Integer versionNo, String channel, ChatRequest request,
+                                           AiChatService.StreamSink sink,
+                                           java.util.function.Supplier<WorkflowExecutor.Result> run) {
+        if (runLog == null) {
+            return run.get();
+        }
+        var startedAt = java.time.LocalDateTime.now();
+        long began = System.currentTimeMillis();
+        WorkflowExecutor.Result result = null;
+        String failure = "执行失败";
+        try {
+            result = run.get();
+            failure = null;
+            return result;
+        } catch (RuntimeException e) {
+            failure = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            throw e;
+        } finally {
+            runLog.record(new com.shimeta.workflow.WorkflowRunService.Entry(workflowId, versionNo, channel,
+                    request.getNewConversationId(), request.getAccount(), request.getMessage(), result, failure,
+                    sink != null && sink.cancelled(), System.currentTimeMillis() - began, startedAt));
+        }
     }
 
     /** 单节点调试。和整图调试用同一套权限、模拟工具规则 */

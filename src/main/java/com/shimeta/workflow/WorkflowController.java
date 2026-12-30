@@ -5,6 +5,7 @@ import com.shimeta.model.PageResult;
 import com.shimeta.security.CurrentActor;
 import com.shimeta.security.audit.AuditedAction;
 import com.shimeta.service.AuditRecorder;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -18,6 +19,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
@@ -62,9 +64,12 @@ public class WorkflowController {
     private final WorkflowResources resources;
     private final WorkflowTemplates templates;
 
-    public WorkflowController(WorkflowService service, WorkflowValidator validator,
+    private final WorkflowRunService runLog;
+
+    public WorkflowController(WorkflowRunService runLog, WorkflowService service, WorkflowValidator validator,
                               com.shimeta.service.WorkflowChatService runtime, AuditRecorder audit,
                               WorkflowResources resources, WorkflowTemplates templates) {
+        this.runLog = runLog;
         this.templates = templates;
         this.resources = resources;
         this.service = service;
@@ -233,6 +238,36 @@ public class WorkflowController {
     @GetMapping("/workflows/{id}/releases")
     public ApiResponse<List<WorkflowService.LogInfo>> releases(@PathVariable String id) {
         return ApiResponse.ok(service.releases(CurrentActor.get(), id));
+    }
+
+    /** 运行记录：能看工作流的人才能看它的记录 */
+    @GetMapping("/workflows/{id}/runs")
+    public ApiResponse<PageResult<WorkflowRunService.Row>> runs(
+            @PathVariable String id, @RequestParam(required = false) String status,
+            @RequestParam(required = false) String channel, @RequestParam(required = false) Integer version,
+            @RequestParam(required = false) String node, @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "10") int size) {
+        service.detail(CurrentActor.get(), id);
+        return ApiResponse.ok(runLog.list(id,
+                new WorkflowRunService.Filter(status, channel, version, node, keyword, from, to), page, size));
+    }
+
+    @GetMapping("/workflows/{id}/runs/{runId}")
+    public ApiResponse<WorkflowRunService.Detail> runDetail(@PathVariable String id, @PathVariable String runId) {
+        service.detail(CurrentActor.get(), id);
+        audit("workflow.run.view", "WORKFLOW", id, "LOW", runId);
+        return ApiResponse.ok(runLog.detail(id, runId));
+    }
+
+    @GetMapping("/workflows/{id}/run-stats")
+    public ApiResponse<WorkflowRunService.Stats> runStats(@PathVariable String id,
+                                                          @RequestParam(defaultValue = "7") int days,
+                                                          @RequestParam(required = false) Integer version,
+                                                          @RequestParam(required = false) String channel) {
+        service.detail(CurrentActor.get(), id);
+        return ApiResponse.ok(runLog.stats(id, days, version, channel));
     }
 
     @ExceptionHandler(WorkflowException.class)
