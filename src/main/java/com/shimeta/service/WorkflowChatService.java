@@ -323,15 +323,16 @@ public class WorkflowChatService {
             conversation = request.getNewConversationId();
         }
         var binding = request.getNavigationBinding();
-        Object device = binding != null ? binding.device() + "|" + binding.session()
-                : request.getInputs() == null ? null : request.getInputs().get("nav_device");
+        Object input = request.getInputs() == null ? null : request.getInputs().get("nav_device");
+        String device = binding != null ? binding.device() + "|" + binding.session() + "|" + input : String.valueOf(input);
         return agent.getId() + "|" + scope + "|" + device + "|" + request.getAccount() + "|" + conversation.trim();
     }
 
     /** 标了「来自终端凭证」的输入由凭证决定：有凭证绑定时覆盖客户端传的值 */
     public static Map<String, Object> terminalInputs(WorkflowDefinition definition, ChatRequest request) {
         var binding = request.getNavigationBinding();
-        if (binding == null) {
+        // 只有凭证锁定了设备时才覆盖；没锁定的凭证由调用方传
+        if (binding == null || binding.device() == null) {
             return request.getInputs();
         }
         Map<String, Object> inputs = request.getInputs() == null ? new java.util.LinkedHashMap<>()
@@ -342,11 +343,7 @@ public class WorkflowChatService {
             }
             for (Object o : declared) {
                 if (o instanceof Map<?, ?> m && Boolean.TRUE.equals(m.get("fromTerminal"))) {
-                    if (binding.device() == null) {
-                        inputs.remove(String.valueOf(m.get("name")));
-                    } else {
-                        inputs.put(String.valueOf(m.get("name")), binding.device());
-                    }
+                    inputs.put(String.valueOf(m.get("name")), binding.device());
                 }
             }
         }

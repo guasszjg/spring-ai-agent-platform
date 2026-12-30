@@ -153,9 +153,8 @@ public class OpenApiKeyService {
         UserRole ownerRole = UserRole.fromRaw(owner.getRole());
         OpenApiScopes.validateAgainstRole(ownerRole, request.getScopes());
         List<String> agentScope = request.getAgentScope() == null ? new ArrayList<>() : new ArrayList<>(request.getAgentScope());
-        if (ownerRole == UserRole.SUPER_ADMIN && agentScope.isEmpty()) {
-            throw new IllegalArgumentException("超级管理员凭证必须限定智能体范围，禁止 agent_scope 为空");
-        }
+        List<String> workflowScope = new ArrayList<>(request.getWorkflowScope());
+        requireSuperAdminScopes(ownerRole, request.getScopes(), agentScope, workflowScope);
         if (request.getName() == null || request.getName().isBlank()) {
             throw new IllegalArgumentException("请填写凭证名称");
         }
@@ -170,6 +169,7 @@ public class OpenApiKeyService {
         key.setKeyHash(sha256(plaintext));
         key.setScopes(request.getScopes());
         key.setAgentScope(agentScope);
+        key.setWorkflowScope(workflowScope);
         key.setIpAllowlist(request.getIpAllowlist());
         key.setRateLimitRpm(request.getRateLimitRpm());
         key.setDailyTokenQuota(validateQuota(request.getDailyTokenQuota()));
@@ -235,6 +235,23 @@ public class OpenApiKeyService {
         return result;
     }
 
+    /** 超级管理员的凭证必须写明能动哪些资源，不能是“全部” */
+    private static void requireSuperAdminScopes(UserRole ownerRole, List<String> scopes, List<String> agentScope,
+                                                List<String> workflowScope) {
+        if (ownerRole != UserRole.SUPER_ADMIN) {
+            return;
+        }
+        boolean workflows = scopes != null && scopes.contains(OpenApiScopes.WORKFLOWS_RUN);
+        boolean onlyWorkflows = workflows && scopes.stream().allMatch(x -> OpenApiScopes.WORKFLOWS_RUN.equals(x)
+                || OpenApiScopes.CONVERSATIONS_READ.equals(x));
+        if (!onlyWorkflows && (agentScope == null || agentScope.isEmpty())) {
+            throw new IllegalArgumentException("超级管理员凭证必须限定智能体范围，禁止 agent_scope 为空");
+        }
+        if (workflows && (workflowScope == null || workflowScope.isEmpty())) {
+            throw new IllegalArgumentException("超级管理员凭证必须限定工作流范围");
+        }
+    }
+
     private static boolean canChatWith(OpenApiKey key, String agentId) {
         List<String> scopes = key.getScopes() == null ? List.of() : key.getScopes();
         if (!scopes.contains(OpenApiScopes.CHAT)) {
@@ -285,6 +302,7 @@ public class OpenApiKeyService {
         newKey.setKeyHash(sha256(newPlaintext));
         newKey.setScopes(new ArrayList<>(oldKey.getScopes()));
         newKey.setAgentScope(new ArrayList<>(oldKey.getAgentScope()));
+        newKey.setWorkflowScope(new ArrayList<>(oldKey.getWorkflowScope()));
         newKey.setIpAllowlist(new ArrayList<>(oldKey.getIpAllowlist()));
         newKey.setRateLimitRpm(oldKey.getRateLimitRpm());
         newKey.setDailyTokenQuota(oldKey.getDailyTokenQuota());
@@ -405,9 +423,6 @@ public class OpenApiKeyService {
 
         if (request.getAgentScope() != null) {
             List<String> nextAgents = normalizeList(request.getAgentScope());
-            if (ownerRole == UserRole.SUPER_ADMIN && nextAgents.isEmpty()) {
-                throw new IllegalArgumentException("超级管理员凭证必须限定智能体范围，禁止 agent_scope 为空");
-            }
             List<String> prevAgents = normalizeList(key.getAgentScope());
             if (!new LinkedHashSet<>(prevAgents).equals(new LinkedHashSet<>(nextAgents))) {
                 changes.add("智能体范围 " + (prevAgents.isEmpty() ? "全部" : prevAgents.size() + " 个")
@@ -415,6 +430,18 @@ public class OpenApiKeyService {
                 permissionChanged = true;
             }
             key.setAgentScope(nextAgents);
+        }
+
+        if (request.getWorkflowScope() != null) {
+            List<String> nextWorkflows = normalizeList(request.getWorkflowScope());
+            if (!new LinkedHashSet<>(normalizeList(key.getWorkflowScope())).equals(new LinkedHashSet<>(nextWorkflows))) {
+                changes.add("工作流范围 → " + (nextWorkflows.isEmpty() ? "全部" : nextWorkflows.size() + " 个"));
+                permissionChanged = true;
+            }
+            key.setWorkflowScope(nextWorkflows);
+        }
+        if (request.getAgentScope() != null || request.getWorkflowScope() != null || request.getScopes() != null) {
+            requireSuperAdminScopes(ownerRole, key.getScopes(), key.getAgentScope(), key.getWorkflowScope());
         }
 
         if (request.getDailyTokenQuota() != null) {
@@ -597,6 +624,7 @@ public class OpenApiKeyService {
         map.put("keyPrefix", key.getKeyPrefix());
         map.put("scopes", key.getScopes());
         map.put("agentScope", key.getAgentScope());
+        map.put("workflowScope", key.getWorkflowScope());
         map.put("ipAllowlist", key.getIpAllowlist());
         map.put("rateLimitRpm", key.getRateLimitRpm());
         map.put("dailyTokenQuota", key.getDailyTokenQuota());

@@ -20,6 +20,7 @@ public final class OpenApiScopes {
     public static final String CLIENTS_WRITE = "clients:write";
     public static final String ACCOUNT_READ = "account:read";
     public static final String ACCOUNT_WRITE = "account:write";
+    public static final String WORKFLOWS_RUN = "workflows:run";
 
     private static final Map<String, String> TO_PERMISSION = new LinkedHashMap<>();
 
@@ -35,6 +36,7 @@ public final class OpenApiScopes {
         TO_PERMISSION.put(CLIENTS_WRITE, "agent:key:manage");
         TO_PERMISSION.put(ACCOUNT_READ, "agent:view");
         TO_PERMISSION.put(ACCOUNT_WRITE, "resource:share");
+        TO_PERMISSION.put(WORKFLOWS_RUN, "agent:run");
     }
 
     private OpenApiScopes() {}

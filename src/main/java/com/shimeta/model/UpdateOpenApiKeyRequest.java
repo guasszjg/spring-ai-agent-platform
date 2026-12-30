@@ -22,4 +22,7 @@ public class UpdateOpenApiKeyRequest {
     public void setDailyTokenQuota(Long dailyTokenQuota) { this.dailyTokenQuota = dailyTokenQuota; }
     public String getExpiresAt() { return expiresAt; }
     public void setExpiresAt(String expiresAt) { this.expiresAt = expiresAt; }
+    private List<String> workflowScope;
+    public List<String> getWorkflowScope() { return workflowScope; }
+    public void setWorkflowScope(List<String> workflowScope) { this.workflowScope = workflowScope; }
 }

@@ -49,6 +49,10 @@ public class OpenApiKey {
     private List<String> agentScope = new ArrayList<>();
 
     @Convert(converter = StringListJsonConverter.class)
+    @Column(name = "workflow_scope", columnDefinition = "TEXT")
+    private List<String> workflowScope = new ArrayList<>();
+
+    @Convert(converter = StringListJsonConverter.class)
     @Column(name = "ip_allowlist", columnDefinition = "TEXT")
     private List<String> ipAllowlist = new ArrayList<>();
 
@@ -139,6 +143,8 @@ public class OpenApiKey {
     public void setKeyHash(String keyHash) { this.keyHash = keyHash; }
     public List<String> getScopes() { return scopes != null ? scopes : new ArrayList<>(); }
     public void setScopes(List<String> scopes) { this.scopes = scopes != null ? scopes : new ArrayList<>(); }
+    public List<String> getWorkflowScope() { return workflowScope != null ? workflowScope : new ArrayList<>(); }
+    public void setWorkflowScope(List<String> workflowScope) { this.workflowScope = workflowScope != null ? workflowScope : new ArrayList<>(); }
     public List<String> getAgentScope() { return agentScope != null ? agentScope : new ArrayList<>(); }
     public void setAgentScope(List<String> agentScope) { this.agentScope = agentScope != null ? agentScope : new ArrayList<>(); }
     public List<String> getIpAllowlist() { return ipAllowlist != null ? ipAllowlist : new ArrayList<>(); }
