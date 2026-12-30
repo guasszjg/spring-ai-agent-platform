@@ -122,6 +122,56 @@ class WorkflowExecutorTest {
     }
 
     @Test
+    void toolDataDrivesBranch() {
+        WorkflowDefinition def = parse("""
+                {"schemaVersion":1,"nodes":[
+                 {"id":"start","type":"START","config":{"inputs":[]}},
+                 {"id":"car","type":"TOOL","config":{"tool":"park","args":{"plate":"{{start.message}}","empty":""}}},
+                 {"id":"b","type":"BRANCH","config":{"cases":[{"port":"owe","left":{"from":"car","field":"data.bill.fee"},"op":"gt","right":0}]}},
+                 {"id":"pay","type":"REPLY","config":{"text":"要付 {{car.data.bill.fee}} 元，共 {{car.data.items.size}} 条"}},
+                 {"id":"free","type":"REPLY","config":{"text":"不用付"}},
+                 {"id":"down","type":"REPLY","config":{"text":"出错了"}},
+                 {"id":"end","type":"END","config":{}}],
+                "edges":[
+                 {"from":"start","port":"next","to":"car"},
+                 {"from":"car","port":"ok","to":"b"},
+                 {"from":"car","port":"error","to":"down"},
+                 {"from":"b","port":"owe","to":"pay"},
+                 {"from":"b","port":"default","to":"free"},
+                 {"from":"pay","port":"next","to":"end"},
+                 {"from":"free","port":"next","to":"end"},
+                 {"from":"down","port":"next","to":"end"}]}
+                """);
+        assertThat(validator.validate(def)).isEmpty();
+        Map<String, Object> seen = new java.util.HashMap<>();
+        WorkflowExecutor.Services services = new WorkflowExecutor.Services() {
+            @Override
+            public WorkflowExecutor.FaqResult faq(String query) {
+                return null;
+            }
+
+            @Override
+            public WorkflowExecutor.Retrieved retrieve(String query) {
+                return null;
+            }
+
+            @Override
+            public WorkflowExecutor.Generation generate(WorkflowExecutor.LlmCall call) {
+                return null;
+            }
+
+            @Override
+            public WorkflowExecutor.ToolResult tool(String function, Map<String, Object> arguments) {
+                seen.putAll(arguments);
+                return new WorkflowExecutor.ToolResult("{}", false,
+                        Map.of("bill", Map.of("fee", 12), "items", List.of("a", "b")));
+            }
+        };
+        assertThat(executor.execute(def, "京A12345", Map.of(), services, null).reply()).isEqualTo("要付 12 元，共 2 条");
+        assertThat(seen).containsOnlyKeys("plate");
+    }
+
+    @Test
     void comparisons() {
         assertThat(WorkflowExecutor.matches("gt", 10, "2")).isTrue();
         assertThat(WorkflowExecutor.matches("eq", 1, "1.0")).isTrue();

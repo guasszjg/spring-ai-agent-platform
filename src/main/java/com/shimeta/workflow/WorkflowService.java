@@ -71,6 +71,7 @@ public class WorkflowService {
     private final ResourceAuthorizationService authorization;
     private final OwnerNameResolver names;
     private final ObjectMapper json = new ObjectMapper();
+    private final WorkflowResources resources;
 
     /** 回滚开关：关掉后不能再新建工作流智能体，已有的照常运行、可切版本 */
     @Value("${app.workflow.new-agents-enabled:true}")
@@ -79,7 +80,9 @@ public class WorkflowService {
     public WorkflowService(WorkflowRecordRepository workflows, WorkflowVersionRepository versions,
                            WorkflowBindingRepository bindings, WorkflowBindingLogRepository logs,
                            WorkflowValidator validator, AgentRepository agents, AgentService agentService,
-                           ResourceAuthorizationService authorization, OwnerNameResolver names) {
+                           ResourceAuthorizationService authorization, OwnerNameResolver names,
+                           WorkflowResources resources) {
+        this.resources = resources;
         this.workflows = workflows;
         this.versions = versions;
         this.bindings = bindings;
@@ -176,6 +179,7 @@ public class WorkflowService {
         if (revision == null || revision != record.getRevision()) {
             throw new WorkflowException(HttpStatus.CONFLICT, "草稿已被别处修改，请重新加载或另存副本");
         }
+        resources.checkDraft(definition, actor);
         record.setDraft(write(definition));
         record.setRevision(record.getRevision() + 1);
         record.setUpdatedAt(LocalDateTime.now());
@@ -205,7 +209,8 @@ public class WorkflowService {
         if (latest != null && latest.getSourceRevision() == record.getRevision()) {
             return info(latest, names.username(latest.getPublishedBy()), 0);
         }
-        List<WorkflowValidator.Issue> issues = validator.validate(parse(record.getDraft()));
+        List<WorkflowValidator.Issue> issues = new ArrayList<>(validator.validate(parse(record.getDraft())));
+        issues.addAll(resources.issues(parse(record.getDraft()), actor));
         if (!issues.isEmpty()) {
             throw bad("还有 " + issues.size() + " 个问题，不能发布：" + issues.get(0).message());
         }
@@ -464,10 +469,10 @@ public class WorkflowService {
         return parse("""
                 {"schemaVersion":1,"nodes":[
                  {"id":"start","type":"START","config":{"inputs":[]}},
-                 {"id":"faq","type":"FAQ","config":{}},
+                 {"id":"faq","type":"FAQ","config":{"knowledgeBaseIds":[]}},
                  {"id":"faqReply","type":"REPLY","config":{"from":"faq"}},
-                 {"id":"search","type":"RETRIEVE","config":{}},
-                 {"id":"model","type":"LLM","config":{"prompt":"回答要简短、直接。","inheritAgentPrompt":true,"useHistory":true,"evidence":"search"}},
+                 {"id":"search","type":"RETRIEVE","config":{"knowledgeBaseIds":[]}},
+                 {"id":"model","type":"LLM","config":{"prompt":"回答要简短、直接。","inheritAgentPrompt":false,"useHistory":true,"evidence":"search"}},
                  {"id":"modelReply","type":"REPLY","config":{"from":"model"}},
                  {"id":"unknown","type":"REPLY","config":{"text":"这个问题我暂时无法确认，请咨询服务台。"}},
                  {"id":"down","type":"REPLY","config":{"text":"服务暂时不可用，请稍后再试。"}},
@@ -501,10 +506,10 @@ public class WorkflowService {
                     {"port":"nav","description":"想去某个店铺或设施，问路线、在哪里、怎么走"},
                     {"port":"ask","description":"咨询活动、积分、停车、营业时间、商品等信息"}]}},
                  {"id":"go","type":"NAVIGATE","config":{"mode":"GO","tool":""}},
-                 {"id":"faq","type":"FAQ","config":{}},
+                 {"id":"faq","type":"FAQ","config":{"knowledgeBaseIds":[]}},
                  {"id":"faqReply","type":"REPLY","config":{"from":"faq"}},
-                 {"id":"search","type":"RETRIEVE","config":{}},
-                 {"id":"model","type":"LLM","config":{"prompt":"回答要简短、直接。","inheritAgentPrompt":true,"useHistory":true,"evidence":"search"}},
+                 {"id":"search","type":"RETRIEVE","config":{"knowledgeBaseIds":[]}},
+                 {"id":"model","type":"LLM","config":{"prompt":"回答要简短、直接。","inheritAgentPrompt":false,"useHistory":true,"evidence":"search"}},
                  {"id":"modelReply","type":"REPLY","config":{"from":"model"}},
                  {"id":"clarify","type":"REPLY","config":{"text":"请说要去的完整店名，或直接问想了解的事情。"}},
                  {"id":"unknown","type":"REPLY","config":{"text":"这个问题我暂时无法确认，请咨询服务台。"}},

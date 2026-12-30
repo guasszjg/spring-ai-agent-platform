@@ -97,7 +97,7 @@ class AiChatServiceNavigationWorkflowTest {
 
         var method = WorkflowService.class.getDeclaredMethod("navigation");
         method.setAccessible(true);
-        WorkflowService templates = new WorkflowService(null, null, null, null, null, null, null, null, null);
+        WorkflowService templates = new WorkflowService(null, null, null, null, null, null, null, null, null, null);
         String definition = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(method.invoke(templates))
                 .replaceFirst("\"mode\":\"SELECT\",\"tool\":\"\"", "\"mode\":\"SELECT\",\"tool\":\"" + SELECT + "\"")
                 .replaceFirst("\"tool\":\"\",\"mode\":\"SELECT\"", "\"tool\":\"" + SELECT + "\",\"mode\":\"SELECT\"")

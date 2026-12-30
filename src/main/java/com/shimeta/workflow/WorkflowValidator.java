@@ -431,7 +431,8 @@ public class WorkflowValidator {
             return;
         }
         String[] out = source == null ? null : output(source.type());
-        if (out == null || !out[0].equals(field) || !available.contains(from + ":" + out[1])) {
+        boolean structured = source != null && WorkflowDefinition.TOOL.equals(source.type()) && field.startsWith("data.");
+        if (out == null || !(out[0].equals(field) || structured) || !available.contains(from + ":" + out[1])) {
             issues.add(new Issue(n.id(), key, "BAD_REFERENCE", "引用的变量在这条路上不一定有：" + from + "." + field));
         }
     }

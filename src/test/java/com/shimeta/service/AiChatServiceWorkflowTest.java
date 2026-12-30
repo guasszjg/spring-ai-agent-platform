@@ -80,7 +80,7 @@ class AiChatServiceWorkflowTest {
         // 用 WorkflowService 里同一份会员模板
         var member = WorkflowService.class.getDeclaredMethod("member");
         member.setAccessible(true);
-        WorkflowService templates = new WorkflowService(null, null, null, null, null, null, null, null, null);
+        WorkflowService templates = new WorkflowService(null, null, null, null, null, null, null, null, null, null);
         String definition = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(member.invoke(templates));
         WorkflowBindingRepository bindings = mock(WorkflowBindingRepository.class);
         WorkflowVersionRepository versions = mock(WorkflowVersionRepository.class);
@@ -89,6 +89,42 @@ class AiChatServiceWorkflowTest {
         service.setWorkflowChatService(new WorkflowChatService(bindings, versions,
                 new WorkflowExecutor(new WorkflowValidator()), faqService, knowledgeBaseService, service,
                 agentService, mock(ResourceAuthorizationService.class)));
+    }
+
+    /** 不借智能体：节点自己选知识库；没权限或没选时走「出错」 */
+    @Test
+    void standaloneRunUsesNodeKnowledgeAndChecksPermission() throws Exception {
+        var member = WorkflowService.class.getDeclaredMethod("member");
+        member.setAccessible(true);
+        String json = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(member.invoke(
+                new WorkflowService(null, null, null, null, null, null, null, null, null, null)));
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var picked = mapper.readValue(json.replace("\"knowledgeBaseIds\":[]", "\"knowledgeBaseIds\":[\"kb9\"]"),
+                com.shimeta.workflow.WorkflowDefinition.class);
+        var blank = mapper.readValue(json, com.shimeta.workflow.WorkflowDefinition.class);
+        var resources = mock(com.shimeta.workflow.WorkflowResources.class);
+        WorkflowChatService runtime = new WorkflowChatService(mock(WorkflowBindingRepository.class),
+                mock(WorkflowVersionRepository.class), new WorkflowExecutor(new WorkflowValidator()), faqService,
+                knowledgeBaseService, service, agentService, mock(ResourceAuthorizationService.class));
+        runtime.setResources(resources, null, null);
+        var actor = new com.shimeta.security.CurrentActor("u1", "alice", com.shimeta.model.UserRole.DEVELOPER);
+        miss();
+        evidence("营业时间 10 点到 22 点");
+
+        var result = runtime.debug(actor, "w1", picked, "几点开门", java.util.Map.of(), false);
+        assertThat(result.reply()).isEqualTo("按资料回答");
+        verify(faqService).match(org.mockito.ArgumentMatchers.eq(List.of("kb9")), any(), anyDouble());
+        verify(resources, org.mockito.Mockito.atLeastOnce()).requireKnowledgeBases(actor, List.of("kb9"));
+        verify(conversationService, never()).appendTurn(any(), any(), any(), any(), any(), any(), anyLong(), anyInt(), any());
+
+        org.mockito.Mockito.doThrow(new IllegalStateException("无权使用")).when(resources)
+                .requireKnowledgeBases(any(), any());
+        var denied = runtime.debug(actor, "w1", picked, "几点开门", java.util.Map.of(), false);
+        assertThat(denied.reply()).isEqualTo("服务暂时不可用，请稍后再试。");
+        assertThat(denied.path()).anyMatch(s -> "error".equals(s.port()) && s.detail().contains("无权使用"));
+
+        var empty = runtime.debug(actor, "w1", blank, "几点开门", java.util.Map.of(), false);
+        assertThat(empty.path()).anyMatch(s -> "error".equals(s.port()) && s.detail().contains("还没选知识库"));
     }
 
     private ChatRequest request(String message) {
@@ -157,7 +193,8 @@ class AiChatServiceWorkflowTest {
         assertThat(tools.getValue()).isEmpty();
         String system = String.valueOf(messages.getValue().get(0).get("content"));
         String user = String.valueOf(messages.getValue().get(messages.getValue().size() - 1).get("content"));
-        assertThat(system).contains("你是商场客服。", "只根据用户消息里的资料回答");
+        // 新模板不再继承智能体提示词
+        assertThat(system).contains("回答要简短、直接。", "只根据用户消息里的资料回答");
         assertThat(user).contains("停车前2小时免费", "停车怎么收费");
         // 资料超出窗口时截短
         assertThat(AiChatService.estimateTokens(system + user)).isLessThan(2048);

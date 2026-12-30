@@ -34,12 +34,12 @@ public class WorkflowController {
     public record DraftRequest(Long revision, WorkflowDefinition definition) {
     }
 
-    public record RunRequest(WorkflowDefinition definition, String message, Map<String, Object> inputs, String agentId,
+    public record RunRequest(WorkflowDefinition definition, String message, Map<String, Object> inputs,
                              Boolean realTools) {
     }
 
     public record NodeRunRequest(WorkflowDefinition definition, String nodeId, String message,
-                                 Map<String, Object> inputs, Map<String, Object> variables, String agentId,
+                                 Map<String, Object> inputs, Map<String, Object> variables,
                                  Boolean realTools) {
     }
 
@@ -56,9 +56,12 @@ public class WorkflowController {
     private final WorkflowValidator validator;
     private final com.shimeta.service.WorkflowChatService runtime;
     private final AuditRecorder audit;
+    private final WorkflowResources resources;
 
     public WorkflowController(WorkflowService service, WorkflowValidator validator,
-                              com.shimeta.service.WorkflowChatService runtime, AuditRecorder audit) {
+                              com.shimeta.service.WorkflowChatService runtime, AuditRecorder audit,
+                              WorkflowResources resources) {
+        this.resources = resources;
         this.service = service;
         this.validator = validator;
         this.runtime = runtime;
@@ -76,6 +79,17 @@ public class WorkflowController {
                                                                  @RequestParam(defaultValue = "1") int page,
                                                                  @RequestParam(defaultValue = "10") int size) {
         return ApiResponse.ok(service.list(CurrentActor.get(), keyword, status, page, size));
+    }
+
+    /** 节点可选的知识库、模型通道和工具 */
+    @GetMapping("/workflows/resources")
+    public ApiResponse<Map<String, Object>> resources() {
+        CurrentActor actor = CurrentActor.get();
+        if (actor == null || actor.isViewer()) {
+            throw new WorkflowException(org.springframework.http.HttpStatus.FORBIDDEN, "权限不足：只读账号不能使用工作流");
+        }
+        return ApiResponse.ok(Map.of("knowledgeBases", resources.knowledgeOptions(actor),
+                "models", resources.modelOptions(), "tools", runtime.toolOptions()));
     }
 
     @PostMapping("/workflows")
@@ -120,16 +134,18 @@ public class WorkflowController {
     @PostMapping("/workflows/{id}/validate")
     public ApiResponse<List<WorkflowValidator.Issue>> validate(@PathVariable String id, @RequestBody RunRequest request) {
         service.detail(CurrentActor.get(), id);
-        return ApiResponse.ok(validator.validate(request.definition()));
+        List<WorkflowValidator.Issue> issues = new java.util.ArrayList<>(validator.validate(request.definition()));
+        issues.addAll(resources.issues(request.definition(), CurrentActor.get()));
+        return ApiResponse.ok(issues);
     }
 
     /** 试运行页面上的图，不写会话、不计统计；带 agentId 时真实查知识库、调用模型 */
     @PostMapping("/workflows/{id}/debug-runs")
     public ApiResponse<WorkflowExecutor.Result> debugRun(@PathVariable String id, @RequestBody RunRequest request) {
         service.detail(CurrentActor.get(), id);
-        auditRealTools(id, request.agentId(), request.realTools());
-        return ApiResponse.ok(runtime.debug(CurrentActor.get(), request.definition(), request.message(), request.inputs(),
-                request.agentId(), Boolean.TRUE.equals(request.realTools())));
+        auditRealTools(id, request.realTools());
+        return ApiResponse.ok(runtime.debug(CurrentActor.get(), id, request.definition(), request.message(),
+                request.inputs(), Boolean.TRUE.equals(request.realTools())));
     }
 
     /** 只试一个节点，上游的值手填 */
@@ -137,16 +153,15 @@ public class WorkflowController {
     public ApiResponse<WorkflowExecutor.NodeRun> debugNode(@PathVariable String id,
                                                            @RequestBody NodeRunRequest request) {
         service.detail(CurrentActor.get(), id);
-        auditRealTools(id, request.agentId(), request.realTools());
-        return ApiResponse.ok(runtime.debugNode(CurrentActor.get(), request.definition(), request.nodeId(),
-                request.message(), request.inputs(), request.variables(), request.agentId(),
-                Boolean.TRUE.equals(request.realTools())));
+        auditRealTools(id, request.realTools());
+        return ApiResponse.ok(runtime.debugNode(CurrentActor.get(), id, request.definition(), request.nodeId(),
+                request.message(), request.inputs(), request.variables(), Boolean.TRUE.equals(request.realTools())));
     }
 
     /** 真的调用工具会有实际动作，执行前就留痕 */
-    private void auditRealTools(String workflowId, String agentId, Boolean realTools) {
+    private void auditRealTools(String workflowId, Boolean realTools) {
         if (Boolean.TRUE.equals(realTools)) {
-            audit("workflow.debug.real_tools", "WORKFLOW", workflowId, "MEDIUM", "agent:" + agentId);
+            audit("workflow.debug.real_tools", "WORKFLOW", workflowId, "MEDIUM", null);
         }
     }
 

@@ -46,10 +46,18 @@ public class WorkflowExecutor {
 
     /** 大模型节点的调用参数。stream 非空时边生成边推送 */
     public record LlmCall(String prompt, boolean inheritAgentPrompt, String evidence, boolean useHistory,
-                          String message, Consumer<String> stream) {
+                          String message, Consumer<String> stream, String providerId, String model) {
+        public LlmCall(String prompt, boolean inheritAgentPrompt, String evidence, boolean useHistory,
+                       String message, Consumer<String> stream) {
+            this(prompt, inheritAgentPrompt, evidence, useHistory, message, stream, null, null);
+        }
     }
 
-    public record ToolResult(String text, boolean failed) {
+    /** data 是工具返回的结构化结果，下游用 {{节点.data.字段}} 引用 */
+    public record ToolResult(String text, boolean failed, Map<?, ?> data) {
+        public ToolResult(String text, boolean failed) {
+            this(text, failed, null);
+        }
     }
 
     /** outcome 是问路节点的出口：route、candidates、notfound、error，选候选时还有 none */
@@ -61,6 +69,15 @@ public class WorkflowExecutor {
         FaqResult faq(String query);
 
         Retrieved retrieve(String query);
+
+        /** 节点可以自己选知识库；默认按整个流程的设置查 */
+        default FaqResult faq(Node node, String query) {
+            return faq(query);
+        }
+
+        default Retrieved retrieve(Node node, String query) {
+            return retrieve(query);
+        }
 
         Generation generate(LlmCall call);
 
@@ -198,7 +215,7 @@ public class WorkflowExecutor {
                 }
                 case WorkflowDefinition.FAQ -> {
                     try {
-                        FaqResult r = services.faq(message);
+                        FaqResult r = services.faq(current, message);
                         if (r.answer() == null) {
                             port = "miss";
                             detail = "没命中" + (r.missReason() == null ? "" : "：" + r.missReason());
@@ -215,7 +232,7 @@ public class WorkflowExecutor {
                 }
                 case WorkflowDefinition.RETRIEVE -> {
                     try {
-                        Retrieved r = services.retrieve(message);
+                        Retrieved r = services.retrieve(current, message);
                         if (r.text() == null || r.text().isBlank()) {
                             port = "empty";
                             detail = "没有可用资料";
@@ -248,7 +265,7 @@ public class WorkflowExecutor {
                                 !Boolean.FALSE.equals(current.config().get("inheritAgentPrompt")),
                                 evidence == null ? null : (String) variables.get(evidence + ".text"),
                                 !Boolean.FALSE.equals(current.config().get("useHistory")),
-                                message, stream));
+                                message, stream, setting(current, "providerId"), setting(current, "model")));
                         if (g.text() == null || g.text().isBlank()) {
                             throw new IllegalStateException("模型没有返回内容");
                         }
@@ -271,7 +288,8 @@ public class WorkflowExecutor {
                         throw new IllegalStateException("一轮最多调用 " + MAX_LLM_CALLS + " 次模型");
                     }
                     try {
-                        Generation g = services.generate(new LlmCall(classifierPrompt(current), false, null, false, message, null));
+                        Generation g = services.generate(new LlmCall(classifierPrompt(current), false, null, false, message, null,
+                                setting(current, "providerId"), setting(current, "model")));
                         promptTokens += g.promptTokens();
                         completionTokens += g.completionTokens();
                         model = g.model();
@@ -286,7 +304,11 @@ public class WorkflowExecutor {
                     Map<String, Object> arguments = new LinkedHashMap<>();
                     if (current.config().get("args") instanceof Map<?, ?> args) {
                         for (Map.Entry<?, ?> e : args.entrySet()) {
-                            arguments.put(String.valueOf(e.getKey()), render(e.getValue(), variables));
+                            String value = render(e.getValue(), variables);
+                            // 没填的参数不传，让工具用自己的默认值
+                            if (!value.isBlank()) {
+                                arguments.put(String.valueOf(e.getKey()), value);
+                            }
                         }
                     }
                     String function = String.valueOf(current.config().get("tool"));
@@ -296,6 +318,7 @@ public class WorkflowExecutor {
                         detail = function + (r.failed() ? " 失败：" + brief(r.text()) : " 返回 " + brief(r.text()));
                         if (!r.failed()) {
                             variables.put(current.id() + ".text", r.text());
+                            flatten(current.id() + ".data", r.data(), variables, 0);
                         }
                     } catch (RuntimeException e) {
                         port = "error";
@@ -350,6 +373,27 @@ public class WorkflowExecutor {
             current = nodes.get(out.get(current.id()).get(port));
         }
         throw new IllegalStateException("流程没有走到结束节点");
+    }
+
+    private static String setting(Node node, String key) {
+        return node.config().get(key) instanceof String s && !s.isBlank() ? s : null;
+    }
+
+    /** 把结构化结果摊平成变量：data.state、data.options.size、data.options.0.name */
+    private static void flatten(String prefix, Object value, Map<String, Object> variables, int depth) {
+        if (depth > 4 || variables.size() > 500) {
+            return;
+        }
+        if (value instanceof Map<?, ?> map) {
+            map.forEach((k, v) -> flatten(prefix + "." + k, v, variables, depth + 1));
+        } else if (value instanceof List<?> list) {
+            variables.put(prefix + ".size", list.size());
+            for (int i = 0; i < Math.min(list.size(), 20); i++) {
+                flatten(prefix + "." + i, list.get(i), variables, depth + 1);
+            }
+        } else if (value != null) {
+            variables.put(prefix, value);
+        }
     }
 
     static boolean needsServices(String type) {

@@ -26,7 +26,16 @@ import java.util.Optional;
 public class WorkflowChatService {
 
     /** 绑定的线上版本 */
-    public record Online(WorkflowDefinition definition, int version) {
+    public record Online(WorkflowDefinition definition, int version, String workflowId) {
+        public Online(WorkflowDefinition definition, int version) {
+            this(definition, version, null);
+        }
+    }
+
+    /** 工作流不借智能体运行时用的占位智能体编号前缀 */
+    static final String STANDALONE = "wf:";
+
+    public record ToolOption(String name, String label, List<String> params) {
     }
 
     private final WorkflowBindingRepository bindings;
@@ -39,6 +48,19 @@ public class WorkflowChatService {
     private final ResourceAuthorizationService authorization;
     private final ObjectMapper json = new ObjectMapper();
     private final WorkflowCandidates candidates = new WorkflowCandidates();
+
+    private com.shimeta.workflow.WorkflowResources resources;
+    private com.shimeta.workflow.WorkflowRecordRepository workflows;
+    private com.shimeta.repository.UserRepository users;
+
+    @Autowired
+    void setResources(com.shimeta.workflow.WorkflowResources resources,
+                      com.shimeta.workflow.WorkflowRecordRepository workflows,
+                      com.shimeta.repository.UserRepository users) {
+        this.resources = resources;
+        this.workflows = workflows;
+        this.users = users;
+    }
 
     @Autowired
     public WorkflowChatService(WorkflowBindingRepository bindings, WorkflowVersionRepository versions,
@@ -65,7 +87,7 @@ public class WorkflowChatService {
                 .orElseThrow(() -> new IllegalStateException("工作流版本不存在，请到工作流里重新绑定"));
         try {
             return Optional.of(new Online(json.readValue(version.getDefinition(), WorkflowDefinition.class),
-                    version.getVersionNo()));
+                    version.getVersionNo(), version.getWorkflowId()));
         } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
             throw new IllegalStateException("工作流版本内容损坏", e);
         }
@@ -76,40 +98,32 @@ public class WorkflowChatService {
         return executor.execute(definition, message, inputs, services, sink);
     }
 
-    /** 页面试运行：选了测试智能体时真实调用它的知识库和模型通道，不写会话、不计统计 */
-    public WorkflowExecutor.Result debug(CurrentActor actor, WorkflowDefinition definition, String message,
-                                         Map<String, Object> inputs, String agentId, boolean realTools) {
-        if (agentId == null || agentId.isBlank()) {
-            return executor.execute(definition, message, inputs);
-        }
-        return withAgent(actor, message, inputs, agentId, realTools,
+    /** 页面试运行：按节点自己选的知识库、模型和工具实际执行；不写会话、不记统计 */
+    public WorkflowExecutor.Result debug(CurrentActor actor, String workflowId, WorkflowDefinition definition,
+                                         String message, Map<String, Object> inputs, boolean realTools) {
+        return standalone(actor, workflowId, message, inputs, realTools,
                 services -> executor.execute(definition, message, inputs, services, null));
     }
 
     /** 单节点调试。和整图调试用同一套权限、模拟工具规则 */
-    public WorkflowExecutor.NodeRun debugNode(CurrentActor actor, WorkflowDefinition definition, String nodeId,
-                                              String message, Map<String, Object> inputs, Map<String, Object> variables,
-                                              String agentId, boolean realTools) {
-        if (agentId == null || agentId.isBlank()) {
-            return executor.runNode(definition, nodeId, message, inputs, variables, null);
-        }
-        return withAgent(actor, message, inputs, agentId, realTools,
+    public WorkflowExecutor.NodeRun debugNode(CurrentActor actor, String workflowId, WorkflowDefinition definition,
+                                              String nodeId, String message, Map<String, Object> inputs,
+                                              Map<String, Object> variables, boolean realTools) {
+        return standalone(actor, workflowId, message, inputs, realTools,
                 services -> executor.runNode(definition, nodeId, message, inputs, variables, services));
     }
 
-    private <T> T withAgent(CurrentActor actor, String message, Map<String, Object> inputs, String agentId,
-                            boolean realTools, java.util.function.Function<WorkflowExecutor.Services, T> run) {
-        Agent agent = agents.getById(agentId).orElse(null);
-        if (agent == null || !authorization.canRunAgent(actor, agent)) {
-            throw new WorkflowException(HttpStatus.FORBIDDEN, "权限不足：不能用这个智能体测试");
-        }
-        authorization.checkAgentKnowledgeBaseDependencies(agent);
+    private <T> T standalone(CurrentActor actor, String workflowId, String message, Map<String, Object> inputs,
+                             boolean realTools, java.util.function.Function<WorkflowExecutor.Services, T> run) {
+        Agent agent = new Agent();
+        agent.setId(STANDALONE + workflowId);
+        agent.setName("工作流试运行");
         ChatRequest request = new ChatRequest();
-        request.setAgentId(agentId);
+        request.setAgentId(agent.getId());
         request.setMessage(message);
         request.setInputs(inputs);
         request.setAccount(actor.getUsername());
-        WorkflowExecutor.Services services = services(agent, request, agent.getKnowledgeBaseIds(), null, "debug");
+        WorkflowExecutor.Services services = services(agent, request, List.of(), null, "debug", actor);
         if (!realTools) {
             return run.apply(simulated(services));
         }
@@ -129,6 +143,16 @@ public class WorkflowChatService {
             @Override
             public WorkflowExecutor.Retrieved retrieve(String query) {
                 return real.retrieve(query);
+            }
+
+            @Override
+            public WorkflowExecutor.FaqResult faq(com.shimeta.workflow.WorkflowDefinition.Node node, String query) {
+                return real.faq(node, query);
+            }
+
+            @Override
+            public WorkflowExecutor.Retrieved retrieve(com.shimeta.workflow.WorkflowDefinition.Node node, String query) {
+                return real.retrieve(node, query);
             }
 
             @Override
@@ -152,18 +176,53 @@ public class WorkflowChatService {
     /** @param sink 调用方的推送出口；节点内部的模型调用要用它判断调用方是否断开 */
     public WorkflowExecutor.Services services(Agent agent, ChatRequest request, List<String> knowledgeBaseIds,
                                               AiChatService.StreamSink sink, String scope) {
-        boolean noKnowledge = knowledgeBaseIds == null || knowledgeBaseIds.isEmpty();
+        return services(agent, request, knowledgeBaseIds, sink, scope, null);
+    }
+
+    /** 按节点选的知识库查时，用这个账号检查权限；空表示用工作流负责人 */
+    private List<String> nodeKnowledge(com.shimeta.workflow.WorkflowDefinition.Node node, CurrentActor actor,
+                                       Agent agent, List<String> fallback) {
+        List<String> ids = node == null ? List.of() : com.shimeta.workflow.WorkflowResources.knowledgeBaseIds(node);
+        if (ids.isEmpty()) {
+            if (agent.getId().startsWith(STANDALONE)) {
+                throw new IllegalStateException("这个节点还没选知识库");
+            }
+            return fallback == null ? List.of() : fallback;
+        }
+        if (resources != null) {
+            resources.requireKnowledgeBases(actor != null ? actor : owner(agent.getId()), ids);
+        }
+        return ids;
+    }
+
+    private CurrentActor owner(String agentId) {
+        var binding = bindings.findById(agentId).orElse(null);
+        var record = binding == null || workflows == null ? null : workflows.findById(binding.getWorkflowId()).orElse(null);
+        var user = record == null || users == null ? null : users.findById(record.getOwnerId()).orElse(null);
+        return user == null ? null : new CurrentActor(user.getId(), user.getUsername(), com.shimeta.model.UserRole.fromRaw(user.getRole()));
+    }
+
+    private WorkflowExecutor.Services services(Agent agent, ChatRequest request, List<String> knowledgeBaseIds,
+                                               AiChatService.StreamSink sink, String scope, CurrentActor actor) {
         return new WorkflowExecutor.Services() {
             @Override
             public WorkflowExecutor.FaqResult faq(String query) {
-                if (noKnowledge) {
+                return faq((com.shimeta.workflow.WorkflowDefinition.Node) null, query);
+            }
+
+            @Override
+            public WorkflowExecutor.FaqResult faq(com.shimeta.workflow.WorkflowDefinition.Node node, String query) {
+                List<String> ids = nodeKnowledge(node, actor, agent, knowledgeBaseIds);
+                if (ids.isEmpty()) {
                     return new WorkflowExecutor.FaqResult(null, "本轮不查知识库");
                 }
                 if (faqs == null) {
                     throw new IllegalStateException("FAQ 匹配不可用");
                 }
-                FaqDirectAnswerService.Outcome outcome = faqs.match(knowledgeBaseIds, query,
-                        FaqDirectSettings.resolve(agent, null).threshold());
+                Double threshold = node == null ? null
+                        : com.shimeta.workflow.WorkflowResources.threshold(node.config());
+                FaqDirectAnswerService.Outcome outcome = faqs.match(ids, query,
+                        threshold != null ? threshold : FaqDirectSettings.resolve(agent, null).threshold());
                 if (!outcome.hit()) {
                     // 没能完整匹配（向量还在后台计算、向量调用失败等）和普通对话一样按没命中继续查知识库，不当成服务故障
                     return new WorkflowExecutor.FaqResult(null, outcome.reason());
@@ -175,10 +234,16 @@ public class WorkflowChatService {
 
             @Override
             public WorkflowExecutor.Retrieved retrieve(String query) {
-                if (noKnowledge) {
+                return retrieve((com.shimeta.workflow.WorkflowDefinition.Node) null, query);
+            }
+
+            @Override
+            public WorkflowExecutor.Retrieved retrieve(com.shimeta.workflow.WorkflowDefinition.Node node, String query) {
+                List<String> ids = nodeKnowledge(node, actor, agent, knowledgeBaseIds);
+                if (ids.isEmpty()) {
                     return new WorkflowExecutor.Retrieved(null, List.of(), List.of());
                 }
-                KnowledgeBaseService.RetrievalContext context = knowledgeBases.buildRetrieval(knowledgeBaseIds, query);
+                KnowledgeBaseService.RetrievalContext context = knowledgeBases.buildRetrieval(ids, query);
                 if (context == null || context.noEvidence()) {
                     return new WorkflowExecutor.Retrieved(null, List.of(), List.of());
                 }
@@ -215,7 +280,23 @@ public class WorkflowChatService {
         if (!failed && data != null && data != before && data.get("speak") instanceof String speak && !speak.isBlank()) {
             text = speak;
         }
-        return new WorkflowExecutor.ToolResult(text, failed);
+        Map<?, ?> structured = data != null && data != before ? data : asObject(text);
+        return new WorkflowExecutor.ToolResult(text, failed, failed ? null : structured);
+    }
+
+    private Map<?, ?> asObject(String text) {
+        if (text == null || !text.strip().startsWith("{")) {
+            return null;
+        }
+        try {
+            return json.readValue(text, Map.class);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            return null;
+        }
+    }
+
+    public List<ToolOption> toolOptions() {
+        return chat.workflowToolOptions();
     }
 
     /** 调用问路工具并按结构化结果归类。不从自然语言猜成功与否，没有核对过的路线不发地图 */
@@ -241,6 +322,13 @@ public class WorkflowChatService {
             arguments = Map.of("index", index);
         } else {
             arguments = Map.of("text", message);
+        }
+        // 不借智能体时，设备号来自开始节点的输入
+        Object device = request.getInputs() == null ? null : request.getInputs().get("nav_device");
+        if (agent.getId().startsWith(STANDALONE) && device != null && !String.valueOf(device).isBlank()) {
+            var withDevice = new java.util.LinkedHashMap<String, Object>(arguments);
+            withDevice.put("device_id", String.valueOf(device));
+            arguments = withDevice;
         }
         candidates.remove(key);
         var turn = com.shimeta.mcp.NavigationTurn.current();

@@ -106,7 +106,9 @@ class WorkflowServiceTest {
         when(names.usernames(any())).thenReturn(Map.of());
 
         service = new WorkflowService(workflows, versions, bindings, logs, new WorkflowValidator(), agents,
-                agentService, authorization, names);
+                agentService, authorization, names, new WorkflowResources(
+                        mock(com.shimeta.repository.KnowledgeBaseRepository.class), authorization,
+                        mock(com.shimeta.service.LlmGatewayService.class)));
     }
 
     private static boolean owns(CurrentActor actor, Agent agent) {
@@ -201,7 +203,8 @@ class WorkflowServiceTest {
         assertThat(service.copy(alice, flow.id()).icon()).isEqualTo("gift");
         assertThat(status(() -> service.update(alice, flow.id(), null, null, null, "x"))).isEqualTo(HttpStatus.BAD_REQUEST);
 
-        WorkflowService.VersionInfo v1 = service.publish(alice, flow.id(), 1L, null);
+        service.saveDraft(alice, flow.id(), 1L, service.create(alice, "示例", null, "DEMO").definition());
+        WorkflowService.VersionInfo v1 = service.publish(alice, flow.id(), 2L, null);
         service.createWorkflowAgent(alice, flow.id(), "source", v1.id(), "在用");
         assertThat(status(() -> service.delete(alice, flow.id()))).isEqualTo(HttpStatus.CONFLICT);
         assertThat(status(() -> service.delete(bob, flow.id()))).isEqualTo(HttpStatus.NOT_FOUND);
@@ -213,7 +216,8 @@ class WorkflowServiceTest {
     @Test
     void memberTemplatePublishesAndBadReferencesDoNot() {
         WorkflowService.Detail member = service.create(alice, "会员问答", null, "MEMBER");
-        assertThat(service.publish(alice, member.id(), 1L, null).version()).isEqualTo(1);
+        // 没选知识库不能发布
+        assertThatThrownBy(() -> service.publish(alice, member.id(), 1L, null)).hasMessageContaining("请选择知识库");
 
         WorkflowValidator validator = new WorkflowValidator();
         WorkflowDefinition def = member.definition();

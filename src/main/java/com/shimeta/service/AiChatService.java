@@ -859,8 +859,10 @@ public class AiChatService {
     /** 工作流的大模型节点：用智能体的模型通道生成，不带工具、不自动检索；资料放不下时截短 */
     com.shimeta.workflow.WorkflowExecutor.Generation generateForWorkflow(Agent agent, ChatRequest request,
             com.shimeta.workflow.WorkflowExecutor.LlmCall call, StreamSink sink) {
-        LlmGatewayService.AgentRoute agentRoute = resolveAgentRoute(request.getRouteDraft() != null
-                ? request.getRouteDraft() : com.shimeta.model.AgentRouteChoice.of(agent))
+        com.shimeta.model.AgentRouteChoice choice = call.providerId() != null
+                ? new com.shimeta.model.AgentRouteChoice(call.providerId(), null, call.model())
+                : request.getRouteDraft() != null ? request.getRouteDraft() : com.shimeta.model.AgentRouteChoice.of(agent);
+        LlmGatewayService.AgentRoute agentRoute = resolveAgentRoute(choice)
                 .orElseThrow(() -> new IllegalStateException(NO_CHANNEL_MESSAGE));
         LlmGatewayService.ResolvedRoute route = agentRoute.route();
         com.shimeta.model.LlmProvider fallback = route.fallback() != null && gatewayService.hasKey(route.fallback())
@@ -928,8 +930,10 @@ public class AiChatService {
      * 只能调用这个智能体启用了的工具。参数按工具声明的类型转换。
      */
     String callWorkflowTool(Agent agent, ChatRequest request, String function, java.util.Map<String, Object> arguments) {
-        List<String> enabled = request.getEnabledTools() != null ? request.getEnabledTools()
-                : savedToolNames(agent.getToolsConfig());
+        // 不借智能体时，工具就是节点选的那一个
+        boolean standalone = agent.getId().startsWith(WorkflowChatService.STANDALONE);
+        List<String> enabled = standalone ? List.of(function)
+                : request.getEnabledTools() != null ? request.getEnabledTools() : savedToolNames(agent.getToolsConfig());
         try {
             if (platformToolService != null) {
                 toolRegistry.setPlatformConfigs(platformToolService.runtimeConfigs());
@@ -940,6 +944,13 @@ public class AiChatService {
                 toolRegistry.setMcpTools(mcpServerService.runtimeSpecs());
             }
             applyToolParamBindings(request, agent, agent.getPromptVariables());
+            if (standalone && arguments.get("device_id") instanceof String device && !device.isBlank()) {
+                // 走和智能体参数绑定相同的通道，导航工具才认这个设备号并保持会话
+                com.shimeta.tool.ToolParamTurn.begin(java.util.Map.of(function, java.util.Map.of("device_id", "device")),
+                        java.util.Map.of("device", device));
+                com.shimeta.mcp.NavigationTurn.consoleSession(OpenApiKeyService.sha256("console:" + agent.getId() + ":"
+                        + request.getAccount() + ":" + request.getNewConversationId()));
+            }
             java.util.Map<?, ?> properties = null;
             boolean available = false;
             for (java.util.Map<String, Object> tool : toolRegistry.getToolDefinitions(enabled)) {
@@ -974,6 +985,40 @@ public class AiChatService {
             return toolRegistry.execute(function, TRACE_MAPPER.writeValueAsString(typed));
         } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
             throw new IllegalStateException("工具参数无法处理", e);
+        } finally {
+            toolRegistry.clearCurrentContext();
+        }
+    }
+
+    /** 工具节点可选的工具和它们的参数名 */
+    List<WorkflowChatService.ToolOption> workflowToolOptions() {
+        java.util.Map<String, String> labels = new java.util.LinkedHashMap<>();
+        if (platformToolService != null) {
+            toolRegistry.setPlatformConfigs(platformToolService.runtimeConfigs());
+            toolRegistry.setDisabledPlatformTools(platformToolService.disabledToolCodes());
+            toolRegistry.setHttpTools(platformToolService.httpRuntimeSpecs());
+            platformToolService.list().forEach(t -> labels.put(t.getCode(), t.getName()));
+        }
+        if (mcpServerService != null) {
+            var specs = mcpServerService.runtimeSpecs();
+            toolRegistry.setMcpTools(specs);
+            specs.forEach(s -> labels.put(s.functionName(),
+                    s.title() != null && !s.title().isBlank() ? s.title() : s.toolName()));
+        }
+        try {
+            java.util.Map<String, WorkflowChatService.ToolOption> options = new java.util.LinkedHashMap<>();
+            for (java.util.Map<String, Object> tool : toolRegistry.getToolDefinitions(new java.util.ArrayList<>(labels.keySet()))) {
+                if (!(tool.get("function") instanceof java.util.Map<?, ?> fn)) {
+                    continue;
+                }
+                String name = String.valueOf(fn.get("name"));
+                List<String> params = fn.get("parameters") instanceof java.util.Map<?, ?> schema
+                        && schema.get("properties") instanceof java.util.Map<?, ?> props
+                        ? props.keySet().stream().map(String::valueOf).filter(k -> !"session_id".equals(k)).toList()
+                        : List.of();
+                options.put(name, new WorkflowChatService.ToolOption(name, labels.getOrDefault(name, name), params));
+            }
+            return List.copyOf(options.values());
         } finally {
             toolRegistry.clearCurrentContext();
         }
