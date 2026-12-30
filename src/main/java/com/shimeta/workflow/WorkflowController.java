@@ -6,6 +6,7 @@ import com.shimeta.security.CurrentActor;
 import com.shimeta.security.audit.AuditedAction;
 import com.shimeta.service.AuditRecorder;
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -18,6 +19,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -200,6 +202,56 @@ public class WorkflowController {
         auditRealTools(id, request.realTools());
         return ApiResponse.ok(runtime.debug(CurrentActor.get(), id, request.definition(), request.message(),
                 request.inputs(), Boolean.TRUE.equals(request.realTools()), request.session(), request.history()));
+    }
+
+    /** 试运行的流式版本：delta 事件是正在生成的字，done 事件是完整结果 */
+    @PostMapping(value = "/workflows/{id}/debug-runs/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter debugStream(@PathVariable String id, @RequestBody RunRequest request) {
+        CurrentActor actor = CurrentActor.get();
+        service.detail(actor, id);
+        auditRealTools(id, request.realTools());
+        SseEmitter emitter = new SseEmitter(180_000L);
+        java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean();
+        emitter.onCompletion(() -> closed.set(true));
+        emitter.onTimeout(() -> closed.set(true));
+        emitter.onError(e -> closed.set(true));
+        java.util.function.BiConsumer<String, Object> send = (event, data) -> {
+            if (closed.get()) {
+                return;
+            }
+            try {
+                emitter.send(SseEmitter.event().name(event).data(data, MediaType.APPLICATION_JSON));
+            } catch (Exception e) {
+                // 页面关了就停止生成
+                closed.set(true);
+            }
+        };
+        java.util.concurrent.CompletableFuture.runAsync(() -> {
+            CurrentActor.set(actor);
+            try {
+                WorkflowExecutor.Result result = runtime.debug(actor, id, request.definition(), request.message(),
+                        request.inputs(), Boolean.TRUE.equals(request.realTools()), request.session(), request.history(),
+                        new com.shimeta.service.AiChatService.StreamSink() {
+                            @Override
+                            public void onDelta(String text) {
+                                send.accept("delta", Map.of("text", text));
+                            }
+
+                            @Override
+                            public boolean cancelled() {
+                                return closed.get();
+                            }
+                        });
+                send.accept("done", result);
+            } catch (Exception e) {
+                send.accept("error", Map.of("message",
+                        e.getMessage() == null ? "运行失败" : e.getMessage()));
+            } finally {
+                CurrentActor.clear();
+                emitter.complete();
+            }
+        });
+        return emitter;
     }
 
     /** 只试一个节点，上游的值手填 */

@@ -136,14 +136,22 @@ public class WorkflowChatService {
     public WorkflowExecutor.Result debug(CurrentActor actor, String workflowId, WorkflowDefinition definition,
                                          String message, Map<String, Object> inputs, boolean realTools, String session,
                                          List<com.shimeta.model.ChatMessage> history) {
+        return debug(actor, workflowId, definition, message, inputs, realTools, session, history, null);
+    }
+
+    /** sink 不为空时，最后一步模型回答边生成边回传 */
+    public WorkflowExecutor.Result debug(CurrentActor actor, String workflowId, WorkflowDefinition definition,
+                                         String message, Map<String, Object> inputs, boolean realTools, String session,
+                                         List<com.shimeta.model.ChatMessage> history, AiChatService.StreamSink sink) {
         List<com.shimeta.model.ChatMessage> recent = history == null ? List.of()
                 : history.subList(Math.max(0, history.size() - 20), history.size());
         ChatRequest logRequest = new ChatRequest();
         logRequest.setMessage(message);
         logRequest.setAccount(actor.getUsername());
-        return standalone(actor, workflowId, message, inputs, realTools, session, recent,
-                services -> logged(workflowId, null, "debug", logRequest, null,
-                        () -> executor.execute(definition, message, inputs, services, null)));
+        java.util.function.Consumer<String> push = sink == null ? null : sink::onDelta;
+        return standalone(actor, workflowId, message, inputs, realTools, session, recent, sink,
+                services -> logged(workflowId, null, "debug", logRequest, sink,
+                        () -> executor.execute(definition, message, inputs, services, push)));
     }
 
     /** 执行并记一条运行记录；页面试运行的版本号为空 */
@@ -175,13 +183,13 @@ public class WorkflowChatService {
     public WorkflowExecutor.NodeRun debugNode(CurrentActor actor, String workflowId, WorkflowDefinition definition,
                                               String nodeId, String message, Map<String, Object> inputs,
                                               Map<String, Object> variables, boolean realTools, String session) {
-        return standalone(actor, workflowId, message, inputs, realTools, session, List.of(),
+        return standalone(actor, workflowId, message, inputs, realTools, session, List.of(), null,
                 services -> executor.runNode(definition, nodeId, message, inputs, variables, services));
     }
 
     private <T> T standalone(CurrentActor actor, String workflowId, String message, Map<String, Object> inputs,
                              boolean realTools, String session, List<com.shimeta.model.ChatMessage> history,
-                             java.util.function.Function<WorkflowExecutor.Services, T> run) {
+                             AiChatService.StreamSink sink, java.util.function.Function<WorkflowExecutor.Services, T> run) {
         Agent agent = new Agent();
         agent.setId(STANDALONE + workflowId);
         agent.setName("工作流试运行");
@@ -194,7 +202,7 @@ public class WorkflowChatService {
         // 编辑器每次打开用一个试运行会话号，多轮之间的会话变量靠它接上
         request.setNewConversationId(session != null && session.matches("[A-Za-z0-9_-]{8,64}")
                 ? session : AgentConversationService.newConversationId());
-        WorkflowExecutor.Services services = services(agent, request, null, "debug", actor);
+        WorkflowExecutor.Services services = services(agent, request, sink, "debug", actor);
         if (!realTools) {
             return run.apply(simulated(services));
         }
