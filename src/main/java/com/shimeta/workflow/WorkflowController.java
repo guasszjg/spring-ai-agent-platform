@@ -303,6 +303,13 @@ public class WorkflowController {
         return ApiResponse.ok(service.versions(CurrentActor.get(), id));
     }
 
+    @AuditedAction(action = "workflow.version.delete", resourceType = "WORKFLOW", riskLevel = "MEDIUM")
+    @DeleteMapping("/workflows/{id}/versions/{versionId}")
+    public ApiResponse<Void> deleteVersion(@PathVariable String id, @PathVariable String versionId) {
+        service.deleteVersion(CurrentActor.get(), id, versionId);
+        return ApiResponse.ok(null);
+    }
+
     @AuditedAction(action = "workflow.online", resourceType = "WORKFLOW", riskLevel = "HIGH")
     @PutMapping("/workflows/{id}/online")
     public ApiResponse<WorkflowService.Detail> online(@PathVariable String id, @RequestBody ReleaseRequest request) {

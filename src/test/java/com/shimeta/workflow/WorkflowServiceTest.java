@@ -61,13 +61,15 @@ class WorkflowServiceTest {
         when(versions.findByWorkflowIdOrderByVersionNoDesc(anyString())).thenAnswer(i -> versionsOf(i.getArgument(0)));
         when(versions.findFirstByWorkflowIdOrderByVersionNoDesc(anyString()))
                 .thenAnswer(i -> versionsOf(i.getArgument(0)).stream().findFirst());
+        when(versions.findFirstByWorkflowIdAndDeletedFalseOrderByVersionNoDesc(anyString()))
+                .thenAnswer(i -> versionsOf(i.getArgument(0)).stream().filter(v -> !v.isDeleted()).findFirst());
 
         WorkflowReleaseLogRepository logs = mock(WorkflowReleaseLogRepository.class);
         when(logs.save(any())).thenAnswer(i -> {
             logRows.add(0, i.getArgument(0));
             return i.getArgument(0);
         });
-        when(logs.findTop30ByWorkflowIdOrderByCreatedAtDesc(anyString())).thenReturn(logRows);
+        when(logs.findTop200ByWorkflowIdOrderByCreatedAtDesc(anyString())).thenReturn(logRows);
 
         ResourceAuthorizationService authorization = mock(ResourceAuthorizationService.class);
         OwnerNameResolver names = mock(OwnerNameResolver.class);
@@ -90,6 +92,23 @@ class WorkflowServiceTest {
         } catch (WorkflowException e) {
             return (HttpStatus) e.status();
         }
+    }
+
+    @Test
+    void deletingVersionsHidesThemAndKeepsNumbering() {
+        WorkflowService.Detail w = service.create(alice, "会员问答", null, "DEMO");
+        WorkflowService.VersionInfo v1 = service.publish(alice, w.id(), w.revision(), "一");
+        service.online(alice, w.id(), v1.id(), w.releaseRevision(), null);
+        assertThat(status(() -> service.deleteVersion(alice, w.id(), v1.id()))).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(status(() -> service.deleteVersion(bob, w.id(), v1.id()))).isEqualTo(HttpStatus.NOT_FOUND);
+
+        records.get(w.id()).setRevision(w.revision() + 1);
+        WorkflowService.VersionInfo v2 = service.publish(alice, w.id(), w.revision() + 1, "二");
+        service.deleteVersion(alice, w.id(), v2.id());
+
+        assertThat(service.versions(alice, w.id())).extracting(WorkflowService.VersionInfo::version).containsExactly(1);
+        assertThat(status(() -> service.online(alice, w.id(), v2.id(), 2L, null))).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(service.publish(alice, w.id(), w.revision() + 1, "三").version()).isEqualTo(3);
     }
 
     @Test

@@ -94,7 +94,7 @@ public class WorkflowService {
         List<WorkflowRecord> slice = found.stream().skip((long) (safePage - 1) * safeSize).limit(safeSize).toList();
         Map<String, String> owners = names.usernames(slice.stream().map(WorkflowRecord::getOwnerId).collect(Collectors.toSet()));
         List<Summary> rows = slice.stream().map(w -> {
-            WorkflowVersion latest = versions.findFirstByWorkflowIdOrderByVersionNoDesc(w.getId()).orElse(null);
+            WorkflowVersion latest = versions.findFirstByWorkflowIdAndDeletedFalseOrderByVersionNoDesc(w.getId()).orElse(null);
             return new Summary(w.getId(), w.getName(), w.getDescription(), w.getIcon(), w.getStatus(), w.getOwnerId(),
                     OwnerNameResolver.lookup(owners, w.getOwnerId()), w.getRevision(),
                     latest == null ? null : latest.getVersionNo(), unpublished(w, latest),
@@ -109,7 +109,7 @@ public class WorkflowService {
         List<WorkflowRecord> all = actor.isSuperAdmin() ? workflows.findAll() : workflows.findByOwnerId(actor.getUserId());
         List<WorkflowRecord> active = all.stream().filter(w -> WorkflowRecord.ACTIVE.equals(w.getStatus())).toList();
         long changed = active.stream().filter(w -> unpublished(w,
-                versions.findFirstByWorkflowIdOrderByVersionNoDesc(w.getId()).orElse(null))).count();
+                versions.findFirstByWorkflowIdAndDeletedFalseOrderByVersionNoDesc(w.getId()).orElse(null))).count();
         return new Stats(active.size(),
                 active.stream().filter(w -> WorkflowRecord.ONLINE.equals(w.getReleaseState())).count(),
                 changed, all.size() - active.size());
@@ -207,7 +207,7 @@ public class WorkflowService {
             throw new WorkflowException(HttpStatus.CONFLICT, "草稿已经变了，请重新加载后再发布");
         }
         WorkflowVersion latest = versions.findFirstByWorkflowIdOrderByVersionNoDesc(id).orElse(null);
-        if (latest != null && latest.getSourceRevision() == record.getRevision()) {
+        if (latest != null && !latest.isDeleted() && latest.getSourceRevision() == record.getRevision()) {
             return info(latest, names.username(latest.getPublishedBy()), latest.getId().equals(record.getOnlineVersionId()));
         }
         List<WorkflowValidator.Issue> issues = new ArrayList<>(validator.validate(parse(record.getDraft())));
@@ -224,12 +224,24 @@ public class WorkflowService {
     @Transactional(readOnly = true)
     public List<VersionInfo> versions(CurrentActor actor, String id) {
         WorkflowRecord record = readable(actor, id);
-        List<WorkflowVersion> list = versions.findByWorkflowIdOrderByVersionNoDesc(id);
+        List<WorkflowVersion> list = versions.findByWorkflowIdOrderByVersionNoDesc(id).stream()
+                .filter(v -> !v.isDeleted()).toList();
         Map<String, String> publishers = names.usernames(list.stream().map(WorkflowVersion::getPublishedBy)
                 .filter(Objects::nonNull).collect(Collectors.toSet()));
         boolean live = WorkflowRecord.ONLINE.equals(record.getReleaseState());
         return list.stream().map(v -> info(v, OwnerNameResolver.lookup(publishers, v.getPublishedBy()),
                 live && v.getId().equals(record.getOnlineVersionId()))).toList();
+    }
+
+    /** 删除一个版本。正在线上的不能删；版本号不回收 */
+    public void deleteVersion(CurrentActor actor, String id, String versionId) {
+        WorkflowRecord record = editable(actor, id);
+        WorkflowVersion target = version(id, versionId);
+        if (WorkflowRecord.ONLINE.equals(record.getReleaseState()) && target.getId().equals(record.getOnlineVersionId())) {
+            throw new WorkflowException(HttpStatus.CONFLICT, "这个版本正在线上，先切换或下线再删除");
+        }
+        target.markDeleted();
+        versions.save(target);
     }
 
     // ==================== 上线 ====================
@@ -267,7 +279,7 @@ public class WorkflowService {
     @Transactional(readOnly = true)
     public List<LogInfo> releases(CurrentActor actor, String id) {
         readable(actor, id);
-        return logs.findTop30ByWorkflowIdOrderByCreatedAtDesc(id).stream().map(l -> new LogInfo(l.getAction(),
+        return logs.findTop200ByWorkflowIdOrderByCreatedAtDesc(id).stream().map(l -> new LogInfo(l.getAction(),
                 l.getFromVersionNo(), l.getToVersionNo(), l.getReason(), l.getActorName(), l.getCreatedAt())).toList();
     }
 
@@ -320,7 +332,7 @@ public class WorkflowService {
 
     private WorkflowVersion version(String workflowId, String versionId) {
         WorkflowVersion version = versionId == null ? null : versions.findById(versionId).orElse(null);
-        if (version == null || !version.getWorkflowId().equals(workflowId)) {
+        if (version == null || version.isDeleted() || !version.getWorkflowId().equals(workflowId)) {
             throw bad("请选择这个工作流已发布的版本");
         }
         return version;
@@ -341,7 +353,7 @@ public class WorkflowService {
     }
 
     private Detail detail(WorkflowRecord record) {
-        WorkflowVersion latest = versions.findFirstByWorkflowIdOrderByVersionNoDesc(record.getId()).orElse(null);
+        WorkflowVersion latest = versions.findFirstByWorkflowIdAndDeletedFalseOrderByVersionNoDesc(record.getId()).orElse(null);
         return new Detail(record.getId(), record.getName(), record.getDescription(), record.getIcon(), record.getStatus(),
                 record.getRevision(), parse(record.getDraft()), latest == null ? null : latest.getVersionNo(),
                 unpublished(record, latest), record.getReleaseState(), onlineNo(record), record.getReleaseRevision(),

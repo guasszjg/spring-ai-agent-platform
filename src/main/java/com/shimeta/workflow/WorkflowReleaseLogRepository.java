@@ -6,5 +6,5 @@ import java.util.List;
 
 public interface WorkflowReleaseLogRepository extends JpaRepository<WorkflowReleaseLog, String> {
 
-    List<WorkflowReleaseLog> findTop30ByWorkflowIdOrderByCreatedAtDesc(String workflowId);
+    List<WorkflowReleaseLog> findTop200ByWorkflowIdOrderByCreatedAtDesc(String workflowId);
 }

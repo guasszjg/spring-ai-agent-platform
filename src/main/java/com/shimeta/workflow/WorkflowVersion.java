@@ -7,7 +7,7 @@ import jakarta.persistence.Table;
 
 import java.time.LocalDateTime;
 
-/** 发布出的版本，写入后不再修改。 */
+/** 发布出的版本，内容写入后不再修改；删除只打标记。 */
 @Entity
 @Table(name = "workflow_versions")
 public class WorkflowVersion {
@@ -29,6 +29,9 @@ public class WorkflowVersion {
     @Column(name = "published_at", nullable = false)
     private LocalDateTime publishedAt;
 
+    @Column(nullable = false)
+    private boolean deleted;
+
     public WorkflowVersion() {
     }
 
@@ -44,6 +47,8 @@ public class WorkflowVersion {
         this.publishedAt = LocalDateTime.now();
     }
 
+    public boolean isDeleted() { return deleted; }
+    public void markDeleted() { this.deleted = true; }
     public String getId() { return id; }
     public String getWorkflowId() { return workflowId; }
     public int getVersionNo() { return versionNo; }
