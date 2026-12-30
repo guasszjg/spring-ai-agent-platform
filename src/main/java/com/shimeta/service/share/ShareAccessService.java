@@ -74,6 +74,21 @@ public class ShareAccessService {
     }
 
     /** 一次通过校验的访客请求 */
+    private WorkflowShareTargets workflowTargets;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setWorkflowTargets(WorkflowShareTargets workflowTargets) {
+        this.workflowTargets = workflowTargets;
+    }
+
+    /** 链接指向的智能体或工作流 */
+    private Optional<Agent> findTarget(String id) {
+        if (WorkflowShareTargets.isWorkflow(id)) {
+            return workflowTargets == null ? Optional.empty() : workflowTargets.find(id);
+        }
+        return agentRepository.findById(id);
+    }
+
     public record VisitorSession(AgentShareLink link, Agent agent, AgentShareVisitor visitor, AppUser owner) {
     }
 
@@ -143,7 +158,7 @@ public class ShareAccessService {
                 .filter(v -> link.getId().equals(v.getLinkId()))
                 .filter(v -> v.getTokenExpiresAt() != null && LocalDateTime.now().isBefore(v.getTokenExpiresAt()))
                 .orElseThrow(ShareAccessException::sessionExpired);
-        Agent agent = agentRepository.findById(link.getAgentId()).orElseThrow(ShareAccessException::linkInvalid);
+        Agent agent = findTarget(link.getAgentId()).orElseThrow(ShareAccessException::linkInvalid);
         AppUser owner = keyService.findUsableManaged(link.getApiKeyId())
                 .flatMap(key -> userRepository.findById(key.getOwnerId()))
                 .filter(u -> !UserStatus.DISABLED.equals(u.getStatus()))
@@ -164,7 +179,7 @@ public class ShareAccessService {
             return Optional.empty();
         }
         AgentShareLink link = found.get();
-        Agent agent = agentRepository.findById(link.getAgentId()).orElse(null);
+        Agent agent = findTarget(link.getAgentId()).orElse(null);
         String state = ShareLinkService.effectiveState(link, agent, settingService.sharePublicEnabled(), LocalDateTime.now());
         if (!"ACTIVE".equals(state)) {
             log.info("Share link {} rejected: {}", link.getId(), state);

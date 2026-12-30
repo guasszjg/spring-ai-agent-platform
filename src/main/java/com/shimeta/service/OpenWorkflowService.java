@@ -93,6 +93,13 @@ public class OpenWorkflowService {
     }
 
     public Object send(String workflowId, OpenWorkflowRequest request, HttpServletRequest http) {
+        return send(workflowId, request, http, tokens -> {
+        });
+    }
+
+    /** @param onTokens 回答完成后告知用掉的 token，分享链接计额度用 */
+    public Object send(String workflowId, OpenWorkflowRequest request, HttpServletRequest http,
+                       java.util.function.LongConsumer onTokens) {
         OpenApiContext ctx = OpenApiContext.get();
         ResponseEntity<?> denied = check(ctx, workflowId, OpenApiScopes.WORKFLOWS_RUN);
         if (denied != null) {
@@ -140,7 +147,7 @@ public class OpenWorkflowService {
         chat.setConversationId(given);
         chat.setNewConversationId(conversation);
         chat.setAccount(user);
-        chat.setChannel("api");
+        chat.setChannel(OpenApiKeyService.MANAGED_BY_SHARE_LINK.equals(ctx.getKey().getManagedBy()) ? "share" : "api");
         chat.setInputs(request.inputs());
         chat.setHistory(conversations.recentHistory(agentId(workflowId), given, user,
                 policy != null && policy.getMaxHistoryTurns() != null
@@ -167,7 +174,7 @@ public class OpenWorkflowService {
 
         String baseUrl = publicUrls.baseUrl(http);
         if (!"blocking".equalsIgnoreCase(request.responseMode())) {
-            return stream(workflowId, chat, policy, baseUrl, release);
+            return stream(workflowId, chat, policy, baseUrl, release, onTokens);
         }
         long began = System.currentTimeMillis();
         try {
@@ -177,6 +184,7 @@ public class OpenWorkflowService {
                     : output.getProcessedText();
             long latency = System.currentTimeMillis() - began;
             finish(workflowId, chat, run, reply, latency, output.isBlocked());
+            onTokens.accept(run.result().promptTokens() + run.result().completionTokens());
             Map<String, Object> data = new LinkedHashMap<>();
             data.put("conversation_id", run.conversationId());
             data.put("message_id", messageId());
@@ -238,7 +246,8 @@ public class OpenWorkflowService {
         return "msg-" + UUID.randomUUID().toString().substring(0, 8);
     }
 
-    private Object stream(String workflowId, ChatRequest chat, GuardrailPolicy policy, String baseUrl, Runnable release) {
+    private Object stream(String workflowId, ChatRequest chat, GuardrailPolicy policy, String baseUrl, Runnable release,
+                          java.util.function.LongConsumer onTokens) {
         SseEmitter emitter = new SseEmitter(180_000L);
         OpenApiContext ctx = OpenApiContext.get();
         Stream writer = new Stream(emitter, contentGuard.createStreamingGuard(policy), workflowId,
@@ -265,6 +274,7 @@ public class OpenWorkflowService {
                 writer.flush();
                 long latency = System.currentTimeMillis() - began;
                 finish(workflowId, chat, run, writer.blocked ? "" : run.result().reply(), latency, writer.blocked);
+                onTokens.accept(run.result().promptTokens() + run.result().completionTokens());
                 Map<String, Object> end = new LinkedHashMap<>();
                 end.put("event", "message_end");
                 end.put("conversation_id", run.conversationId());

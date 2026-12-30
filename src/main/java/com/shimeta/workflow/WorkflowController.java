@@ -66,10 +66,13 @@ public class WorkflowController {
 
     private final WorkflowRunService runLog;
 
-    public WorkflowController(WorkflowRunService runLog, WorkflowService service, WorkflowValidator validator,
+    private final com.shimeta.service.share.ShareLinkService shareLinks;
+
+    public WorkflowController(com.shimeta.service.share.ShareLinkService shareLinks, WorkflowRunService runLog, WorkflowService service, WorkflowValidator validator,
                               com.shimeta.service.WorkflowChatService runtime, AuditRecorder audit,
                               WorkflowResources resources, WorkflowTemplates templates) {
         this.runLog = runLog;
+        this.shareLinks = shareLinks;
         this.templates = templates;
         this.resources = resources;
         this.service = service;
@@ -161,6 +164,7 @@ public class WorkflowController {
     @DeleteMapping("/workflows/{id}")
     public ApiResponse<Void> delete(@PathVariable String id) {
         service.delete(CurrentActor.get(), id);
+        shareLinks.deleteAllFor(com.shimeta.service.share.WorkflowShareTargets.PREFIX + id);
         return ApiResponse.ok(null);
     }
 

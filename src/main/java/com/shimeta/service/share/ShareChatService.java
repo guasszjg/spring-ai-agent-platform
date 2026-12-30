@@ -39,7 +39,8 @@ public class ShareChatService {
     static final int MAX_MESSAGE_LENGTH = 4000;
     /** 开放接口里这些拒绝原因说明的是智能体或凭证本身，对访客统一按链接失效处理 */
     private static final Set<String> LINK_LEVEL_ERRORS = Set.of(
-            "key_invalid", "scope_missing", "agent_out_of_scope", "agent_not_running", "dependency_invalid", "kill_switch");
+            "key_invalid", "scope_missing", "agent_out_of_scope", "agent_not_running", "dependency_invalid", "kill_switch",
+            "workflow_out_of_scope", "workflow_offline");
 
     private final ShareAccessService accessService;
     private final OpenChatService openChatService;
@@ -66,6 +67,15 @@ public class ShareChatService {
         this.conversationRepository = conversationRepository;
         this.conversationService = conversationService;
         this.rateLimiter = rateLimiter;
+    }
+
+    private com.shimeta.service.OpenWorkflowService workflowService;
+    private WorkflowShareTargets workflowTargets;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setWorkflows(com.shimeta.service.OpenWorkflowService workflowService, WorkflowShareTargets workflowTargets) {
+        this.workflowService = workflowService;
+        this.workflowTargets = workflowTargets;
     }
 
     /** 打开链接、还没进入时能看到的：访问方式和标题 */
@@ -262,7 +272,10 @@ public class ShareChatService {
         OpenApiContext.set(ctx);
         CurrentActor.set(ctx.asActor());
         try {
-            Object result = openChatService.chat(request, httpRequest, response -> recordTokens(linkId, visitorId, response));
+            Object result = WorkflowShareTargets.isWorkflow(request.getAgentId())
+                    ? runWorkflow(request, httpRequest, tokens -> recordTokens(linkId, visitorId, tokens))
+                    : openChatService.chat(request, httpRequest, response -> recordTokens(linkId, visitorId,
+                            response.getTokensUsed() != null ? response.getTokensUsed() : 0));
             return sanitizeRejection(result);
         } finally {
             OpenApiContext.clear();
@@ -270,8 +283,20 @@ public class ShareChatService {
         }
     }
 
-    private void recordTokens(String linkId, String visitorId, ChatResponse response) {
-        long tokens = response.getTokensUsed() != null ? Math.max(0, response.getTokensUsed()) : 0;
+    private Object runWorkflow(OpenApiChatRequest request, HttpServletRequest httpRequest,
+                               java.util.function.LongConsumer tokens) {
+        if (workflowService == null) {
+            throw ShareAccessException.linkInvalid();
+        }
+        String target = request.getAgentId();
+        return workflowService.send(WorkflowShareTargets.workflowId(target),
+                new com.shimeta.model.OpenWorkflowRequest(request.getMessage(),
+                        workflowTargets.typedInputs(target, request.getInputs()), request.getConversationId(),
+                        request.getEndUser(), "streaming"),
+                httpRequest, tokens);
+    }
+
+    private void recordTokens(String linkId, String visitorId, long tokens) {
         if (tokens > 0) {
             linkRepository.addTokens(linkId, tokens);
             visitorRepository.addTokens(visitorId, tokens);

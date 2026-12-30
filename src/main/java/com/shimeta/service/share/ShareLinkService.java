@@ -179,6 +179,22 @@ public class ShareLinkService {
         }
     }
 
+
+    private WorkflowShareTargets workflowTargets;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setWorkflowTargets(WorkflowShareTargets workflowTargets) {
+        this.workflowTargets = workflowTargets;
+    }
+
+    /** 链接指向的智能体或工作流 */
+    private Optional<Agent> findTarget(String id) {
+        if (WorkflowShareTargets.isWorkflow(id)) {
+            return workflowTargets == null ? Optional.empty() : workflowTargets.find(id);
+        }
+        return agentRepository.findById(id);
+    }
+
     // ==================== 查询 ====================
 
     @Transactional(readOnly = true)
@@ -205,6 +221,10 @@ public class ShareLinkService {
             if (authorizationService.canManageAgent(actor, agent)) {
                 agents.put(agent.getId(), agent);
             }
+        }
+        for (AgentShareLink link : linkRepository.findByAgentIdStartingWith(WorkflowShareTargets.PREFIX)) {
+            findTarget(link.getAgentId()).filter(t -> authorizationService.canManageAgent(actor, t))
+                    .ifPresent(t -> agents.put(t.getId(), t));
         }
         if (agents.isEmpty()) {
             return List.of();
@@ -480,6 +500,16 @@ public class ShareLinkService {
 
     // ==================== 内部 ====================
 
+    /** 删掉工作流时一起删它的分享链接；调用方已校验过权限 */
+    @Transactional
+    public void deleteAllFor(String targetId) {
+        for (AgentShareLink link : linkRepository.findByAgentIdOrderByCreatedAtDesc(targetId)) {
+            keyService.revokeManaged(link.getApiKeyId());
+            visitorRepository.deleteByLinkId(link.getId());
+            linkRepository.delete(link);
+        }
+    }
+
     /** 链接当前对访客的状态：ACTIVE 可用，其余为不可用的原因（只给创建人看） */
     public static String effectiveState(AgentShareLink link, Agent agent, boolean publicEnabled, LocalDateTime now) {
         if (!AgentShareLink.STATUS_ACTIVE.equals(link.getStatus())) {
@@ -568,15 +598,20 @@ public class ShareLinkService {
         String ownerId = agent.getOwnerId();
         Optional<AppUser> owner = ownerId == null || ownerId.isBlank() ? Optional.empty() : userRepository.findById(ownerId);
         String effectiveOwner = owner.map(AppUser::getId).orElse(actor.getUserId());
+        String keyName = "分享链接「" + link.getName() + "」";
+        if (WorkflowShareTargets.isWorkflow(agent.getId())) {
+            return keyService.createManagedWorkflowKey(effectiveOwner, actor.getUserId(), actor.getAuthVersion(),
+                    WorkflowShareTargets.workflowId(agent.getId()), keyName, OpenApiKeyService.MANAGED_BY_SHARE_LINK);
+        }
         return keyService.createManagedChatKey(effectiveOwner, actor.getUserId(), actor.getAuthVersion(), agent.getId(),
-                "分享链接「" + link.getName() + "」", OpenApiKeyService.MANAGED_BY_SHARE_LINK);
+                keyName, OpenApiKeyService.MANAGED_BY_SHARE_LINK);
     }
 
     private Agent requireManageable(String agentId, CurrentActor actor) {
         if (actor == null) {
             throw new IllegalStateException("登录已失效，请重新登录");
         }
-        Agent agent = agentRepository.findById(agentId)
+        Agent agent = findTarget(agentId)
                 .orElseThrow(() -> new IllegalArgumentException("智能体不存在: " + agentId));
         if (actor.isViewer() || !authorizationService.canManageAgent(actor, agent)) {
             throw new IllegalStateException("权限不足：只有能管理该智能体的人可以管理它的分享链接");

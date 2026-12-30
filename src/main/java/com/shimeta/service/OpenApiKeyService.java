@@ -133,6 +133,17 @@ public class OpenApiKeyService {
                 .filter(OpenApiKeyService::isUsable);
     }
 
+    /** 工作流分享链接用的托管凭证：只能调用这一个工作流 */
+    @Transactional
+    public OpenApiKey createManagedWorkflowKey(String ownerId, String createdBy, Integer issuerAuthVersion,
+                                               String workflowId, String name, String managedBy) {
+        OpenApiKey key = createManagedChatKey(ownerId, createdBy, issuerAuthVersion, "", name, managedBy);
+        key.setScopes(new ArrayList<>(List.of(OpenApiScopes.WORKFLOWS_RUN)));
+        key.setAgentScope(new ArrayList<>());
+        key.setWorkflowScope(new ArrayList<>(List.of(workflowId)));
+        return keyRepository.save(key);
+    }
+
     @Transactional
     public Map<String, Object> create(CreateOpenApiKeyRequest request, CurrentActor actor) {
         if (actor == null || actor.isViewer()) {

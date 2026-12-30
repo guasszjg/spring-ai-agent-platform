@@ -23,6 +23,8 @@ public interface AgentShareLinkRepository extends JpaRepository<AgentShareLink, 
 
     List<AgentShareLink> findByAgentIdIn(Collection<String> agentIds);
 
+    List<AgentShareLink> findByAgentIdStartingWith(String prefix);
+
     boolean existsByCode(String code);
 
     /** 预占一次对话：未达到对话次数上限时加 1，返回 0 表示已用完 */
