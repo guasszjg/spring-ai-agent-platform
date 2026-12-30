@@ -70,9 +70,15 @@ public class WorkflowResources {
         if (ids.isEmpty()) {
             return;
         }
-        List<KnowledgeBase> found = knowledgeBases.findAllById(ids);
-        if (found.size() != ids.size() || found.stream().anyMatch(kb -> !authorization.canUseKnowledgeBase(actor, kb))) {
-            throw new WorkflowException(HttpStatus.FORBIDDEN, "流程里选了你无权使用或已删除的知识库");
+        Set<String> usable = knowledgeBases.findAllById(ids).stream()
+                .filter(kb -> authorization.canUseKnowledgeBase(actor, kb)).map(KnowledgeBase::getId)
+                .collect(Collectors.toSet());
+        // 报出具体是哪个节点，否则用户只能一个个点开找
+        List<String> bad = def.nodes().stream().filter(n -> !usable.containsAll(knowledgeBaseIds(n)))
+                .map(n -> (WorkflowDefinition.FAQ.equals(n.type()) ? "FAQ 匹配 " : "知识检索 ") + n.id()).toList();
+        if (!bad.isEmpty()) {
+            throw new WorkflowException(HttpStatus.FORBIDDEN, "节点「" + String.join("」「", bad)
+                    + "」选了已删除或无权使用的知识库，点开节点取消勾选");
         }
     }
 
