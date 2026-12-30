@@ -28,6 +28,12 @@ public record WorkflowDefinition(Integer schemaVersion, List<Node> nodes, List<E
     public static final String TOOL = "TOOL";
     public static final String EXTRACT = "EXTRACT";
     public static final String SET = "SET";
+    /** 给用户选项，本轮结束，下一句话按选的那项继续 */
+    public static final String OPTIONS = "OPTIONS";
+    public static final String HANDOFF = "HANDOFF";
+    /** 结合历史把问题补全，下游都用补全后的问题 */
+    public static final String REWRITE = "REWRITE";
+    public static final String ENTITY = "ENTITY";
     /** 会话变量的引用前缀：{{session.名字}}，节点 ID 不能叫这个 */
     public static final String SESSION = "session";
 

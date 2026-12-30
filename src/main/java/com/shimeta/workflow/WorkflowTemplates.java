@@ -117,6 +117,8 @@ public class WorkflowTemplates {
         List<WorkflowDefinition.Node> nodes = def.nodes().stream().map(n -> {
             Map<String, Object> config = new LinkedHashMap<>(n.config());
             config.remove("providerId");
+            // 机器人地址带密钥，不进模板
+            config.remove("webhook");
             config.remove("model");
             if (WorkflowDefinition.FAQ.equals(n.type()) || WorkflowDefinition.RETRIEVE.equals(n.type())) {
                 List<String> ids = WorkflowResources.knowledgeBaseIds(n);

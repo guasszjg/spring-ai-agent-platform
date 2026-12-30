@@ -21,7 +21,7 @@ import java.util.regex.Matcher;
 public class WorkflowExecutor {
 
     static final int MAX_MESSAGE = 4000;
-    static final int MAX_LLM_CALLS = 3;
+    static final int MAX_LLM_CALLS = 4;
     static final long DEADLINE_MS = 60_000;
 
     /** 走过的一步：port 为离开时用的出口，结束节点为空 */
@@ -77,6 +77,19 @@ public class WorkflowExecutor {
 
         Generation generate(LlmCall call);
 
+        /** 结构化名单查询，返回值的 answer 为空表示没查到 */
+        default FaqResult entity(Node node, String query) {
+            throw new IllegalStateException("这里不能查实体");
+        }
+
+        default boolean hasHistory() {
+            return false;
+        }
+
+        /** 转人工时通知值班群 */
+        default void handoff(Node node, String question) {
+        }
+
         default ToolResult tool(String function, Map<String, Object> arguments) {
             throw new IllegalStateException("这里不能调用工具");
         }
@@ -92,7 +105,20 @@ public class WorkflowExecutor {
     }
 
     public record Result(String reply, List<Step> path, List<String> images, List<String> videos,
-                         int promptTokens, int completionTokens, String model, String faqId) {
+                         int promptTokens, int completionTokens, String model, String faqId,
+                         List<String> options, Pause pause) {
+        public Result(String reply, List<Step> path, List<String> images, List<String> videos,
+                      int promptTokens, int completionTokens, String model, String faqId) {
+            this(reply, path, images, videos, promptTokens, completionTokens, model, faqId, List.of(), null);
+        }
+    }
+
+    /** 停在「选项」节点时要记下的东西 */
+    public record Pause(String nodeId, String message, Map<String, Object> variables) {
+    }
+
+    /** 用户选了某一项后从哪里接着走 */
+    public record Resume(String nodeId, String port, Map<String, Object> variables) {
     }
 
     private final WorkflowValidator validator;
@@ -116,7 +142,17 @@ public class WorkflowExecutor {
         if (!issues.isEmpty()) {
             throw new IllegalArgumentException(issues.get(0).message());
         }
-        return walk(def, message, inputs, services, sink, null, new HashMap<>());
+        return walk(def, message, inputs, services, sink, null, new HashMap<>(), null);
+    }
+
+    /** 用户在「选项」节点选了一项，从那个出口接着走 */
+    public Result resume(WorkflowDefinition def, String message, Map<String, Object> inputs, Services services,
+                         Consumer<String> sink, Resume resume) {
+        List<WorkflowValidator.Issue> issues = validator.validate(def);
+        if (!issues.isEmpty()) {
+            throw new IllegalArgumentException(issues.get(0).message());
+        }
+        return walk(def, message, inputs, services, sink, null, new HashMap<>(), resume);
     }
 
     /** 单节点调试的结果：step 是走过的这一步，outputs 是它产出的变量 */
@@ -136,7 +172,8 @@ public class WorkflowExecutor {
             throw new IllegalArgumentException(issues.get(0).message());
         }
         Map<String, Object> variables = new HashMap<>();
-        Result result = walk(def, message, inputs, services, null, nodeId, preset == null ? variables : withPreset(variables, preset));
+        Result result = walk(def, message, inputs, services, null, nodeId,
+                preset == null ? variables : withPreset(variables, preset), null);
         Map<String, Object> outputs = new LinkedHashMap<>();
         variables.forEach((k, v) -> {
             if (k.startsWith(nodeId + ".")) {
@@ -158,7 +195,7 @@ public class WorkflowExecutor {
 
     /** @param only 非空时只跑这一个节点；variables 由调用方给出初值，跑完从里面取产出 */
     private Result walk(WorkflowDefinition def, String message, Map<String, Object> inputs, Services services,
-                        Consumer<String> sink, String only, Map<String, Object> variables) {
+                        Consumer<String> sink, String only, Map<String, Object> variables, Resume resume) {
         if (message == null || message.isBlank() || message.length() > MAX_MESSAGE) {
             throw new IllegalArgumentException("问题不能为空，最多 " + MAX_MESSAGE + " 字");
         }
@@ -190,6 +227,15 @@ public class WorkflowExecutor {
         }
 
         List<Step> path = new ArrayList<>();
+        // 改写节点之后，下游查知识和问模型都用改写后的问题
+        String query = message;
+        if (resume != null) {
+            variables.putAll(resume.variables());
+            variables.put(resume.nodeId() + ".choice", portLabel(nodes.get(resume.nodeId()), resume.port()));
+            path.add(new Step(resume.nodeId(), WorkflowDefinition.OPTIONS, resume.port(),
+                    "选了「" + variables.get(resume.nodeId() + ".choice") + "」", 0));
+            current = nodes.get(out.get(resume.nodeId()).get(resume.port()));
+        }
         String reply = null;
         List<String> images = new ArrayList<>();
         List<String> videos = new ArrayList<>();
@@ -224,7 +270,7 @@ public class WorkflowExecutor {
                 }
                 case WorkflowDefinition.FAQ -> {
                     try {
-                        FaqResult r = services.faq(current, message);
+                        FaqResult r = services.faq(current, query);
                         if (r.answer() == null) {
                             port = "miss";
                             detail = "没命中" + (r.missReason() == null ? "" : "：" + r.missReason());
@@ -241,7 +287,7 @@ public class WorkflowExecutor {
                 }
                 case WorkflowDefinition.RETRIEVE -> {
                     try {
-                        Retrieved r = services.retrieve(current, message);
+                        Retrieved r = services.retrieve(current, query);
                         if (r.text() == null || r.text().isBlank()) {
                             port = "empty";
                             detail = "没有可用资料";
@@ -274,7 +320,7 @@ public class WorkflowExecutor {
                                 !Boolean.FALSE.equals(current.config().get("inheritAgentPrompt")),
                                 evidence == null ? null : (String) variables.get(evidence + ".text"),
                                 !Boolean.FALSE.equals(current.config().get("useHistory")),
-                                message, stream, setting(current, "providerId"), setting(current, "model")));
+                                query, stream, setting(current, "providerId"), setting(current, "model")));
                         if (g.text() == null || g.text().isBlank()) {
                             throw new IllegalStateException("模型没有返回内容");
                         }
@@ -297,7 +343,7 @@ public class WorkflowExecutor {
                         throw new IllegalStateException("一轮最多调用 " + MAX_LLM_CALLS + " 次模型");
                     }
                     try {
-                        Generation g = services.generate(new LlmCall(classifierPrompt(current), false, null, false, message, null,
+                        Generation g = services.generate(new LlmCall(classifierPrompt(current), false, null, false, query, null,
                                 setting(current, "providerId"), setting(current, "model")));
                         promptTokens += g.promptTokens();
                         completionTokens += g.completionTokens();
@@ -347,14 +393,14 @@ public class WorkflowExecutor {
                                 if (++llmCalls > MAX_LLM_CALLS) {
                                     throw new IllegalStateException("一轮最多调用 " + MAX_LLM_CALLS + " 次模型");
                                 }
-                                Generation g = services.generate(new LlmCall(extractPrompt(f), false, null, false, message,
+                                Generation g = services.generate(new LlmCall(extractPrompt(f), false, null, false, query,
                                         null, setting(current, "providerId"), setting(current, "model")));
                                 promptTokens += g.promptTokens();
                                 completionTokens += g.completionTokens();
                                 model = g.model();
                                 value = extracted(g.text());
                             } else {
-                                value = Extractors.extract(kind, message);
+                                value = Extractors.extract(kind, query);
                             }
                             if (value == null) {
                                 missing.add(name);
@@ -408,6 +454,63 @@ public class WorkflowExecutor {
                     }
                     detail = (value == null ? "清掉 " : "记下 ") + name;
                 }
+                case WorkflowDefinition.ENTITY -> {
+                    try {
+                        FaqResult r = services.entity(current, query);
+                        if (r.answer() == null) {
+                            port = "miss";
+                            detail = "名单里没查到";
+                        } else {
+                            port = "hit";
+                            detail = r.answer().detail();
+                            variables.put(current.id() + ".answer", r.answer().answer());
+                        }
+                    } catch (RuntimeException e) {
+                        port = "error";
+                        detail = "查询失败：" + e.getMessage();
+                    }
+                }
+                case WorkflowDefinition.REWRITE -> {
+                    detail = "没有历史，原样使用";
+                    if (services != null && services.hasHistory()) {
+                        if (++llmCalls > MAX_LLM_CALLS) {
+                            throw new IllegalStateException("一轮最多调用 " + MAX_LLM_CALLS + " 次模型");
+                        }
+                        try {
+                            Generation g = services.generate(new LlmCall(REWRITE_PROMPT, false, null, true, query, null,
+                                    setting(current, "providerId"), setting(current, "model")));
+                            promptTokens += g.promptTokens();
+                            completionTokens += g.completionTokens();
+                            model = g.model();
+                            String rewritten = extracted(g.text());
+                            if (rewritten != null) {
+                                query = rewritten;
+                            }
+                            detail = brief(query);
+                        } catch (RuntimeException e) {
+                            detail = "改写失败，原样使用：" + e.getMessage();
+                        }
+                    }
+                    variables.put(current.id() + ".text", query);
+                }
+                case WorkflowDefinition.OPTIONS -> {
+                    List<String> labels = WorkflowValidator.items(current, "options").stream()
+                            .map(o -> String.valueOf(o.get("label"))).toList();
+                    StringBuilder text = new StringBuilder(render(current.config().get("text"), variables));
+                    for (int n = 0; n < labels.size(); n++) {
+                        text.append(n == 0 ? "\n\n" : "\n").append(n + 1).append(". ").append(labels.get(n));
+                    }
+                    path.add(new Step(current.id(), current.type(), null, "等用户选择", 0));
+                    return new Result(text.toString(), path, images, videos, promptTokens, completionTokens, model,
+                            faqId, labels, only != null ? null : new Pause(current.id(), query, variables));
+                }
+                case WorkflowDefinition.HANDOFF -> {
+                    reply = render(current.config().get("text"), variables);
+                    if (services != null) {
+                        services.handoff(current, query);
+                    }
+                    detail = "已转人工";
+                }
                 case WorkflowDefinition.TEMPLATE ->
                         variables.put(current.id() + ".text", render(current.config().get("text"), variables));
                 case WorkflowDefinition.REPLY -> {
@@ -447,6 +550,37 @@ public class WorkflowExecutor {
             current = nodes.get(out.get(current.id()).get(port));
         }
         throw new IllegalStateException("流程没有走到结束节点");
+    }
+
+    static final String REWRITE_PROMPT = "结合上面的对话，把用户最后这句话改写成一个不看上文也能懂的完整问题。只输出改写后的问题，不要回答，不要解释。";
+
+    public static String chosenLabel(Node n, String port) {
+        return portLabel(n, port);
+    }
+
+    static String portLabel(Node n, String port) {
+        return WorkflowValidator.items(n, "options").stream().filter(o -> port.equals(o.get("port")))
+                .map(o -> String.valueOf(o.get("label"))).findFirst().orElse(port);
+    }
+
+    /** 用户回的是哪一项：序号、整句相同，或只和一项互相包含 */
+    public static String chosenPort(Node n, String answer) {
+        List<Map<?, ?>> options = WorkflowValidator.items(n, "options");
+        String s = answer == null ? "" : answer.strip().replaceAll("[。.！!、\\s]+$", "");
+        if (s.matches("\\d{1,2}")) {
+            int i = Integer.parseInt(s);
+            return i >= 1 && i <= options.size() ? String.valueOf(options.get(i - 1).get("port")) : null;
+        }
+        for (Map<?, ?> o : options) {
+            if (String.valueOf(o.get("label")).strip().equalsIgnoreCase(s)) {
+                return String.valueOf(o.get("port"));
+            }
+        }
+        List<Map<?, ?>> close = options.stream().filter(o -> {
+            String label = String.valueOf(o.get("label")).strip();
+            return s.length() >= 2 && (label.contains(s) || s.contains(label) && s.length() <= label.length() + 4);
+        }).toList();
+        return close.size() == 1 ? String.valueOf(close.get(0).get("port")) : null;
     }
 
     static String extractPrompt(Map<?, ?> field) {
@@ -505,7 +639,8 @@ public class WorkflowExecutor {
     static boolean needsServices(String type) {
         return WorkflowDefinition.FAQ.equals(type) || WorkflowDefinition.RETRIEVE.equals(type)
                 || WorkflowDefinition.LLM.equals(type) || WorkflowDefinition.CLASSIFY.equals(type)
-                || WorkflowDefinition.TOOL.equals(type) || WorkflowDefinition.EXTRACT.equals(type);
+                || WorkflowDefinition.TOOL.equals(type) || WorkflowDefinition.EXTRACT.equals(type)
+                || WorkflowDefinition.ENTITY.equals(type) || WorkflowDefinition.REWRITE.equals(type);
     }
 
     private static String brief(String text) {

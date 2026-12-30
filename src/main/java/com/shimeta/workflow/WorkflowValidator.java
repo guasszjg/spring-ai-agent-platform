@@ -140,7 +140,7 @@ public class WorkflowValidator {
             }
             Set<String> d = common == null ? new LinkedHashSet<>() : common;
             Node n = nodes.get(id);
-            boolean hasReply = WorkflowDefinition.REPLY.equals(n.type()) || !in.getOrDefault(id, List.of()).isEmpty() && allReplied;
+            boolean hasReply = WorkflowDefinition.REPLY.equals(n.type()) || WorkflowDefinition.HANDOFF.equals(n.type()) || !in.getOrDefault(id, List.of()).isEmpty() && allReplied;
             if (hasReply) {
                 replied.add(id);
             }
@@ -154,6 +154,10 @@ public class WorkflowValidator {
                     if (e.getValue().equals(id)) {
                         Set<String> one = new HashSet<>(defined.get(p));
                         one.add(p + ":" + e.getKey());
+                        if (WorkflowDefinition.OPTIONS.equals(nodes.get(p).type())) {
+                            // 不管选了哪项，选的内容都有
+                            one.add(p + ":*");
+                        }
                         if (via == null) {
                             via = one;
                         } else {
@@ -205,7 +209,7 @@ public class WorkflowValidator {
         if (WorkflowDefinition.END.equals(n.type())) {
             return List.of();
         }
-        if (WorkflowDefinition.FAQ.equals(n.type())) {
+        if (WorkflowDefinition.FAQ.equals(n.type()) || WorkflowDefinition.ENTITY.equals(n.type())) {
             return List.of("hit", "miss", "error");
         }
         if (WorkflowDefinition.RETRIEVE.equals(n.type())) {
@@ -230,6 +234,9 @@ public class WorkflowValidator {
             ports.add("unknown");
             ports.add("error");
             return ports;
+        }
+        if (WorkflowDefinition.OPTIONS.equals(n.type())) {
+            return items(n, "options").stream().map(o -> String.valueOf(o.get("port"))).distinct().toList();
         }
         if (WorkflowDefinition.BRANCH.equals(n.type())) {
             List<String> ports = new ArrayList<>();
@@ -375,7 +382,30 @@ public class WorkflowValidator {
                     issues.add(new Issue(n.id(), "tool", "NO_TOOL", "请选择要调用的工具"));
                 }
             }
-            case WorkflowDefinition.FAQ, WorkflowDefinition.RETRIEVE, WorkflowDefinition.END -> {
+            case WorkflowDefinition.FAQ, WorkflowDefinition.RETRIEVE, WorkflowDefinition.ENTITY,
+                 WorkflowDefinition.REWRITE, WorkflowDefinition.END -> {
+            }
+            case WorkflowDefinition.OPTIONS -> {
+                checkText(n, "text", "提问内容", issues);
+                List<Map<?, ?>> options = items(n, "options");
+                if (options.isEmpty() || options.size() > 8) {
+                    issues.add(new Issue(n.id(), "options", "NO_OPTION", "选项要有 1 到 8 个"));
+                }
+                Set<String> ports = new HashSet<>();
+                for (Map<?, ?> o : options) {
+                    if (!(o.get("port") instanceof String port) || !ID.matcher(port).matches() || !ports.add(port)) {
+                        issues.add(new Issue(n.id(), "options", "BAD_OPTION", "选项的出口名要是不重复的英文或数字"));
+                    }
+                    if (!(o.get("label") instanceof String label) || label.isBlank() || label.length() > 40) {
+                        issues.add(new Issue(n.id(), "options", "BAD_OPTION", "每个选项要写文字（40 字以内）"));
+                    }
+                }
+            }
+            case WorkflowDefinition.HANDOFF -> {
+                checkText(n, "text", "给用户的话", issues);
+                if (n.config().get("webhook") instanceof String url && !url.isBlank() && !HandoffNotifier.allowed(url)) {
+                    issues.add(new Issue(n.id(), "webhook", "BAD_WEBHOOK", "只支持飞书、钉钉、企业微信的群机器人地址（https）"));
+                }
             }
             default -> issues.add(new Issue(n.id(), "type", "UNKNOWN_TYPE", "不支持的节点类型：" + n.type()));
         }
@@ -399,7 +429,9 @@ public class WorkflowValidator {
         return switch (type) {
             case WorkflowDefinition.FAQ -> new String[]{"answer", "hit"};
             case WorkflowDefinition.RETRIEVE -> new String[]{"text", "found"};
-            case WorkflowDefinition.LLM, WorkflowDefinition.TEMPLATE -> new String[]{"text", "next"};
+            case WorkflowDefinition.LLM, WorkflowDefinition.TEMPLATE, WorkflowDefinition.REWRITE -> new String[]{"text", "next"};
+            case WorkflowDefinition.ENTITY -> new String[]{"answer", "hit"};
+            case WorkflowDefinition.OPTIONS -> new String[]{"choice", "*"};
             case WorkflowDefinition.TOOL -> new String[]{"text", "ok"};
             case WorkflowDefinition.EXTRACT -> new String[]{"data", "found"};
             default -> null;
@@ -441,7 +473,7 @@ public class WorkflowValidator {
             Node source = nodes.get(from(n));
             String[] out = source == null ? null : output(source.type());
             if (out == null || WorkflowDefinition.RETRIEVE.equals(source.type()) || !available.contains(source.id() + ":" + out[1])) {
-                issues.add(new Issue(n.id(), "from", "BAD_REFERENCE", "只能回复上游一定生成过的答案（FAQ 命中、大模型、模板、工具）"));
+                issues.add(new Issue(n.id(), "from", "BAD_REFERENCE", "只能回复上游一定生成过的答案（FAQ 命中、实体查询、大模型、模板、工具）"));
             }
         }
         if (WorkflowDefinition.LLM.equals(n.type()) && n.config().get("evidence") instanceof String id && !id.isBlank()) {

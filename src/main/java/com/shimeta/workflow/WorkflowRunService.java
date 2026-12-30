@@ -126,7 +126,7 @@ public class WorkflowRunService {
     }
 
     /** 先脱敏再截断，避免截断后号码匹配不上 */
-    static String summary(String text) {
+    public static String summary(String text) {
         if (text == null) {
             return null;
         }

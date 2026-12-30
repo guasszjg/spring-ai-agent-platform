@@ -75,7 +75,8 @@ public class WorkflowResources {
                 .collect(Collectors.toSet());
         // 报出具体是哪个节点，否则用户只能一个个点开找
         List<String> bad = def.nodes().stream().filter(n -> !usable.containsAll(knowledgeBaseIds(n)))
-                .map(n -> (WorkflowDefinition.FAQ.equals(n.type()) ? "FAQ 匹配 " : "知识检索 ") + n.id()).toList();
+                .map(n -> (WorkflowDefinition.FAQ.equals(n.type()) ? "FAQ 匹配 "
+                        : WorkflowDefinition.ENTITY.equals(n.type()) ? "实体查询 " : "知识检索 ") + n.id()).toList();
         if (!bad.isEmpty()) {
             throw new WorkflowException(HttpStatus.FORBIDDEN, "节点「" + String.join("」「", bad)
                     + "」选了已删除或无权使用的知识库，点开节点取消勾选");
@@ -90,7 +91,8 @@ public class WorkflowResources {
         }
         Set<String> channels = null;
         for (WorkflowDefinition.Node n : def.nodes()) {
-            if (WorkflowDefinition.FAQ.equals(n.type()) || WorkflowDefinition.RETRIEVE.equals(n.type())) {
+            if (WorkflowDefinition.FAQ.equals(n.type()) || WorkflowDefinition.RETRIEVE.equals(n.type())
+                    || WorkflowDefinition.ENTITY.equals(n.type())) {
                 List<String> ids = knowledgeBaseIds(n);
                 if (ids.isEmpty()) {
                     issues.add(new WorkflowValidator.Issue(n.id(), "knowledgeBaseIds", "NO_KB", "请选择知识库"));
@@ -102,7 +104,7 @@ public class WorkflowResources {
                     issues.add(new WorkflowValidator.Issue(n.id(), "knowledgeBaseIds", "BAD_KB", e.getMessage()));
                 }
             } else if (WorkflowDefinition.LLM.equals(n.type()) || WorkflowDefinition.CLASSIFY.equals(n.type())
-                    || WorkflowDefinition.EXTRACT.equals(n.type())) {
+                    || WorkflowDefinition.EXTRACT.equals(n.type()) || WorkflowDefinition.REWRITE.equals(n.type())) {
                 Object id = n.config().get("providerId");
                 if (id instanceof String s && !s.isBlank()) {
                     if (channels == null) {

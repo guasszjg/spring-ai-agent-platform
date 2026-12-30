@@ -52,6 +52,19 @@ public class WorkflowChatService {
         this.runLog = runLog;
     }
 
+    private com.shimeta.service.entity.KnowledgeEntityService entities;
+    private com.shimeta.workflow.HandoffNotifier handoffs;
+
+    @Autowired(required = false)
+    void setEntities(@Lazy com.shimeta.service.entity.KnowledgeEntityService entities) {
+        this.entities = entities;
+    }
+
+    @Autowired(required = false)
+    void setHandoffs(com.shimeta.workflow.HandoffNotifier handoffs) {
+        this.handoffs = handoffs;
+    }
+
     @Autowired
     void setSessions(com.shimeta.workflow.WorkflowSessions sessions) {
         this.sessions = sessions;
@@ -115,10 +128,10 @@ public class WorkflowChatService {
             sink.onDelta(text);
         };
         try (var navigation = new com.shimeta.mcp.NavigationTurn(request.getNavigationBinding())) {
+            WorkflowExecutor.Services services = services(agent, request, sink, "v" + version.getVersionNo(), owner);
             WorkflowExecutor.Result result = logged(workflowId, version.getVersionNo(), request.getChannel(), request,
-                    sink, () -> executor.execute(definition, request.getMessage(),
-                            terminalInputs(definition, request),
-                            services(agent, request, sink, "v" + version.getVersionNo(), owner), push));
+                    sink, () -> runTurn(definition, request.getMessage(), terminalInputs(definition, request), services,
+                            push, sessionKey(agent, request, "v" + version.getVersionNo())));
             if (sink != null && !streamed[0] && !sink.cancelled() && result.reply() != null) {
                 sink.onDelta(result.reply());
             }
@@ -149,9 +162,57 @@ public class WorkflowChatService {
         logRequest.setMessage(message);
         logRequest.setAccount(actor.getUsername());
         java.util.function.Consumer<String> push = sink == null ? null : sink::onDelta;
+        String key = STANDALONE + workflowId + "|debug-pause|" + actor.getUsername() + "|" + session;
         return standalone(actor, workflowId, message, inputs, realTools, session, recent, sink,
                 services -> logged(workflowId, null, "debug", logRequest, sink,
-                        () -> executor.execute(definition, message, inputs, services, push)));
+                        () -> runTurn(definition, message, inputs, services, push, key)));
+    }
+
+    private static final String PAUSE = "__pause";
+
+    /** 上一轮停在「选项」节点时，这句话选中了就从那里接着走，否则当新问题从头走 */
+    private WorkflowExecutor.Result runTurn(WorkflowDefinition definition, String message, Map<String, Object> inputs,
+                                            WorkflowExecutor.Services services, java.util.function.Consumer<String> push,
+                                            String key) {
+        WorkflowExecutor.Result result = null;
+        if (sessions.read(key).get(PAUSE) instanceof Map<?, ?> state) {
+            sessions.write(key, PAUSE, null, 1);
+            var node = definition.nodes().stream()
+                    .filter(n -> n.id().equals(state.get("node")) && WorkflowDefinition.OPTIONS.equals(n.type()))
+                    .findFirst().orElse(null);
+            String port = node == null ? null : WorkflowExecutor.chosenPort(node, message);
+            if (port != null) {
+                Map<String, Object> saved = new java.util.HashMap<>();
+                if (state.get("variables") instanceof Map<?, ?> v) {
+                    v.forEach((k, value) -> saved.put(String.valueOf(k), value));
+                }
+                String label = WorkflowExecutor.chosenLabel(node, port);
+                result = executor.resume(definition, state.get("message") + "（" + label + "）", inputs, services, push,
+                        new WorkflowExecutor.Resume(node.id(), port, saved));
+            }
+        }
+        if (result == null) {
+            result = executor.execute(definition, message, inputs, services, push);
+        }
+        if (result.pause() != null) {
+            sessions.write(key, PAUSE, Map.of("node", result.pause().nodeId(), "message", result.pause().message(),
+                    "variables", compact(result.pause().variables())), 10);
+        }
+        return result;
+    }
+
+    /** 会话里一个值最多 8 KB，太长的变量不记 */
+    private static Map<String, Object> compact(Map<String, Object> variables) {
+        Map<String, Object> out = new java.util.LinkedHashMap<>();
+        int size = 0;
+        for (var e : variables.entrySet()) {
+            int length = String.valueOf(e.getValue()).length();
+            if (length <= 1500 && size + length <= 5000 && !e.getKey().startsWith(WorkflowDefinition.SESSION + ".")) {
+                out.put(e.getKey(), e.getValue());
+                size += length + e.getKey().length();
+            }
+        }
+        return out;
     }
 
     /** 执行并记一条运行记录；页面试运行的版本号为空 */
@@ -250,6 +311,16 @@ public class WorkflowChatService {
             }
 
             @Override
+            public WorkflowExecutor.FaqResult entity(com.shimeta.workflow.WorkflowDefinition.Node node, String query) {
+                return real.entity(node, query);
+            }
+
+            @Override
+            public boolean hasHistory() {
+                return real.hasHistory();
+            }
+
+            @Override
             public void remember(String name, Object value, int minutes) {
                 real.remember(name, value, minutes);
             }
@@ -328,7 +399,37 @@ public class WorkflowChatService {
 
             @Override
             public Map<String, Object> session() {
-                return sessions.read(sessionKey(agent, request, scope));
+                Map<String, Object> values = sessions.read(sessionKey(agent, request, scope));
+                values.remove(PAUSE);
+                return values;
+            }
+
+            @Override
+            public boolean hasHistory() {
+                return request.getHistory() != null && !request.getHistory().isEmpty();
+            }
+
+            @Override
+            public WorkflowExecutor.FaqResult entity(com.shimeta.workflow.WorkflowDefinition.Node node, String query) {
+                List<String> ids = nodeKnowledge(node, actor);
+                if (entities == null) {
+                    throw new IllegalStateException("实体查询不可用");
+                }
+                var answer = entities.answer(ids, query);
+                var r = answer == null ? null : answer.result();
+                if (!AiChatService.shouldAnswerDirectly(Agent.ENTITY_DIRECT, r, query)) {
+                    return new WorkflowExecutor.FaqResult(null, null);
+                }
+                var direct = com.shimeta.service.entity.EntityQuery.direct(r);
+                return new WorkflowExecutor.FaqResult(new WorkflowExecutor.FaqAnswer(direct.text(), List.of(), List.of(),
+                        null, "名单里查到 " + r.confirmed().size() + " 项"), null);
+            }
+
+            @Override
+            public void handoff(com.shimeta.workflow.WorkflowDefinition.Node node, String question) {
+                if (handoffs != null && node.config().get("webhook") instanceof String url && !url.isBlank()) {
+                    handoffs.send(url, agent.getName(), request.getChannel(), request.getAccount(), question);
+                }
             }
 
             @Override
