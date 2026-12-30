@@ -671,13 +671,43 @@ public class PublishChannelService {
         }
         AppUser owner = userRepository.findById(effectiveOwner).orElse(null);
         String ownerId = owner != null ? owner.getId() : actor.getUserId();
+        String keyName = "发布渠道「" + ch.getName() + "」";
+        if (com.shimeta.service.share.WorkflowShareTargets.isWorkflow(agent.getId())) {
+            return keyService.createManagedWorkflowKey(ownerId, actor.getUserId(), actor.getAuthVersion(),
+                    com.shimeta.service.share.WorkflowShareTargets.workflowId(agent.getId()), keyName,
+                    OpenApiKeyService.MANAGED_BY_PUBLISH_CHANNEL);
+        }
         return keyService.createManagedChatKey(ownerId, actor.getUserId(), actor.getAuthVersion(),
-                agent.getId(), "发布渠道「" + ch.getName() + "」", OpenApiKeyService.MANAGED_BY_PUBLISH_CHANNEL);
+                agent.getId(), keyName, OpenApiKeyService.MANAGED_BY_PUBLISH_CHANNEL);
+    }
+
+    private com.shimeta.service.share.WorkflowShareTargets workflowTargets;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setWorkflowTargets(com.shimeta.service.share.WorkflowShareTargets workflowTargets) {
+        this.workflowTargets = workflowTargets;
+    }
+
+    /** 渠道指向的智能体或工作流（agentId 为「wf:编号」时是工作流） */
+    private java.util.Optional<Agent> findTarget(String id) {
+        if (com.shimeta.service.share.WorkflowShareTargets.isWorkflow(id)) {
+            return workflowTargets == null ? java.util.Optional.empty() : workflowTargets.find(id);
+        }
+        return agentRepository.findById(id);
+    }
+
+    /** 删掉工作流时一起删它的渠道；调用方已校验过权限 */
+    @Transactional
+    public void deleteAllFor(String targetId) {
+        for (AgentPublishChannel ch : channelRepository.findByAgentIdOrderByCreatedAtDesc(targetId)) {
+            keyService.revokeManaged(ch.getApiKeyId());
+            channelRepository.delete(ch);
+        }
     }
 
     private Agent requireViewableAgent(String agentId, CurrentActor actor) {
         if (actor == null) throw new IllegalStateException("请先登录");
-        Agent agent = agentRepository.findById(agentId).orElseThrow(() -> new IllegalArgumentException("智能体不存在"));
+        Agent agent = findTarget(agentId).orElseThrow(() -> new IllegalArgumentException("智能体不存在"));
         if (!authorizationService.canViewAgent(actor, agent)) {
             throw new IllegalStateException("无权查看该智能体的发布渠道");
         }
@@ -686,7 +716,7 @@ public class PublishChannelService {
 
     private Agent requireManageableAgent(String agentId, CurrentActor actor) {
         if (actor == null || actor.isViewer()) throw new IllegalStateException("无权管理发布渠道");
-        Agent agent = agentRepository.findById(agentId).orElseThrow(() -> new IllegalArgumentException("智能体不存在"));
+        Agent agent = findTarget(agentId).orElseThrow(() -> new IllegalArgumentException("智能体不存在"));
         if (!authorizationService.canManageAgent(actor, agent)) {
             throw new IllegalStateException("无权管理该智能体的发布渠道");
         }

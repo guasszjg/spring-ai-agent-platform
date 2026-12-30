@@ -131,7 +131,7 @@ public class OpenWorkflowService {
 
         String user = request.user() == null || request.user().isBlank() ? "API-Caller" : request.user().strip();
         String device = OpenChatService.fixedNavigationOrigin(ctx.getKey());
-        if (!OpenApiKeyService.MANAGED_BY_SHARE_LINK.equals(ctx.getKey().getManagedBy())) {
+        if (ctx.getKey().getManagedBy() == null) {
             // 客户端传的 user 不是凭证，按凭证隔开，别的凭证拿不到这些会话
             user = "key:" + OpenApiKeyService.sha256(ctx.getKey().getId() + ":" + user);
         }
@@ -147,7 +147,9 @@ public class OpenWorkflowService {
         chat.setConversationId(given);
         chat.setNewConversationId(conversation);
         chat.setAccount(user);
-        chat.setChannel(OpenApiKeyService.MANAGED_BY_SHARE_LINK.equals(ctx.getKey().getManagedBy()) ? "share" : "api");
+        String managedBy = ctx.getKey().getManagedBy();
+        chat.setChannel(managedBy == null ? "api"
+                : OpenApiKeyService.MANAGED_BY_SHARE_LINK.equals(managedBy) ? "share" : "im");
         chat.setInputs(request.inputs());
         chat.setHistory(conversations.recentHistory(agentId(workflowId), given, user,
                 policy != null && policy.getMaxHistoryTurns() != null

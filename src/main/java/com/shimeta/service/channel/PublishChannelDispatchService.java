@@ -828,6 +828,25 @@ public class PublishChannelDispatchService {
 
     // ==================== 统一调度执行核心 ====================
 
+    private com.shimeta.service.OpenWorkflowService workflowService;
+    private com.shimeta.service.share.WorkflowShareTargets workflowTargets;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setWorkflows(com.shimeta.service.OpenWorkflowService workflowService,
+                             com.shimeta.service.share.WorkflowShareTargets workflowTargets) {
+        this.workflowService = workflowService;
+        this.workflowTargets = workflowTargets;
+    }
+
+    private Object runWorkflow(OpenApiChatRequest request, java.util.function.LongConsumer tokens) {
+        String target = request.getAgentId();
+        return workflowService.send(com.shimeta.service.share.WorkflowShareTargets.workflowId(target),
+                new com.shimeta.model.OpenWorkflowRequest(request.getMessage(),
+                        workflowTargets.typedInputs(target, request.getInputs()), request.getConversationId(),
+                        request.getEndUser(), "blocking"),
+                null, tokens);
+    }
+
     public DispatchResult invokeAgent(AgentPublishChannel ch, String externalSessionKey, String rawText,
                                       boolean isGroup, boolean isAtBot, boolean resetConversation, String remoteIp) {
         long start = System.currentTimeMillis();
@@ -910,11 +929,14 @@ public class PublishChannelDispatchService {
         OpenApiContext.set(ctx);
         CurrentActor.set(ctx.asActor());
         try {
-            Object rawResult = openChatService.chat(chatReq, null, (ChatResponse r) -> {
-                if (r != null && r.getTokensUsed() != null && r.getTokensUsed() > 0) {
-                    usedTokens.set(r.getTokensUsed());
-                }
-            });
+            Object rawResult = com.shimeta.service.share.WorkflowShareTargets.isWorkflow(ch.getAgentId())
+                    && workflowService != null
+                    ? runWorkflow(chatReq, usedTokens::set)
+                    : openChatService.chat(chatReq, null, (ChatResponse r) -> {
+                        if (r != null && r.getTokensUsed() != null && r.getTokensUsed() > 0) {
+                            usedTokens.set(r.getTokensUsed());
+                        }
+                    });
             if (rawResult instanceof ResponseEntity<?> entity) {
                 Object respBody = entity.getBody();
                 if (entity.getStatusCode().is2xxSuccessful() && respBody instanceof ApiResponse<?> apiResp
