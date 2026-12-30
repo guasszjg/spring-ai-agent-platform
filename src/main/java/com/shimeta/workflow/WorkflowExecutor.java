@@ -60,10 +60,6 @@ public class WorkflowExecutor {
         }
     }
 
-    /** outcome 是问路节点的出口：route、candidates、notfound、error，选候选时还有 none */
-    public record NavResult(String outcome, String text, String detail) {
-    }
-
     /** 节点要用到的平台能力；抛异常表示节点失败，走错误出口 */
     public interface Services {
         FaqResult faq(String query);
@@ -85,8 +81,13 @@ public class WorkflowExecutor {
             throw new IllegalStateException("这里不能调用工具");
         }
 
-        default NavResult navigate(String function, boolean select, String message) {
-            throw new IllegalStateException("这里不能问路");
+        /** 本会话记下的变量 */
+        default Map<String, Object> session() {
+            return Map.of();
+        }
+
+        /** value 为 null 表示清掉 */
+        default void remember(String name, Object value, int minutes) {
         }
     }
 
@@ -179,6 +180,14 @@ public class WorkflowExecutor {
             current = nodes.get(only);
         }
         Map<String, FaqAnswer> faqs = new HashMap<>();
+        // 结构化的值（工具结果、提取结果、会话变量）另存一份原样的，列表要整个写进会话时用
+        Map<String, Object> objects = new HashMap<>();
+        if (services != null) {
+            services.session().forEach((name, value) -> {
+                objects.put(WorkflowDefinition.SESSION + "." + name, value);
+                flatten(WorkflowDefinition.SESSION + "." + name, value, variables, 0);
+            });
+        }
 
         List<Step> path = new ArrayList<>();
         String reply = null;
@@ -319,26 +328,85 @@ public class WorkflowExecutor {
                         if (!r.failed()) {
                             variables.put(current.id() + ".text", r.text());
                             flatten(current.id() + ".data", r.data(), variables, 0);
+                            objects.put(current.id() + ".data", r.data());
                         }
                     } catch (RuntimeException e) {
                         port = "error";
                         detail = function + " 失败：" + e.getMessage();
                     }
                 }
-                case WorkflowDefinition.NAVIGATE -> {
-                    boolean select = WorkflowDefinition.NAV_SELECT.equals(current.config().get("mode"));
+                case WorkflowDefinition.EXTRACT -> {
+                    Map<String, Object> found = new LinkedHashMap<>();
+                    List<String> missing = new ArrayList<>();
                     try {
-                        NavResult r = services.navigate(String.valueOf(current.config().get("tool")), select, message);
-                        port = r.outcome();
-                        detail = r.detail();
-                        if (!"none".equals(port)) {
-                            reply = r.text();
+                        for (Map<?, ?> f : WorkflowValidator.items(current, "fields")) {
+                            String name = String.valueOf(f.get("name"));
+                            String kind = String.valueOf(f.get("kind"));
+                            Object value;
+                            if ("custom".equals(kind)) {
+                                if (++llmCalls > MAX_LLM_CALLS) {
+                                    throw new IllegalStateException("一轮最多调用 " + MAX_LLM_CALLS + " 次模型");
+                                }
+                                Generation g = services.generate(new LlmCall(extractPrompt(f), false, null, false, message,
+                                        null, setting(current, "providerId"), setting(current, "model")));
+                                promptTokens += g.promptTokens();
+                                completionTokens += g.completionTokens();
+                                model = g.model();
+                                value = extracted(g.text());
+                            } else {
+                                value = Extractors.extract(kind, message);
+                            }
+                            if (value == null) {
+                                missing.add(name);
+                                continue;
+                            }
+                            found.put(name, value);
+                            // 序号从 1 开始给人看，多给一个从 0 开始的给工具用
+                            if ("choice".equals(kind)) {
+                                found.put(name + "_index", (Integer) value - 1);
+                            }
+                        }
+                        if (missing.isEmpty()) {
+                            port = "found";
+                            detail = brief(String.valueOf(found));
+                            objects.put(current.id() + ".data", found);
+                            flatten(current.id() + ".data", found, variables, 0);
+                        } else {
+                            port = "missing";
+                            detail = "没取到：" + String.join("、", missing);
                         }
                     } catch (RuntimeException e) {
                         port = "error";
-                        detail = "问路失败：" + e.getMessage();
-                        reply = "问路服务暂时不可用，请稍后再试。";
+                        detail = "提取失败：" + e.getMessage();
                     }
+                }
+                case WorkflowDefinition.SET -> {
+                    String name = String.valueOf(current.config().get("name"));
+                    String prefix = WorkflowDefinition.SESSION + "." + name;
+                    boolean clear = "clear".equals(current.config().get("action"));
+                    Object value = null;
+                    if (!clear) {
+                        String template = String.valueOf(current.config().get("value"));
+                        Matcher single = WorkflowDefinition.REFERENCE.matcher(template.strip());
+                        // 整个值就是一个引用时原样记下，列表和对象不会变成文字
+                        value = single.matches() ? lookup(single.group(1) + "." + single.group(2), objects, variables)
+                                : render(template, variables);
+                        if (value instanceof String t && t.isBlank()) {
+                            value = null;
+                        }
+                    }
+                    int minutes = current.config().get("minutes") instanceof Number n ? n.intValue()
+                            : WorkflowSessions.DEFAULT_MINUTES;
+                    if (services != null) {
+                        services.remember(name, value, minutes);
+                    }
+                    variables.keySet().removeIf(k -> k.equals(prefix) || k.startsWith(prefix + "."));
+                    objects.remove(prefix);
+                    if (value != null) {
+                        objects.put(prefix, value);
+                        flatten(prefix, value, variables, 0);
+                    }
+                    detail = (value == null ? "清掉 " : "记下 ") + name;
                 }
                 case WorkflowDefinition.TEMPLATE ->
                         variables.put(current.id() + ".text", render(current.config().get("text"), variables));
@@ -357,6 +425,12 @@ public class WorkflowExecutor {
                         reply = String.valueOf(variables.getOrDefault(from + ".text",
                                 variables.getOrDefault(from + ".answer", "")));
                     }
+                    // 额外附带的图片地址，一行一个
+                    for (String url : render(current.config().get("images"), variables).split("\\R")) {
+                        if (url.strip().startsWith("http://") || url.strip().startsWith("https://") || url.strip().startsWith("/")) {
+                            images.add(url.strip());
+                        }
+                    }
                 }
                 case WorkflowDefinition.END -> {
                     // 单节点调试结束节点时同样从这里返回
@@ -373,6 +447,38 @@ public class WorkflowExecutor {
             current = nodes.get(out.get(current.id()).get(port));
         }
         throw new IllegalStateException("流程没有走到结束节点");
+    }
+
+    static String extractPrompt(Map<?, ?> field) {
+        return "你是信息提取器。从用户这句话里找出下面要的内容，只回内容本身，不要解释。找不到就只回 none。\n要找的内容："
+                + field.get("description");
+    }
+
+    private static String extracted(String output) {
+        String s = output == null ? "" : output.strip().replaceAll("^[\"'`「」*]+|[\"'`「」*。]+$", "").strip();
+        return s.isEmpty() || "none".equalsIgnoreCase(s) || s.length() > 500 ? null : s;
+    }
+
+    private static Object lookup(String path, Map<String, Object> objects, Map<String, Object> variables) {
+        for (Map.Entry<String, Object> root : objects.entrySet()) {
+            if (path.equals(root.getKey())) {
+                return root.getValue();
+            }
+            if (path.startsWith(root.getKey() + ".")) {
+                Object value = root.getValue();
+                for (String part : path.substring(root.getKey().length() + 1).split("\\.")) {
+                    if (value instanceof Map<?, ?> m) {
+                        value = m.get(part);
+                    } else if (value instanceof List<?> l && part.matches("\\d{1,3}") && Integer.parseInt(part) < l.size()) {
+                        value = l.get(Integer.parseInt(part));
+                    } else {
+                        return variables.get(path);
+                    }
+                }
+                return value;
+            }
+        }
+        return variables.get(path);
     }
 
     private static String setting(Node node, String key) {
@@ -399,7 +505,7 @@ public class WorkflowExecutor {
     static boolean needsServices(String type) {
         return WorkflowDefinition.FAQ.equals(type) || WorkflowDefinition.RETRIEVE.equals(type)
                 || WorkflowDefinition.LLM.equals(type) || WorkflowDefinition.CLASSIFY.equals(type)
-                || WorkflowDefinition.TOOL.equals(type) || WorkflowDefinition.NAVIGATE.equals(type);
+                || WorkflowDefinition.TOOL.equals(type) || WorkflowDefinition.EXTRACT.equals(type);
     }
 
     private static String brief(String text) {
@@ -433,11 +539,30 @@ public class WorkflowExecutor {
                 && WorkflowDefinition.END.equals(nodes.get(out.get(reply.id()).get("next")).type());
     }
 
-    private static String render(Object template, Map<String, Object> variables) {
+    static String render(Object template, Map<String, Object> variables) {
         if (!(template instanceof String s)) {
             return "";
         }
-        Matcher m = WorkflowDefinition.REFERENCE.matcher(s);
+        // 先展开列表：{{#each 节点.字段}}{{index}}. {{item.name}}{{/each}}
+        Matcher each = WorkflowDefinition.EACH.matcher(s);
+        StringBuilder expanded = new StringBuilder();
+        while (each.find()) {
+            String path = each.group(1) + "." + each.group(2);
+            int size = variables.get(path + ".size") instanceof Number n ? Math.min(n.intValue(), 20) : 0;
+            StringBuilder items = new StringBuilder();
+            for (int i = 0; i < size; i++) {
+                Matcher item = WorkflowDefinition.ITEM.matcher(each.group(3));
+                StringBuilder one = new StringBuilder();
+                while (item.find()) {
+                    Object value = "index".equals(item.group(1)) ? Integer.valueOf(i + 1)
+                            : variables.get(path + "." + i + (item.group(2) == null ? "" : item.group(2)));
+                    item.appendReplacement(one, Matcher.quoteReplacement(value == null ? "" : String.valueOf(value)));
+                }
+                items.append(item.appendTail(one));
+            }
+            each.appendReplacement(expanded, Matcher.quoteReplacement(items.toString()));
+        }
+        Matcher m = WorkflowDefinition.REFERENCE.matcher(each.appendTail(expanded).toString());
         StringBuilder sb = new StringBuilder();
         while (m.find()) {
             Object value = variables.get(m.group(1) + "." + m.group(2));

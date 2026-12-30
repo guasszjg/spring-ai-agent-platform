@@ -496,40 +496,62 @@ public class WorkflowService {
                 """);
     }
 
-    /** 问路与咨询：先处理上一轮候选，再分意图；问路走问路工具，咨询走 FAQ 和知识库。问路工具要在编辑器里选 */
+    /**
+     * 问路与咨询，全部用通用节点搭：有待选的候选就先认序号；否则分意图，问路调导航工具并按返回状态分支，
+     * 多个候选记进会话下一轮用；咨询走 FAQ 和知识库。导航工具和知识库要在编辑器里选。
+     */
     private WorkflowDefinition navigation() {
         return parse("""
                 {"schemaVersion":1,"nodes":[
-                 {"id":"start","type":"START","config":{"inputs":[{"name":"nav_device","type":"string","required":false}]}},
-                 {"id":"pick","type":"NAVIGATE","config":{"mode":"SELECT","tool":""}},
+                 {"id":"start","type":"START","config":{"inputs":[{"name":"nav_device","type":"string","required":false,"fromTerminal":true}]}},
+                 {"id":"pending","type":"BRANCH","config":{"cases":[{"port":"pending","left":{"from":"session","field":"candidates.size"},"op":"gt","right":0}]}},
+                 {"id":"pick","type":"EXTRACT","config":{"fields":[{"name":"choice","kind":"choice"}]}},
+                 {"id":"select","type":"TOOL","config":{"tool":"","args":{"index":"{{pick.data.choice_index}}","device_id":"{{start.inputs.nav_device}}"}}},
+                 {"id":"picked","type":"SET","config":{"name":"candidates","action":"clear"}},
+                 {"id":"selectReply","type":"REPLY","config":{"from":"select"}},
                  {"id":"intent","type":"CLASSIFY","config":{"intents":[
                     {"port":"nav","description":"想去某个店铺或设施，问路线、在哪里、怎么走"},
                     {"port":"ask","description":"咨询活动、积分、停车、营业时间、商品等信息"}]}},
-                 {"id":"go","type":"NAVIGATE","config":{"mode":"GO","tool":""}},
+                 {"id":"go","type":"TOOL","config":{"tool":"","args":{"text":"{{start.message}}","device_id":"{{start.inputs.nav_device}}"}}},
+                 {"id":"state","type":"BRANCH","config":{"cases":[{"port":"many","left":{"from":"go","field":"data.state"},"op":"eq","right":"disambiguate"}]}},
+                 {"id":"keep","type":"SET","config":{"name":"candidates","action":"set","value":"{{go.data.options}}","minutes":10}},
+                 {"id":"list","type":"TEMPLATE","config":{"text":"找到几个地点：{{#each go.data.options}}{{index}}. {{item.name}} {{item.floor}} {{item.unit}}；{{/each}}请说要去第几个。"}},
+                 {"id":"listReply","type":"REPLY","config":{"from":"list"}},
+                 {"id":"clear","type":"SET","config":{"name":"candidates","action":"clear"}},
+                 {"id":"goReply","type":"REPLY","config":{"from":"go"}},
                  {"id":"faq","type":"FAQ","config":{"knowledgeBaseIds":[]}},
                  {"id":"faqReply","type":"REPLY","config":{"from":"faq"}},
                  {"id":"search","type":"RETRIEVE","config":{"knowledgeBaseIds":[]}},
                  {"id":"model","type":"LLM","config":{"prompt":"回答要简短、直接。","inheritAgentPrompt":false,"useHistory":true,"evidence":"search"}},
                  {"id":"modelReply","type":"REPLY","config":{"from":"model"}},
-                 {"id":"clarify","type":"REPLY","config":{"text":"请说要去的完整店名，或直接问想了解的事情。"}},
+                 {"id":"clarify","type":"REPLY","config":{"text":"请说要去的完整店名，或者直接问您想了解的事情。"}},
                  {"id":"unknown","type":"REPLY","config":{"text":"这个问题我暂时无法确认，请咨询服务台。"}},
                  {"id":"down","type":"REPLY","config":{"text":"服务暂时不可用，请稍后再试。"}},
                  {"id":"end","type":"END","config":{}}],
                 "edges":[
-                 {"from":"start","port":"next","to":"pick"},
-                 {"from":"pick","port":"route","to":"end"},
-                 {"from":"pick","port":"candidates","to":"end"},
-                 {"from":"pick","port":"notfound","to":"end"},
-                 {"from":"pick","port":"error","to":"end"},
-                 {"from":"pick","port":"none","to":"intent"},
+                 {"from":"start","port":"next","to":"pending"},
+                 {"from":"pending","port":"pending","to":"pick"},
+                 {"from":"pending","port":"default","to":"intent"},
+                 {"from":"pick","port":"found","to":"select"},
+                 {"from":"pick","port":"missing","to":"intent"},
+                 {"from":"pick","port":"error","to":"down"},
+                 {"from":"select","port":"ok","to":"picked"},
+                 {"from":"select","port":"error","to":"down"},
+                 {"from":"picked","port":"next","to":"selectReply"},
+                 {"from":"selectReply","port":"next","to":"end"},
                  {"from":"intent","port":"nav","to":"go"},
                  {"from":"intent","port":"ask","to":"faq"},
                  {"from":"intent","port":"unknown","to":"clarify"},
                  {"from":"intent","port":"error","to":"down"},
-                 {"from":"go","port":"route","to":"end"},
-                 {"from":"go","port":"candidates","to":"end"},
-                 {"from":"go","port":"notfound","to":"end"},
-                 {"from":"go","port":"error","to":"end"},
+                 {"from":"go","port":"ok","to":"state"},
+                 {"from":"go","port":"error","to":"down"},
+                 {"from":"state","port":"many","to":"keep"},
+                 {"from":"state","port":"default","to":"clear"},
+                 {"from":"keep","port":"next","to":"list"},
+                 {"from":"list","port":"next","to":"listReply"},
+                 {"from":"listReply","port":"next","to":"end"},
+                 {"from":"clear","port":"next","to":"goReply"},
+                 {"from":"goReply","port":"next","to":"end"},
                  {"from":"faq","port":"hit","to":"faqReply"},
                  {"from":"faq","port":"miss","to":"search"},
                  {"from":"faq","port":"error","to":"down"},
@@ -543,9 +565,11 @@ public class WorkflowService {
                  {"from":"clarify","port":"next","to":"end"},
                  {"from":"unknown","port":"next","to":"end"},
                  {"from":"down","port":"next","to":"end"}],
-                "layout":{"start":[0,300],"pick":[240,300],"intent":[500,420],"go":[760,200],"faq":[760,520],
-                          "faqReply":[1040,420],"search":[1040,580],"model":[1300,540],"modelReply":[1560,540],
-                          "clarify":[760,760],"unknown":[1300,720],"down":[1300,860],"end":[1820,300]}}
+                "layout":{"start":[0,360],"pending":[240,360],"pick":[500,200],"select":[760,100],"picked":[1020,60],
+                          "selectReply":[1280,60],"intent":[500,460],"go":[760,300],"state":[1020,300],"keep":[1280,240],
+                          "list":[1540,240],"listReply":[1800,240],"clear":[1280,400],"goReply":[1540,400],
+                          "faq":[760,600],"faqReply":[1020,520],"search":[1020,660],"model":[1280,640],
+                          "modelReply":[1540,640],"clarify":[760,820],"unknown":[1280,800],"down":[1540,880],"end":[2060,360]}}
                 """);
     }
 

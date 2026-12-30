@@ -35,12 +35,12 @@ public class WorkflowController {
     }
 
     public record RunRequest(WorkflowDefinition definition, String message, Map<String, Object> inputs,
-                             Boolean realTools) {
+                             Boolean realTools, String session) {
     }
 
     public record NodeRunRequest(WorkflowDefinition definition, String nodeId, String message,
                                  Map<String, Object> inputs, Map<String, Object> variables,
-                                 Boolean realTools) {
+                                 Boolean realTools, String session) {
     }
 
     public record PublishRequest(Long revision, String note) {
@@ -145,7 +145,7 @@ public class WorkflowController {
         service.detail(CurrentActor.get(), id);
         auditRealTools(id, request.realTools());
         return ApiResponse.ok(runtime.debug(CurrentActor.get(), id, request.definition(), request.message(),
-                request.inputs(), Boolean.TRUE.equals(request.realTools())));
+                request.inputs(), Boolean.TRUE.equals(request.realTools()), request.session()));
     }
 
     /** 只试一个节点，上游的值手填 */
@@ -155,7 +155,8 @@ public class WorkflowController {
         service.detail(CurrentActor.get(), id);
         auditRealTools(id, request.realTools());
         return ApiResponse.ok(runtime.debugNode(CurrentActor.get(), id, request.definition(), request.nodeId(),
-                request.message(), request.inputs(), request.variables(), Boolean.TRUE.equals(request.realTools())));
+                request.message(), request.inputs(), request.variables(), Boolean.TRUE.equals(request.realTools()),
+                request.session()));
     }
 
     /** 真的调用工具会有实际动作，执行前就留痕 */

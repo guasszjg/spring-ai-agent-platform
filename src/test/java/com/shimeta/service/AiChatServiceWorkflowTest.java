@@ -111,7 +111,7 @@ class AiChatServiceWorkflowTest {
         miss();
         evidence("营业时间 10 点到 22 点");
 
-        var result = runtime.debug(actor, "w1", picked, "几点开门", java.util.Map.of(), false);
+        var result = runtime.debug(actor, "w1", picked, "几点开门", java.util.Map.of(), false, null);
         assertThat(result.reply()).isEqualTo("按资料回答");
         verify(faqService).match(org.mockito.ArgumentMatchers.eq(List.of("kb9")), any(), anyDouble());
         verify(resources, org.mockito.Mockito.atLeastOnce()).requireKnowledgeBases(actor, List.of("kb9"));
@@ -119,11 +119,11 @@ class AiChatServiceWorkflowTest {
 
         org.mockito.Mockito.doThrow(new IllegalStateException("无权使用")).when(resources)
                 .requireKnowledgeBases(any(), any());
-        var denied = runtime.debug(actor, "w1", picked, "几点开门", java.util.Map.of(), false);
+        var denied = runtime.debug(actor, "w1", picked, "几点开门", java.util.Map.of(), false, null);
         assertThat(denied.reply()).isEqualTo("服务暂时不可用，请稍后再试。");
         assertThat(denied.path()).anyMatch(s -> "error".equals(s.port()) && s.detail().contains("无权使用"));
 
-        var empty = runtime.debug(actor, "w1", blank, "几点开门", java.util.Map.of(), false);
+        var empty = runtime.debug(actor, "w1", blank, "几点开门", java.util.Map.of(), false, null);
         assertThat(empty.path()).anyMatch(s -> "error".equals(s.port()) && s.detail().contains("还没选知识库"));
     }
 

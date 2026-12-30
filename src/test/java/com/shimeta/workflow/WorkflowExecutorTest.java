@@ -172,6 +172,83 @@ class WorkflowExecutorTest {
     }
 
     @Test
+    void extractRememberAndListAcrossTurns() {
+        WorkflowDefinition def = parse("""
+                {"schemaVersion":1,"nodes":[
+                 {"id":"start","type":"START","config":{"inputs":[]}},
+                 {"id":"has","type":"BRANCH","config":{"cases":[{"port":"yes","left":{"from":"session","field":"cars.size"},"op":"gt","right":0}]}},
+                 {"id":"pick","type":"EXTRACT","config":{"fields":[{"name":"n","kind":"choice"}]}},
+                 {"id":"chosen","type":"REPLY","config":{"text":"第 {{pick.data.n}} 个，下标 {{pick.data.n_index}}，共 {{session.cars.size}}"}},
+                 {"id":"find","type":"TOOL","config":{"tool":"park","args":{}}},
+                 {"id":"keep","type":"SET","config":{"name":"cars","action":"set","value":"{{find.data.list}}"}},
+                 {"id":"show","type":"TEMPLATE","config":{"text":"{{#each session.cars}}{{index}}.{{item.plate}};{{/each}}选哪辆"}},
+                 {"id":"ask","type":"REPLY","config":{"from":"show"}},
+                 {"id":"down","type":"REPLY","config":{"text":"出错了"}},
+                 {"id":"end","type":"END","config":{}}],
+                "edges":[
+                 {"from":"start","port":"next","to":"has"},
+                 {"from":"has","port":"yes","to":"pick"},
+                 {"from":"has","port":"default","to":"find"},
+                 {"from":"pick","port":"found","to":"chosen"},
+                 {"from":"pick","port":"missing","to":"find"},
+                 {"from":"pick","port":"error","to":"down"},
+                 {"from":"find","port":"ok","to":"keep"},
+                 {"from":"find","port":"error","to":"down"},
+                 {"from":"keep","port":"next","to":"show"},
+                 {"from":"show","port":"next","to":"ask"},
+                 {"from":"chosen","port":"next","to":"end"},
+                 {"from":"ask","port":"next","to":"end"},
+                 {"from":"down","port":"next","to":"end"}]}
+                """);
+        assertThat(validator.validate(def)).isEmpty();
+        WorkflowSessions sessions = new WorkflowSessions();
+        WorkflowExecutor.Services services = new WorkflowExecutor.Services() {
+            @Override
+            public WorkflowExecutor.FaqResult faq(String query) {
+                return null;
+            }
+
+            @Override
+            public WorkflowExecutor.Retrieved retrieve(String query) {
+                return null;
+            }
+
+            @Override
+            public WorkflowExecutor.Generation generate(WorkflowExecutor.LlmCall call) {
+                return null;
+            }
+
+            @Override
+            public WorkflowExecutor.ToolResult tool(String function, Map<String, Object> arguments) {
+                return new WorkflowExecutor.ToolResult("ok", false,
+                        Map.of("list", List.of(Map.of("plate", "京A1"), Map.of("plate", "京B2"))));
+            }
+
+            @Override
+            public Map<String, Object> session() {
+                return sessions.read("k");
+            }
+
+            @Override
+            public void remember(String name, Object value, int minutes) {
+                sessions.write("k", name, value, minutes);
+            }
+        };
+        assertThat(executor.execute(def, "查车", Map.of(), services, null).reply()).isEqualTo("1.京A1;2.京B2;选哪辆");
+        assertThat(executor.execute(def, "第二个", Map.of(), services, null).reply()).isEqualTo("第 2 个，下标 1，共 2");
+    }
+
+    @Test
+    void extractors() {
+        assertThat(Extractors.extract("phone", "我手机13812345678哦")).isEqualTo("13812345678");
+        assertThat(Extractors.extract("plate", "车牌京 a·12345")).isEqualTo("京A12345");
+        assertThat(Extractors.extract("number", "消费一百二十三元")).isEqualTo(123L);
+        assertThat(Extractors.extract("number", "10元")).isEqualTo(10L);
+        assertThat(Extractors.extract("date", "2026年1月5日到")).isEqualTo("2026-01-05");
+        assertThat(Extractors.extract("phone", "没有号码")).isNull();
+    }
+
+    @Test
     void comparisons() {
         assertThat(WorkflowExecutor.matches("gt", 10, "2")).isTrue();
         assertThat(WorkflowExecutor.matches("eq", 1, "1.0")).isTrue();

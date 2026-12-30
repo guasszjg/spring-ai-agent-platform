@@ -26,14 +26,20 @@ public record WorkflowDefinition(Integer schemaVersion, List<Node> nodes, List<E
     public static final String TEMPLATE = "TEMPLATE";
     public static final String CLASSIFY = "CLASSIFY";
     public static final String TOOL = "TOOL";
-    public static final String NAVIGATE = "NAVIGATE";
-    /** 问路节点的方式：GO 按问题找目的地；SELECT 从上一轮的候选里选 */
-    public static final String NAV_GO = "GO";
-    public static final String NAV_SELECT = "SELECT";
+    public static final String EXTRACT = "EXTRACT";
+    public static final String SET = "SET";
+    /** 会话变量的引用前缀：{{session.名字}}，节点 ID 不能叫这个 */
+    public static final String SESSION = "session";
 
     /** 模板里的变量引用：{{节点ID.字段}} */
     public static final java.util.regex.Pattern REFERENCE =
             java.util.regex.Pattern.compile("\\{\\{\\s*([A-Za-z0-9_-]{1,40})\\.([A-Za-z0-9_.-]{1,60})\\s*}}");
+
+    /** 列表展开：{{#each 节点.字段}}…{{item.name}}…{{/each}} */
+    public static final java.util.regex.Pattern EACH = java.util.regex.Pattern.compile(
+            "\\{\\{#each\\s+([A-Za-z0-9_-]{1,40})\\.([A-Za-z0-9_.-]{1,60})\\s*}}([\\s\\S]*?)\\{\\{/each}}");
+    public static final java.util.regex.Pattern ITEM =
+            java.util.regex.Pattern.compile("\\{\\{\\s*(index|item)((?:\\.[A-Za-z0-9_-]{1,40})*)\\s*}}");
 
     public WorkflowDefinition {
         nodes = nodes == null ? List.of() : nodes;

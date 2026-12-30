@@ -46,7 +46,8 @@ public class WorkflowValidator {
         }
         Map<String, Node> nodes = new LinkedHashMap<>();
         for (Node n : def.nodes()) {
-            if (n == null || n.id() == null || !ID.matcher(n.id()).matches()) {
+            if (n == null || n.id() == null || !ID.matcher(n.id()).matches()
+                    || WorkflowDefinition.SESSION.equals(n.id()) || "item".equals(n.id())) {
                 issues.add(new Issue(n == null ? null : n.id(), "id", "BAD_ID", "节点 ID 只能用字母、数字、下划线和横线"));
                 continue;
             }
@@ -135,11 +136,7 @@ public class WorkflowValidator {
                 } else {
                     common.retainAll(dom.get(p));
                 }
-                // 问路节点自己就带回答（「不是选候选」出口除外），可以直接连到结束
-                boolean answers = WorkflowDefinition.NAVIGATE.equals(nodes.get(p).type())
-                        && out.get(p).entrySet().stream().filter(e -> e.getValue().equals(id))
-                        .noneMatch(e -> "none".equals(e.getKey()));
-                allReplied &= answers || replied.contains(p);
+                allReplied &= replied.contains(p);
             }
             Set<String> d = common == null ? new LinkedHashSet<>() : common;
             Node n = nodes.get(id);
@@ -220,10 +217,8 @@ public class WorkflowValidator {
         if (WorkflowDefinition.TOOL.equals(n.type())) {
             return List.of("ok", "error");
         }
-        if (WorkflowDefinition.NAVIGATE.equals(n.type())) {
-            return WorkflowDefinition.NAV_SELECT.equals(n.config().get("mode"))
-                    ? List.of("route", "candidates", "notfound", "error", "none")
-                    : List.of("route", "candidates", "notfound", "error");
+        if (WorkflowDefinition.EXTRACT.equals(n.type())) {
+            return List.of("found", "missing", "error");
         }
         if (WorkflowDefinition.CLASSIFY.equals(n.type())) {
             List<String> ports = new ArrayList<>();
@@ -345,7 +340,37 @@ public class WorkflowValidator {
                     }
                 }
             }
-            case WorkflowDefinition.TOOL, WorkflowDefinition.NAVIGATE -> {
+            case WorkflowDefinition.EXTRACT -> {
+                List<Map<?, ?>> fields = items(n, "fields");
+                if (fields.isEmpty() || fields.size() > 8) {
+                    issues.add(new Issue(n.id(), "fields", "NO_FIELD", "要取的内容需要 1 到 8 项"));
+                }
+                Set<String> names = new HashSet<>();
+                for (Map<?, ?> f : fields) {
+                    if (!(f.get("name") instanceof String name) || !ID.matcher(name).matches() || !names.add(name)) {
+                        issues.add(new Issue(n.id(), "fields", "BAD_FIELD", "每项要有不重复的英文或数字名称"));
+                    }
+                    if (!Extractors.KINDS.contains(String.valueOf(f.get("kind")))) {
+                        issues.add(new Issue(n.id(), "fields", "BAD_FIELD", "请选择要取什么类型"));
+                    } else if ("custom".equals(f.get("kind"))
+                            && (!(f.get("description") instanceof String d) || d.isBlank() || d.length() > 200)) {
+                        issues.add(new Issue(n.id(), "fields", "BAD_FIELD", "自定义内容要写一句说明（200 字以内）"));
+                    }
+                }
+            }
+            case WorkflowDefinition.SET -> {
+                if (!(n.config().get("name") instanceof String name) || !ID.matcher(name).matches()) {
+                    issues.add(new Issue(n.id(), "name", "BAD_NAME", "变量名只能用字母、数字、下划线和横线"));
+                }
+                if (!"clear".equals(n.config().get("action"))) {
+                    checkText(n, "value", "要记的值", issues);
+                }
+                if (n.config().get("minutes") != null
+                        && !(n.config().get("minutes") instanceof Number m && m.intValue() >= 1 && m.intValue() <= 60)) {
+                    issues.add(new Issue(n.id(), "minutes", "BAD_MINUTES", "保留时间要在 1 到 60 分钟"));
+                }
+            }
+            case WorkflowDefinition.TOOL -> {
                 if (!(n.config().get("tool") instanceof String t) || t.isBlank()) {
                     issues.add(new Issue(n.id(), "tool", "NO_TOOL", "请选择要调用的工具"));
                 }
@@ -376,6 +401,7 @@ public class WorkflowValidator {
             case WorkflowDefinition.RETRIEVE -> new String[]{"text", "found"};
             case WorkflowDefinition.LLM, WorkflowDefinition.TEMPLATE -> new String[]{"text", "next"};
             case WorkflowDefinition.TOOL -> new String[]{"text", "ok"};
+            case WorkflowDefinition.EXTRACT -> new String[]{"data", "found"};
             default -> null;
         };
     }
@@ -390,7 +416,7 @@ public class WorkflowValidator {
             }
         }
         List<String[]> templates = new ArrayList<>();
-        for (String key : List.of("text", "prompt")) {
+        for (String key : List.of("text", "prompt", "value", "images")) {
             if (n.config().get(key) instanceof String s && !(WorkflowDefinition.REPLY.equals(n.type()) && from(n) != null)) {
                 templates.add(new String[]{key, s});
             }
@@ -400,7 +426,13 @@ public class WorkflowValidator {
         }
         for (String[] template : templates) {
                 String key = template[0];
-                java.util.regex.Matcher m = WorkflowDefinition.REFERENCE.matcher(template[1]);
+                // 列表展开块：检查它指向的列表，块里的 item、index 不用查
+                java.util.regex.Matcher each = WorkflowDefinition.EACH.matcher(template[1]);
+                while (each.find()) {
+                    checkReference(n, key, each.group(1), each.group(2), available, nodes, issues);
+                }
+                java.util.regex.Matcher m = WorkflowDefinition.REFERENCE.matcher(
+                        WorkflowDefinition.EACH.matcher(template[1]).replaceAll(""));
                 while (m.find()) {
                     checkReference(n, key, m.group(1), m.group(2), available, nodes, issues);
                 }
@@ -422,6 +454,10 @@ public class WorkflowValidator {
 
     private void checkReference(Node n, String key, String from, String field, Set<String> available,
                                 Map<String, Node> nodes, List<Issue> issues) {
+        // 会话变量随时可以引用，没记过就是空的
+        if (WorkflowDefinition.SESSION.equals(from)) {
+            return;
+        }
         Node source = nodes.get(from);
         if (source != null && WorkflowDefinition.START.equals(source.type())) {
             if (!"message".equals(field) && !(field.startsWith("inputs.")
@@ -431,7 +467,8 @@ public class WorkflowValidator {
             return;
         }
         String[] out = source == null ? null : output(source.type());
-        boolean structured = source != null && WorkflowDefinition.TOOL.equals(source.type()) && field.startsWith("data.");
+        boolean structured = source != null && (WorkflowDefinition.TOOL.equals(source.type())
+                || WorkflowDefinition.EXTRACT.equals(source.type())) && field.startsWith("data.");
         if (out == null || !(out[0].equals(field) || structured) || !available.contains(from + ":" + out[1])) {
             issues.add(new Issue(n.id(), key, "BAD_REFERENCE", "引用的变量在这条路上不一定有：" + from + "." + field));
         }

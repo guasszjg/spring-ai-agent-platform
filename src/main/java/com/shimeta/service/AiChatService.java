@@ -799,7 +799,8 @@ public class AiChatService {
         };
         com.shimeta.workflow.WorkflowExecutor.Result result;
         try {
-            result = workflowChatService.run(online.definition(), request.getMessage(), request.getInputs(),
+            result = workflowChatService.run(online.definition(), request.getMessage(),
+                    WorkflowChatService.terminalInputs(online.definition(), request),
                     workflowChatService.services(agent, request, knowledgeBaseIds, sink, "v" + online.version()), push);
         } catch (RuntimeException e) {
             if (!request.isEvaluation()) {

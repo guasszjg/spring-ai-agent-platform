@@ -85,7 +85,7 @@ class AiChatServiceNavigationWorkflowTest {
         when(registry.execute(anyString(), anyString())).thenAnswer(i -> {
             calls.add(i.getArgument(0) + " " + i.getArgument(1));
             if (navResult == null) {
-                return "【MCP 调用失败】连不上";
+                return com.shimeta.mcp.McpToolInvoker.FAILURE_PREFIX + "timeout";
             }
             NavigationTurnTestAccess.capture(BASE, i.<String>getArgument(0).substring("mcp_d01__".length()), navResult);
             return "写给模型的原文，不能直接给用户";
@@ -98,10 +98,15 @@ class AiChatServiceNavigationWorkflowTest {
         var method = WorkflowService.class.getDeclaredMethod("navigation");
         method.setAccessible(true);
         WorkflowService templates = new WorkflowService(null, null, null, null, null, null, null, null, null, null);
-        String definition = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(method.invoke(templates))
-                .replaceFirst("\"mode\":\"SELECT\",\"tool\":\"\"", "\"mode\":\"SELECT\",\"tool\":\"" + SELECT + "\"")
-                .replaceFirst("\"tool\":\"\",\"mode\":\"SELECT\"", "\"tool\":\"" + SELECT + "\",\"mode\":\"SELECT\"")
-                .replace("\"tool\":\"\"", "\"tool\":\"" + GO + "\"");
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var tree = mapper.valueToTree(method.invoke(templates));
+        for (var node : tree.path("nodes")) {
+            String id = node.path("id").asText();
+            if ("go".equals(id) || "select".equals(id)) {
+                ((com.fasterxml.jackson.databind.node.ObjectNode) node.path("config")).put("tool", "go".equals(id) ? GO : SELECT);
+            }
+        }
+        String definition = mapper.writeValueAsString(tree);
         WorkflowBindingRepository bindings = mock(WorkflowBindingRepository.class);
         WorkflowVersionRepository versions = mock(WorkflowVersionRepository.class);
         when(bindings.findById("a1")).thenReturn(Optional.of(new WorkflowBinding("a1", "w1", "v1", "u1")));
@@ -160,7 +165,7 @@ class AiChatServiceNavigationWorkflowTest {
     void failureOrMissingToolNeverInventsRoute() {
         navResult = null;
         var failed = ask("书店怎么走", "D01");
-        assertThat(failed.getReply()).isEqualTo("问路服务暂时不可用，请稍后再试。");
+        assertThat(failed.getReply()).isEqualTo("服务暂时不可用，请稍后再试。");
         assertThat(failed.getNavigation()).isNull();
 
         navResult = Map.of("device_id", "D01", "state", "idle", "code", "NOT_FOUND", "speak", "未找到该目的地。");
@@ -169,7 +174,7 @@ class AiChatServiceNavigationWorkflowTest {
         agent.setToolsConfig("[]");
         calls.clear();
         var missing = ask("书店怎么走", "D01");
-        assertThat(missing.getReply()).isEqualTo("问路服务暂时不可用，请稍后再试。");
+        assertThat(missing.getReply()).isEqualTo("服务暂时不可用，请稍后再试。");
         assertThat(calls).isEmpty();
     }
 
@@ -182,11 +187,11 @@ class AiChatServiceNavigationWorkflowTest {
 
     @Test
     void choiceParsing() {
-        assertThat(WorkflowCandidates.choice("第二家")).isEqualTo(1);
-        assertThat(WorkflowCandidates.choice("就去第一个吧")).isZero();
-        assertThat(WorkflowCandidates.choice("选3")).isEqualTo(2);
-        assertThat(WorkflowCandidates.choice("我要两号")).isEqualTo(1);
-        assertThat(WorkflowCandidates.choice("二楼有什么吃的")).isEqualTo(-1);
-        assertThat(WorkflowCandidates.choice("第一次来怎么积分")).isEqualTo(-1);
+        assertThat(com.shimeta.workflow.Extractors.choice("第二家")).isEqualTo(1);
+        assertThat(com.shimeta.workflow.Extractors.choice("就去第一个吧")).isZero();
+        assertThat(com.shimeta.workflow.Extractors.choice("选3")).isEqualTo(2);
+        assertThat(com.shimeta.workflow.Extractors.choice("我要两号")).isEqualTo(1);
+        assertThat(com.shimeta.workflow.Extractors.choice("二楼有什么吃的")).isEqualTo(-1);
+        assertThat(com.shimeta.workflow.Extractors.choice("第一次来怎么积分")).isEqualTo(-1);
     }
 }

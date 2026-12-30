@@ -95,7 +95,8 @@ public class WorkflowResources {
                 } catch (RuntimeException e) {
                     issues.add(new WorkflowValidator.Issue(n.id(), "knowledgeBaseIds", "BAD_KB", e.getMessage()));
                 }
-            } else if (WorkflowDefinition.LLM.equals(n.type()) || WorkflowDefinition.CLASSIFY.equals(n.type())) {
+            } else if (WorkflowDefinition.LLM.equals(n.type()) || WorkflowDefinition.CLASSIFY.equals(n.type())
+                    || WorkflowDefinition.EXTRACT.equals(n.type())) {
                 Object id = n.config().get("providerId");
                 if (id instanceof String s && !s.isBlank()) {
                     if (channels == null) {

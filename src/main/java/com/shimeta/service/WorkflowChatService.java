@@ -47,11 +47,16 @@ public class WorkflowChatService {
     private final AgentService agents;
     private final ResourceAuthorizationService authorization;
     private final ObjectMapper json = new ObjectMapper();
-    private final WorkflowCandidates candidates = new WorkflowCandidates();
+    private com.shimeta.workflow.WorkflowSessions sessions = new com.shimeta.workflow.WorkflowSessions();
 
     private com.shimeta.workflow.WorkflowResources resources;
     private com.shimeta.workflow.WorkflowRecordRepository workflows;
     private com.shimeta.repository.UserRepository users;
+
+    @Autowired
+    void setSessions(com.shimeta.workflow.WorkflowSessions sessions) {
+        this.sessions = sessions;
+    }
 
     @Autowired
     void setResources(com.shimeta.workflow.WorkflowResources resources,
@@ -100,21 +105,22 @@ public class WorkflowChatService {
 
     /** 页面试运行：按节点自己选的知识库、模型和工具实际执行；不写会话、不记统计 */
     public WorkflowExecutor.Result debug(CurrentActor actor, String workflowId, WorkflowDefinition definition,
-                                         String message, Map<String, Object> inputs, boolean realTools) {
-        return standalone(actor, workflowId, message, inputs, realTools,
+                                         String message, Map<String, Object> inputs, boolean realTools, String session) {
+        return standalone(actor, workflowId, message, inputs, realTools, session,
                 services -> executor.execute(definition, message, inputs, services, null));
     }
 
     /** 单节点调试。和整图调试用同一套权限、模拟工具规则 */
     public WorkflowExecutor.NodeRun debugNode(CurrentActor actor, String workflowId, WorkflowDefinition definition,
                                               String nodeId, String message, Map<String, Object> inputs,
-                                              Map<String, Object> variables, boolean realTools) {
-        return standalone(actor, workflowId, message, inputs, realTools,
+                                              Map<String, Object> variables, boolean realTools, String session) {
+        return standalone(actor, workflowId, message, inputs, realTools, session,
                 services -> executor.runNode(definition, nodeId, message, inputs, variables, services));
     }
 
     private <T> T standalone(CurrentActor actor, String workflowId, String message, Map<String, Object> inputs,
-                             boolean realTools, java.util.function.Function<WorkflowExecutor.Services, T> run) {
+                             boolean realTools, String session,
+                             java.util.function.Function<WorkflowExecutor.Services, T> run) {
         Agent agent = new Agent();
         agent.setId(STANDALONE + workflowId);
         agent.setName("工作流试运行");
@@ -123,6 +129,9 @@ public class WorkflowChatService {
         request.setMessage(message);
         request.setInputs(inputs);
         request.setAccount(actor.getUsername());
+        // 编辑器每次打开用一个试运行会话号，多轮之间的会话变量靠它接上
+        request.setNewConversationId(session != null && session.matches("[A-Za-z0-9_-]{8,64}")
+                ? session : AgentConversationService.newConversationId());
         WorkflowExecutor.Services services = services(agent, request, List.of(), null, "debug", actor);
         if (!realTools) {
             return run.apply(simulated(services));
@@ -166,10 +175,15 @@ public class WorkflowChatService {
             }
 
             @Override
-            public WorkflowExecutor.NavResult navigate(String function, boolean select, String message) {
-                return select ? new WorkflowExecutor.NavResult("none", null, "模拟：没有上一轮候选")
-                        : new WorkflowExecutor.NavResult("route", "（模拟）路线已规划。", "模拟，没有真的调用 " + function);
+            public Map<String, Object> session() {
+                return real.session();
             }
+
+            @Override
+            public void remember(String name, Object value, int minutes) {
+                real.remember(name, value, minutes);
+            }
+
         };
     }
 
@@ -263,8 +277,13 @@ public class WorkflowChatService {
             }
 
             @Override
-            public WorkflowExecutor.NavResult navigate(String function, boolean select, String message) {
-                return navigateStep(agent, request, scope, function, select, message);
+            public Map<String, Object> session() {
+                return sessions.read(sessionKey(agent, request, scope));
+            }
+
+            @Override
+            public void remember(String name, Object value, int minutes) {
+                sessions.write(sessionKey(agent, request, scope), name, value, minutes);
             }
         };
     }
@@ -299,10 +318,8 @@ public class WorkflowChatService {
         return chat.workflowToolOptions();
     }
 
-    /** 调用问路工具并按结构化结果归类。不从自然语言猜成功与否，没有核对过的路线不发地图 */
-    private WorkflowExecutor.NavResult navigateStep(Agent agent, ChatRequest request, String scope, String function,
-                                                    boolean select, String message) {
-        var binding = request.getNavigationBinding();
+    /** 会话变量按智能体、版本、用户、会话和设备隔离 */
+    private String sessionKey(Agent agent, ChatRequest request, String scope) {
         String conversation = request.getConversationId();
         if (conversation == null || conversation.isBlank()) {
             if (request.getNewConversationId() == null) {
@@ -310,66 +327,34 @@ public class WorkflowChatService {
             }
             conversation = request.getNewConversationId();
         }
-        String key = agent.getId() + "|" + scope + "|" + (binding == null ? "" : binding.device() + "|" + binding.session())
-                + "|" + request.getInputs() + "|" + request.getAccount() + "|" + conversation.trim();
-        Map<String, Object> arguments;
-        if (select) {
-            int index = WorkflowCandidates.choice(message);
-            int count = candidates.count(key);
-            if (index < 0 || index >= count) {
-                return new WorkflowExecutor.NavResult("none", null, count == 0 ? "没有上一轮候选" : "不是在选候选");
+        var binding = request.getNavigationBinding();
+        Object device = binding != null ? binding.device() + "|" + binding.session()
+                : request.getInputs() == null ? null : request.getInputs().get("nav_device");
+        return agent.getId() + "|" + scope + "|" + device + "|" + request.getAccount() + "|" + conversation.trim();
+    }
+
+    /** 标了「来自终端凭证」的输入由凭证决定：有凭证绑定时覆盖客户端传的值 */
+    public static Map<String, Object> terminalInputs(WorkflowDefinition definition, ChatRequest request) {
+        var binding = request.getNavigationBinding();
+        if (binding == null) {
+            return request.getInputs();
+        }
+        Map<String, Object> inputs = request.getInputs() == null ? new java.util.LinkedHashMap<>()
+                : new java.util.LinkedHashMap<String, Object>(request.getInputs());
+        for (var node : definition.nodes()) {
+            if (!WorkflowDefinition.START.equals(node.type()) || !(node.config().get("inputs") instanceof List<?> declared)) {
+                continue;
             }
-            arguments = Map.of("index", index);
-        } else {
-            arguments = Map.of("text", message);
-        }
-        // 不借智能体时，设备号来自开始节点的输入
-        Object device = request.getInputs() == null ? null : request.getInputs().get("nav_device");
-        if (agent.getId().startsWith(STANDALONE) && device != null && !String.valueOf(device).isBlank()) {
-            var withDevice = new java.util.LinkedHashMap<String, Object>(arguments);
-            withDevice.put("device_id", String.valueOf(device));
-            arguments = withDevice;
-        }
-        candidates.remove(key);
-        var turn = com.shimeta.mcp.NavigationTurn.current();
-        if (turn == null) {
-            throw new IllegalStateException("当前入口不支持问路");
-        }
-        String text = chat.callWorkflowTool(agent, request, function, arguments);
-        boolean failed = com.shimeta.tool.AgentToolRegistry.isFailure(text);
-        Map<?, ?> data = turn.data();
-        if (failed || data == null) {
-            return new WorkflowExecutor.NavResult("error", "问路服务暂时不可用，请稍后再试。",
-                    failed ? text : "问路服务没有返回结构化结果");
-        }
-        String speak = data.get("speak") instanceof String s ? s : "";
-        if (turn.card() != null) {
-            String reply = speak.isBlank() ? "已为你规划去" + turn.card().destination() + "的路线。" + turn.card().summary() : speak;
-            return new WorkflowExecutor.NavResult("route", reply, "到 " + turn.card().destination());
-        }
-        if ("disambiguate".equals(data.get("state")) && data.get("options") instanceof List<?> options && !options.isEmpty()) {
-            StringBuilder reply = new StringBuilder("找到几个地点：");
-            int i = 0;
-            for (Object o : options) {
-                if (o instanceof Map<?, ?> option) {
-                    reply.append(++i).append(". ").append(option.get("name"));
-                    for (String field : new String[]{"floor", "unit"}) {
-                        if (option.get(field) != null && !String.valueOf(option.get(field)).isBlank()) {
-                            reply.append(' ').append(option.get(field));
-                        }
+            for (Object o : declared) {
+                if (o instanceof Map<?, ?> m && Boolean.TRUE.equals(m.get("fromTerminal"))) {
+                    if (binding.device() == null) {
+                        inputs.remove(String.valueOf(m.get("name")));
+                    } else {
+                        inputs.put(String.valueOf(m.get("name")), binding.device());
                     }
-                    reply.append("；");
                 }
             }
-            candidates.put(key, i, function);
-            reply.append("请说要去第几个。");
-            return new WorkflowExecutor.NavResult("candidates", reply.toString(), i + " 个候选");
         }
-        if ("NOT_FOUND".equals(data.get("code"))) {
-            return new WorkflowExecutor.NavResult("notfound",
-                    speak.isBlank() ? "没有找到这个目的地，请核对店名或咨询服务台。" : speak, "没找到");
-        }
-        return new WorkflowExecutor.NavResult("error", speak.isBlank() ? "没有拿到路线，请再说一次目的地。" : speak,
-                "状态 " + data.get("state"));
+        return inputs;
     }
 }
