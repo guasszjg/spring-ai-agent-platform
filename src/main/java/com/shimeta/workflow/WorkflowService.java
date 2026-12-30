@@ -134,6 +134,14 @@ public class WorkflowService {
                 : "MEMBER".equals(template) ? member() : "NAVIGATION".equals(template) ? navigation() : blank());
     }
 
+    /** 用现成的定义建工作流（模板库用） */
+    public Detail createFrom(CurrentActor actor, String name, String description, String icon,
+                             WorkflowDefinition definition) {
+        requireEditor(actor);
+        resources.checkDraft(definition, actor);
+        return insert(actor, name(name), text(description, 500), icon == null ? "flow" : icon(icon), definition);
+    }
+
     public Detail copy(CurrentActor actor, String id) {
         WorkflowRecord source = readable(actor, id);
         String copyName = source.getName().length() > 94 ? source.getName().substring(0, 94) : source.getName();
@@ -307,7 +315,7 @@ public class WorkflowService {
 
     // ==================== 内部 ====================
 
-    private static void requireEditor(CurrentActor actor) {
+    static void requireEditor(CurrentActor actor) {
         if (actor == null || actor.isViewer()) {
             throw new WorkflowException(HttpStatus.FORBIDDEN, "权限不足：只读账号不能使用工作流");
         }
@@ -437,7 +445,7 @@ public class WorkflowService {
         }
     }
 
-    private static WorkflowDefinition blank() {
+    static WorkflowDefinition blank() {
         Map<String, List<Number>> layout = new LinkedHashMap<>();
         layout.put("start", List.of(0, 120));
         layout.put("end", List.of(520, 120));
@@ -465,7 +473,7 @@ public class WorkflowService {
     }
 
     /** 会员问答：FAQ 命中直接回标准答案；没命中查知识库让模型只按资料答；查不到和出错给固定提示 */
-    private WorkflowDefinition member() {
+    WorkflowDefinition member() {
         return parse("""
                 {"schemaVersion":1,"nodes":[
                  {"id":"start","type":"START","config":{"inputs":[]}},
@@ -500,19 +508,19 @@ public class WorkflowService {
      * 问路与咨询，全部用通用节点搭：有待选的候选就先认序号；否则分意图，问路调导航工具并按返回状态分支，
      * 多个候选记进会话下一轮用；咨询走 FAQ 和知识库。导航工具和知识库要在编辑器里选。
      */
-    private WorkflowDefinition navigation() {
+    WorkflowDefinition navigation() {
         return parse("""
                 {"schemaVersion":1,"nodes":[
                  {"id":"start","type":"START","config":{"inputs":[{"name":"nav_device","type":"string","required":false,"fromTerminal":true}]}},
                  {"id":"pending","type":"BRANCH","config":{"cases":[{"port":"pending","left":{"from":"session","field":"candidates.size"},"op":"gt","right":0}]}},
                  {"id":"pick","type":"EXTRACT","config":{"fields":[{"name":"choice","kind":"choice"}]}},
-                 {"id":"select","type":"TOOL","config":{"tool":"","args":{"index":"{{pick.data.choice_index}}","device_id":"{{start.inputs.nav_device}}"}}},
+                 {"id":"select","type":"TOOL","config":{"tool":"","toolLabel":"导航工具：选候选","args":{"index":"{{pick.data.choice_index}}","device_id":"{{start.inputs.nav_device}}"}}},
                  {"id":"picked","type":"SET","config":{"name":"candidates","action":"clear"}},
                  {"id":"selectReply","type":"REPLY","config":{"from":"select"}},
                  {"id":"intent","type":"CLASSIFY","config":{"intents":[
                     {"port":"nav","description":"想去某个店铺或设施，问路线、在哪里、怎么走"},
                     {"port":"ask","description":"咨询活动、积分、停车、营业时间、商品等信息"}]}},
-                 {"id":"go","type":"TOOL","config":{"tool":"","args":{"text":"{{start.message}}","device_id":"{{start.inputs.nav_device}}"}}},
+                 {"id":"go","type":"TOOL","config":{"tool":"","toolLabel":"导航工具：找目的地","args":{"text":"{{start.message}}","device_id":"{{start.inputs.nav_device}}"}}},
                  {"id":"state","type":"BRANCH","config":{"cases":[{"port":"many","left":{"from":"go","field":"data.state"},"op":"eq","right":"disambiguate"}]}},
                  {"id":"keep","type":"SET","config":{"name":"candidates","action":"set","value":"{{go.data.options}}","minutes":10}},
                  {"id":"list","type":"TEMPLATE","config":{"text":"找到几个地点：{{#each go.data.options}}{{index}}. {{item.name}} {{item.floor}} {{item.unit}}；{{/each}}请说要去第几个。"}},

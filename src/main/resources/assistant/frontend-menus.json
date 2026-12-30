@@ -39,6 +39,15 @@
         ]
       },
       {
+        "id": "workflow-templates",
+        "name": "工作流模板",
+        "superAdminOnly": false,
+        "roles": [
+          "SUPER_ADMIN",
+          "DEVELOPER"
+        ]
+      },
+      {
         "id": "templates",
         "name": "场景模板",
         "superAdminOnly": false,

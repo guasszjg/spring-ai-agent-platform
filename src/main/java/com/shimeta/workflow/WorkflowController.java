@@ -43,6 +43,12 @@ public class WorkflowController {
                                  Boolean realTools, String session) {
     }
 
+    public record UseTemplateRequest(String name, String icon, Map<String, Object> values) {
+    }
+
+    public record SaveTemplateRequest(String name, String description, String category) {
+    }
+
     public record PublishRequest(Long revision, String note) {
     }
 
@@ -57,10 +63,12 @@ public class WorkflowController {
     private final com.shimeta.service.WorkflowChatService runtime;
     private final AuditRecorder audit;
     private final WorkflowResources resources;
+    private final WorkflowTemplates templates;
 
     public WorkflowController(WorkflowService service, WorkflowValidator validator,
                               com.shimeta.service.WorkflowChatService runtime, AuditRecorder audit,
-                              WorkflowResources resources) {
+                              WorkflowResources resources, WorkflowTemplates templates) {
+        this.templates = templates;
         this.resources = resources;
         this.service = service;
         this.validator = validator;
@@ -90,6 +98,36 @@ public class WorkflowController {
         }
         return ApiResponse.ok(Map.of("knowledgeBases", resources.knowledgeOptions(actor),
                 "models", resources.modelOptions(), "tools", runtime.toolOptions()));
+    }
+
+    @GetMapping("/workflows/templates")
+    public ApiResponse<List<WorkflowTemplates.View>> templates() {
+        return ApiResponse.ok(templates.list(CurrentActor.get()));
+    }
+
+    @PostMapping("/workflows/templates/{templateId}/create")
+    public ApiResponse<WorkflowService.Detail> useTemplate(@PathVariable String templateId,
+                                                           @RequestBody UseTemplateRequest request) {
+        WorkflowService.Detail created = templates.use(CurrentActor.get(), templateId, request.name(), request.icon(),
+                request.values());
+        audit("workflow.create", "WORKFLOW", created.id(), "LOW", "template:" + templateId);
+        return ApiResponse.ok(created);
+    }
+
+    @AuditedAction(action = "workflow.template.delete", resourceType = "WORKFLOW_TEMPLATE")
+    @DeleteMapping("/workflows/templates/{templateId}")
+    public ApiResponse<Void> deleteTemplate(@PathVariable String templateId) {
+        templates.delete(CurrentActor.get(), templateId);
+        return ApiResponse.ok(null);
+    }
+
+    @PostMapping("/workflows/{id}/template")
+    public ApiResponse<WorkflowTemplates.View> saveTemplate(@PathVariable String id,
+                                                            @RequestBody SaveTemplateRequest request) {
+        WorkflowTemplates.View saved = templates.save(CurrentActor.get(), id, request.name(), request.description(),
+                request.category());
+        audit("workflow.template.save", "WORKFLOW_TEMPLATE", saved.id(), "LOW", "from:" + id);
+        return ApiResponse.ok(saved);
     }
 
     @PostMapping("/workflows")
