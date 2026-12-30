@@ -420,7 +420,8 @@ public class WorkflowChatService {
                 }
                 return new WorkflowExecutor.Retrieved(context.text(),
                         context.faqImages() == null ? List.of() : context.faqImages(),
-                        context.faqVideos() == null ? List.of() : context.faqVideos());
+                        context.faqVideos() == null ? List.of() : context.faqVideos(),
+                        context.figures() == null ? List.of() : context.figures());
             }
 
             @Override

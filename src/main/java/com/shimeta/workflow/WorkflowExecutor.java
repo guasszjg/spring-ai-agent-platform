@@ -38,7 +38,12 @@ public class WorkflowExecutor {
     public record FaqResult(FaqAnswer answer, String missReason) {
     }
 
-    public record Retrieved(String text, List<String> images, List<String> videos) {
+    /** figures 是图文知识库里和资料相关的文档原图 */
+    public record Retrieved(String text, List<String> images, List<String> videos,
+                            List<com.shimeta.model.ChatAttachment> figures) {
+        public Retrieved(String text, List<String> images, List<String> videos) {
+            this(text, images, videos, List.of());
+        }
     }
 
     public record Generation(String text, int promptTokens, int completionTokens, String model) {
@@ -116,10 +121,16 @@ public class WorkflowExecutor {
 
     public record Result(String reply, List<Step> path, List<String> images, List<String> videos,
                          int promptTokens, int completionTokens, String model, String faqId,
-                         List<String> options, Pause pause) {
+                         List<String> options, Pause pause, List<com.shimeta.model.ChatAttachment> figures) {
+        public Result(String reply, List<Step> path, List<String> images, List<String> videos,
+                      int promptTokens, int completionTokens, String model, String faqId,
+                      List<String> options, Pause pause) {
+            this(reply, path, images, videos, promptTokens, completionTokens, model, faqId, options, pause, List.of());
+        }
+
         public Result(String reply, List<Step> path, List<String> images, List<String> videos,
                       int promptTokens, int completionTokens, String model, String faqId) {
-            this(reply, path, images, videos, promptTokens, completionTokens, model, faqId, List.of(), null);
+            this(reply, path, images, videos, promptTokens, completionTokens, model, faqId, List.of(), null, List.of());
         }
     }
 
@@ -250,6 +261,7 @@ public class WorkflowExecutor {
         String reply = null;
         List<String> images = new ArrayList<>();
         List<String> videos = new ArrayList<>();
+        Map<String, com.shimeta.model.ChatAttachment> figures = new LinkedHashMap<>();
         String faqId = null;
         String model = null;
         int promptTokens = 0;
@@ -308,6 +320,11 @@ public class WorkflowExecutor {
                             variables.put(current.id() + ".text", r.text());
                             images.addAll(r.images());
                             videos.addAll(r.videos());
+                            r.figures().forEach(f -> {
+                                if (figures.size() < MAX_FIGURES) {
+                                    figures.putIfAbsent(f.figureId(), f);
+                                }
+                            });
                         }
                     } catch (RuntimeException e) {
                         port = "error";
@@ -618,14 +635,14 @@ public class WorkflowExecutor {
                 case WorkflowDefinition.END -> {
                     // 单节点调试结束节点时同样从这里返回
                     path.add(new Step(current.id(), current.type(), null, null, 0));
-                    return new Result(reply, path, images, videos, promptTokens, completionTokens, model, faqId);
+                    return result(reply, path, images, videos, promptTokens, completionTokens, model, faqId, figures);
                 }
                 default -> {
                 }
             }
             path.add(new Step(current.id(), current.type(), port, detail, System.currentTimeMillis() - began));
             if (only != null) {
-                return new Result(reply, path, images, videos, promptTokens, completionTokens, model, faqId);
+                return result(reply, path, images, videos, promptTokens, completionTokens, model, faqId, figures);
             }
             current = nodes.get(out.get(current.id()).get(port));
         }
@@ -633,6 +650,14 @@ public class WorkflowExecutor {
     }
 
     static final int MAX_LOOP = 10;
+    static final int MAX_FIGURES = 3;
+
+    private static Result result(String reply, List<Step> path, List<String> images, List<String> videos,
+                                 int promptTokens, int completionTokens, String model, String faqId,
+                                 Map<String, com.shimeta.model.ChatAttachment> figures) {
+        return new Result(reply, path, images, videos, promptTokens, completionTokens, model, faqId, List.of(), null,
+                List.copyOf(figures.values()));
+    }
     private static final java.util.concurrent.ExecutorService PARALLEL = java.util.concurrent.Executors.newFixedThreadPool(8, r -> {
         Thread t = new Thread(r, "workflow-loop");
         t.setDaemon(true);

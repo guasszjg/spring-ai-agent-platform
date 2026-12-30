@@ -55,9 +55,26 @@ public class WorkflowShareTargets {
         agent.setName(record.getName());
         agent.setOwnerId(record.getOwnerId());
         agent.setStatus(online ? AgentStatus.RUNNING : AgentStatus.DISABLED);
-        agent.setKnowledgeBaseIds(new ArrayList<>());
+        // 历史消息里的参考图按这些知识库重新签名
+        agent.setKnowledgeBaseIds(online ? knowledgeBases(record.getOnlineVersionId()) : new ArrayList<>());
         agent.setPromptVariables(online ? variables(record.getOnlineVersionId()) : new ArrayList<>());
         return agent;
+    }
+
+    private List<String> knowledgeBases(String versionId) {
+        List<String> ids = new ArrayList<>();
+        if (versionId != null) {
+            versions.findById(versionId).ifPresent(version -> {
+                try {
+                    for (var node : json.readValue(version.getDefinition(), WorkflowDefinition.class).nodes()) {
+                        ids.addAll(com.shimeta.workflow.WorkflowResources.knowledgeBaseIds(node));
+                    }
+                } catch (JsonProcessingException e) {
+                    throw new IllegalStateException("线上版本内容损坏", e);
+                }
+            });
+        }
+        return new ArrayList<>(ids.stream().distinct().toList());
     }
 
     /** 开始节点里让访客填的项；终端填的不给访客看 */

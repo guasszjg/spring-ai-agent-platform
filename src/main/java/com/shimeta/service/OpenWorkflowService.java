@@ -226,7 +226,7 @@ public class OpenWorkflowService {
                 chat.getAccount(), chat.getMessage(), reply, result.model() == null ? "workflow" : result.model(),
                 latency, result.promptTokens() + result.completionTokens(), run.conversationId());
         if (!blocked) {
-            conversations.saveReplyAttachments(saved.getId(), result.images(), result.videos(), run.card());
+            conversations.saveReplyAttachments(saved.getId(), result.images(), result.videos(), run.card(), result.figures());
         }
         audit.record("chat.invoke", "WORKFLOW", workflowId, "SUCCESS", null, "LOW", "v" + run.version());
         usage.record("chat", agentId(workflowId), saved.getId(), blocked ? 422 : 200, null, (int) latency,
@@ -239,6 +239,7 @@ public class OpenWorkflowService {
                 : PublicUrlResolver.absolute(run.result().images().stream().distinct().toList(), baseUrl));
         media.put("videos", blocked ? List.of()
                 : PublicUrlResolver.absolute(run.result().videos().stream().distinct().toList(), baseUrl));
+        media.put("attachments", blocked ? List.of() : OpenChatService.openAttachments(run.result().figures(), baseUrl));
         var card = run.card();
         if (!blocked && card != null) {
             media.put("navigation", Map.of("device_id", card.deviceId(), "poi_id", card.poiId(),
