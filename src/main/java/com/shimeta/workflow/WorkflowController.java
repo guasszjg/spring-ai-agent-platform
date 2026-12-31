@@ -110,10 +110,14 @@ public class WorkflowController {
 
     /** 节点可选的知识库、模型通道和工具 */
     @GetMapping("/workflows/resources")
-    public ApiResponse<Map<String, Object>> resources() {
+    public ApiResponse<Map<String, Object>> resources(@RequestParam(required = false) String workflowId) {
         CurrentActor actor = CurrentActor.get();
         if (actor == null || actor.isViewer()) {
             throw new WorkflowException(org.springframework.http.HttpStatus.FORBIDDEN, "权限不足：只读账号不能使用工作流");
+        }
+        // 协作者编辑别人的工作流时，可选的知识库是负责人的
+        if (workflowId != null && !workflowId.isBlank()) {
+            actor = service.resourceActor(actor, workflowId);
         }
         return ApiResponse.ok(Map.of("knowledgeBases", resources.knowledgeOptions(actor),
                 "models", resources.modelOptions(), "tools", runtime.toolOptions()));
@@ -192,16 +196,16 @@ public class WorkflowController {
 
     @PostMapping("/workflows/{id}/validate")
     public ApiResponse<List<WorkflowValidator.Issue>> validate(@PathVariable String id, @RequestBody RunRequest request) {
-        service.detail(CurrentActor.get(), id);
+        service.require(CurrentActor.get(), id, WorkflowAccess.Level.VIEW);
         List<WorkflowValidator.Issue> issues = new java.util.ArrayList<>(validator.validate(request.definition()));
-        issues.addAll(resources.issues(request.definition(), CurrentActor.get()));
+        issues.addAll(resources.issues(request.definition(), service.resourceActor(CurrentActor.get(), id)));
         return ApiResponse.ok(issues);
     }
 
     /** 试运行页面上的图，不写会话、不计统计；带 agentId 时真实查知识库、调用模型 */
     @PostMapping("/workflows/{id}/debug-runs")
     public ApiResponse<WorkflowExecutor.Result> debugRun(@PathVariable String id, @RequestBody RunRequest request) {
-        service.detail(CurrentActor.get(), id);
+        service.require(CurrentActor.get(), id, WorkflowAccess.Level.EDIT);
         auditRealTools(id, request.realTools());
         return ApiResponse.ok(runtime.debug(CurrentActor.get(), id, request.definition(), request.message(),
                 request.inputs(), Boolean.TRUE.equals(request.realTools()), request.session(), request.history()));
@@ -212,13 +216,13 @@ public class WorkflowController {
 
     @GetMapping("/workflows/{id}/env")
     public ApiResponse<List<WorkflowEnvService.View>> env(@PathVariable String id) {
-        service.detail(CurrentActor.get(), id);
+        service.require(CurrentActor.get(), id, WorkflowAccess.Level.EDIT);
         return ApiResponse.ok(envs.view(id));
     }
 
     @PutMapping("/workflows/{id}/env")
     public ApiResponse<List<WorkflowEnvService.View>> saveEnv(@PathVariable String id, @RequestBody EnvRequest request) {
-        service.detail(CurrentActor.get(), id);
+        service.require(CurrentActor.get(), id, WorkflowAccess.Level.OWNER);
         List<WorkflowEnvService.View> saved = envs.save(id, request.variables());
         audit("workflow.env.save", "WORKFLOW", id, "MEDIUM", saved.size() + " 个变量");
         return ApiResponse.ok(saved);
@@ -228,7 +232,7 @@ public class WorkflowController {
     @PostMapping(value = "/workflows/{id}/debug-runs/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter debugStream(@PathVariable String id, @RequestBody RunRequest request) {
         CurrentActor actor = CurrentActor.get();
-        service.detail(actor, id);
+        service.require(actor, id, WorkflowAccess.Level.EDIT);
         auditRealTools(id, request.realTools());
         SseEmitter emitter = new SseEmitter(180_000L);
         java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean();
@@ -278,7 +282,7 @@ public class WorkflowController {
     @PostMapping("/workflows/{id}/debug-node")
     public ApiResponse<WorkflowExecutor.NodeRun> debugNode(@PathVariable String id,
                                                            @RequestBody NodeRunRequest request) {
-        service.detail(CurrentActor.get(), id);
+        service.require(CurrentActor.get(), id, WorkflowAccess.Level.EDIT);
         auditRealTools(id, request.realTools());
         return ApiResponse.ok(runtime.debugNode(CurrentActor.get(), id, request.definition(), request.nodeId(),
                 request.message(), request.inputs(), request.variables(), Boolean.TRUE.equals(request.realTools()),
@@ -338,14 +342,14 @@ public class WorkflowController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(required = false) String feedback,
             @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "10") int size) {
-        service.detail(CurrentActor.get(), id);
+        service.require(CurrentActor.get(), id, WorkflowAccess.Level.EDIT);
         return ApiResponse.ok(runLog.list(id,
                 new WorkflowRunService.Filter(status, channel, version, node, keyword, from, to, feedback), page, size));
     }
 
     @GetMapping("/workflows/{id}/runs/{runId}")
     public ApiResponse<WorkflowRunService.Detail> runDetail(@PathVariable String id, @PathVariable String runId) {
-        service.detail(CurrentActor.get(), id);
+        service.require(CurrentActor.get(), id, WorkflowAccess.Level.EDIT);
         audit("workflow.run.view", "WORKFLOW", id, "LOW", runId);
         return ApiResponse.ok(runLog.detail(id, runId));
     }
@@ -355,7 +359,7 @@ public class WorkflowController {
                                                           @RequestParam(defaultValue = "7") int days,
                                                           @RequestParam(required = false) Integer version,
                                                           @RequestParam(required = false) String channel) {
-        service.detail(CurrentActor.get(), id);
+        service.require(CurrentActor.get(), id, WorkflowAccess.Level.EDIT);
         return ApiResponse.ok(runLog.stats(id, days, version, channel));
     }
 
@@ -364,7 +368,7 @@ public class WorkflowController {
     public ApiResponse<WorkflowRunService.NodeStats> nodeStats(@PathVariable String id,
                                                                @RequestParam(defaultValue = "7") int days,
                                                                @RequestParam(required = false) Integer version) {
-        service.detail(CurrentActor.get(), id);
+        service.require(CurrentActor.get(), id, WorkflowAccess.Level.VIEW);
         return ApiResponse.ok(runLog.nodeStats(id, days, version));
     }
 
@@ -373,7 +377,7 @@ public class WorkflowController {
 
     @GetMapping("/workflows/{id}/alerts")
     public ApiResponse<WorkflowAlertService.View> alerts(@PathVariable String id) {
-        service.detail(CurrentActor.get(), id);
+        service.require(CurrentActor.get(), id, WorkflowAccess.Level.EDIT);
         return ApiResponse.ok(alerts.view(id));
     }
 
@@ -381,7 +385,7 @@ public class WorkflowController {
     @PutMapping("/workflows/{id}/alerts")
     public ApiResponse<WorkflowAlertService.View> saveAlerts(@PathVariable String id,
                                                              @RequestBody WorkflowAlertService.Save request) {
-        service.detail(CurrentActor.get(), id);
+        service.require(CurrentActor.get(), id, WorkflowAccess.Level.OWNER);
         return ApiResponse.ok(alerts.save(id, request));
     }
 
@@ -406,27 +410,27 @@ public class WorkflowController {
 
     @GetMapping("/workflows/{id}/eval")
     public ApiResponse<com.shimeta.service.WorkflowEvalService.Overview> eval(@PathVariable String id) {
-        service.detail(CurrentActor.get(), id);
+        service.require(CurrentActor.get(), id, WorkflowAccess.Level.VIEW);
         return ApiResponse.ok(evals.overview(id));
     }
 
     @PostMapping("/workflows/{id}/eval/cases")
     public ApiResponse<Integer> addCases(@PathVariable String id, @RequestBody EvalCases request) {
-        service.detail(CurrentActor.get(), id);
+        service.require(CurrentActor.get(), id, WorkflowAccess.Level.EDIT);
         return ApiResponse.ok(evals.add(id, request.cases()));
     }
 
     @PutMapping("/workflows/{id}/eval/cases/{caseId}")
     public ApiResponse<Void> updateCase(@PathVariable String id, @PathVariable String caseId,
                                         @RequestBody com.shimeta.service.WorkflowEvalService.CaseRequest request) {
-        service.detail(CurrentActor.get(), id);
+        service.require(CurrentActor.get(), id, WorkflowAccess.Level.EDIT);
         evals.update(id, caseId, request);
         return ApiResponse.ok(null);
     }
 
     @DeleteMapping("/workflows/{id}/eval/cases/{caseId}")
     public ApiResponse<Void> deleteCase(@PathVariable String id, @PathVariable String caseId) {
-        service.detail(CurrentActor.get(), id);
+        service.require(CurrentActor.get(), id, WorkflowAccess.Level.EDIT);
         evals.delete(id, caseId);
         return ApiResponse.ok(null);
     }
@@ -435,36 +439,87 @@ public class WorkflowController {
     @PostMapping("/workflows/{id}/eval/runs")
     public ApiResponse<com.shimeta.service.WorkflowEvalService.RunView> startEval(@PathVariable String id,
                                                                                  @RequestBody EvalRunRequest request) {
-        service.detail(CurrentActor.get(), id);
+        service.require(CurrentActor.get(), id, WorkflowAccess.Level.EDIT);
         return ApiResponse.ok(evals.start(CurrentActor.get(), id, request.versionId()));
     }
 
     @GetMapping("/workflows/{id}/eval/runs/{runId}")
     public ApiResponse<com.shimeta.service.WorkflowEvalService.RunDetail> evalRun(@PathVariable String id,
                                                                                 @PathVariable String runId) {
-        service.detail(CurrentActor.get(), id);
+        service.require(CurrentActor.get(), id, WorkflowAccess.Level.VIEW);
         return ApiResponse.ok(evals.detail(id, runId));
     }
 
     @GetMapping("/workflows/{id}/release-rules")
     public ApiResponse<WorkflowRuleService.View> releaseRules(@PathVariable String id) {
-        service.detail(CurrentActor.get(), id);
+        service.require(CurrentActor.get(), id, WorkflowAccess.Level.VIEW);
         return ApiResponse.ok(releaseRules.view(id));
     }
 
     @AuditedAction(action = "workflow.gate.save", resourceType = "WORKFLOW", riskLevel = "MEDIUM")
     @PutMapping("/workflows/{id}/release-rules/gate")
     public ApiResponse<WorkflowRuleService.View> gate(@PathVariable String id, @RequestBody GateRequest request) {
-        service.detail(CurrentActor.get(), id);
+        service.require(CurrentActor.get(), id, WorkflowAccess.Level.OWNER);
         return ApiResponse.ok(releaseRules.gate(id, request.enabled(), request.minPassRate()));
     }
 
     @AuditedAction(action = "workflow.canary", resourceType = "WORKFLOW", riskLevel = "HIGH")
     @PutMapping("/workflows/{id}/release-rules/canary")
     public ApiResponse<WorkflowRuleService.View> canary(@PathVariable String id, @RequestBody CanaryRequest request) {
-        service.detail(CurrentActor.get(), id);
+        service.require(CurrentActor.get(), id, WorkflowAccess.Level.OWNER);
         return ApiResponse.ok(releaseRules.canary(CurrentActor.get(), id, request.versionId(), request.percent(),
                 request.channels()));
+    }
+
+    // ---------- 导入导出、对比、协作 ----------
+
+    public record ImportRequest(WorkflowTemplates.FlowFile file, String name, Map<String, Object> values) {
+    }
+
+    public record ShareRequest(String level) {
+    }
+
+    @AuditedAction(action = "workflow.export", resourceType = "WORKFLOW", riskLevel = "MEDIUM")
+    @GetMapping("/workflows/{id}/export")
+    public ApiResponse<WorkflowTemplates.FlowFile> export(@PathVariable String id) {
+        return ApiResponse.ok(templates.export(CurrentActor.get(), id));
+    }
+
+    @PostMapping("/workflows/import/preview")
+    public ApiResponse<WorkflowTemplates.View> importPreview(@RequestBody ImportRequest request) {
+        return ApiResponse.ok(templates.preview(CurrentActor.get(), request.file()));
+    }
+
+    @PostMapping("/workflows/import")
+    public ApiResponse<WorkflowService.Detail> importFile(@RequestBody ImportRequest request) {
+        WorkflowService.Detail created = templates.importFile(CurrentActor.get(), request.file(), request.name(),
+                request.values());
+        audit("workflow.create", "WORKFLOW", created.id(), "LOW", "import");
+        return ApiResponse.ok(created);
+    }
+
+    @GetMapping("/workflows/{id}/diff")
+    public ApiResponse<WorkflowDiff.Result> diff(@PathVariable String id, @RequestParam(required = false) String from,
+                                                 @RequestParam(required = false) String to) {
+        return ApiResponse.ok(service.diff(CurrentActor.get(), id, from, to));
+    }
+
+    @GetMapping("/workflows/{id}/collaborators")
+    public ApiResponse<List<WorkflowAccess.Collaborator>> collaborators(@PathVariable String id) {
+        return ApiResponse.ok(service.collaborators(CurrentActor.get(), id));
+    }
+
+    @AuditedAction(action = "workflow.share", resourceType = "WORKFLOW", riskLevel = "HIGH")
+    @PutMapping("/workflows/{id}/collaborators/{userId}")
+    public ApiResponse<List<WorkflowAccess.Collaborator>> share(@PathVariable String id, @PathVariable String userId,
+                                                                @RequestBody ShareRequest request) {
+        return ApiResponse.ok(service.share(CurrentActor.get(), id, userId, request.level()));
+    }
+
+    @AuditedAction(action = "workflow.unshare", resourceType = "WORKFLOW", riskLevel = "HIGH")
+    @DeleteMapping("/workflows/{id}/collaborators/{userId}")
+    public ApiResponse<List<WorkflowAccess.Collaborator>> unshare(@PathVariable String id, @PathVariable String userId) {
+        return ApiResponse.ok(service.unshare(CurrentActor.get(), id, userId));
     }
 
     @ExceptionHandler(WorkflowException.class)

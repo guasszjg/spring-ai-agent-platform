@@ -37,7 +37,7 @@ public class WorkflowService {
     /** 列表行 */
     public record Summary(String id, String name, String description, String icon, String status, String ownerId,
                           String ownerName, long revision, Integer latestVersion, boolean unpublished,
-                          String releaseState, Integer onlineVersion, LocalDateTime updatedAt) {
+                          String releaseState, Integer onlineVersion, LocalDateTime updatedAt, String access) {
     }
 
     /** 列表页顶部的数字 */
@@ -46,7 +46,8 @@ public class WorkflowService {
 
     public record Detail(String id, String name, String description, String icon, String status, long revision,
                          WorkflowDefinition definition, Integer latestVersion, boolean unpublished,
-                         String releaseState, Integer onlineVersion, long releaseRevision, LocalDateTime updatedAt) {
+                         String releaseState, Integer onlineVersion, long releaseRevision, LocalDateTime updatedAt,
+                         String access) {
     }
 
     public record VersionInfo(String id, int version, String note, String publishedByName, LocalDateTime publishedAt,
@@ -83,8 +84,7 @@ public class WorkflowService {
         requireEditor(actor);
         String word = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
         String wanted = WorkflowRecord.ARCHIVED.equals(status) ? WorkflowRecord.ARCHIVED : WorkflowRecord.ACTIVE;
-        List<WorkflowRecord> found = (actor.isSuperAdmin() ? workflows.findAll() : workflows.findByOwnerId(actor.getUserId()))
-                .stream()
+        List<WorkflowRecord> found = visible(actor).stream()
                 .filter(w -> wanted.equals(w.getStatus()))
                 .filter(w -> word.isEmpty() || w.getName().toLowerCase(Locale.ROOT).contains(word))
                 .sorted(Comparator.comparing(WorkflowRecord::getUpdatedAt).reversed())
@@ -98,7 +98,7 @@ public class WorkflowService {
             return new Summary(w.getId(), w.getName(), w.getDescription(), w.getIcon(), w.getStatus(), w.getOwnerId(),
                     OwnerNameResolver.lookup(owners, w.getOwnerId()), w.getRevision(),
                     latest == null ? null : latest.getVersionNo(), unpublished(w, latest),
-                    w.getReleaseState(), onlineNo(w), w.getUpdatedAt());
+                    w.getReleaseState(), onlineNo(w), w.getUpdatedAt(), level(actor, w).name());
         }).toList();
         return new PageResult<>(rows, found.size(), safePage, safeSize);
     }
@@ -106,7 +106,7 @@ public class WorkflowService {
     @Transactional(readOnly = true)
     public Stats stats(CurrentActor actor) {
         requireEditor(actor);
-        List<WorkflowRecord> all = actor.isSuperAdmin() ? workflows.findAll() : workflows.findByOwnerId(actor.getUserId());
+        List<WorkflowRecord> all = visible(actor);
         List<WorkflowRecord> active = all.stream().filter(w -> WorkflowRecord.ACTIVE.equals(w.getStatus())).toList();
         long changed = active.stream().filter(w -> unpublished(w,
                 versions.findFirstByWorkflowIdAndDeletedFalseOrderByVersionNoDesc(w.getId()).orElse(null))).count();
@@ -144,7 +144,8 @@ public class WorkflowService {
 
     @Transactional(readOnly = true)
     public Detail detail(CurrentActor actor, String id) {
-        return detail(readable(actor, id));
+        WorkflowRecord record = readable(actor, id);
+        return detail(record, actor);
     }
 
     public Detail update(CurrentActor actor, String id, String name, String description, String status) {
@@ -152,7 +153,7 @@ public class WorkflowService {
     }
 
     public Detail update(CurrentActor actor, String id, String name, String description, String status, String icon) {
-        WorkflowRecord record = locked(actor, id);
+        WorkflowRecord record = locked(actor, id, status == null ? WorkflowAccess.Level.EDIT : WorkflowAccess.Level.OWNER);
         if (icon != null) {
             record.setIcon(icon(icon));
         }
@@ -172,7 +173,7 @@ public class WorkflowService {
             record.setStatus(status);
         }
         record.setUpdatedAt(LocalDateTime.now());
-        return detail(workflows.save(record));
+        return detail(workflows.save(record), actor);
     }
 
     /** 允许保存没连完的图；修订号对不上返回 409 */
@@ -181,21 +182,107 @@ public class WorkflowService {
         if (revision == null || revision != record.getRevision()) {
             throw new WorkflowException(HttpStatus.CONFLICT, "草稿已被别处修改，请重新加载或另存副本");
         }
-        resources.checkDraft(definition, actor);
+        resources.checkDraft(definition, resourceActor(actor, record));
         record.setDraft(write(definition));
         record.setRevision(record.getRevision() + 1);
         record.setUpdatedAt(LocalDateTime.now());
-        return detail(workflows.save(record));
+        return detail(workflows.save(record), actor);
     }
 
     /** 连版本一起删掉；还有智能体在用时不能删。绑定切换记录保留备查 */
     public void delete(CurrentActor actor, String id) {
-        WorkflowRecord record = locked(actor, id);
+        WorkflowRecord record = locked(actor, id, WorkflowAccess.Level.OWNER);
         if (WorkflowRecord.ONLINE.equals(record.getReleaseState())) {
             throw new WorkflowException(HttpStatus.CONFLICT, "工作流还在线上，先下线再删除");
         }
         versions.deleteAll(versions.findByWorkflowIdOrderByVersionNoDesc(id));
         workflows.delete(record);
+        if (access != null) {
+            access.removeAll(id);
+        }
+    }
+
+    // ==================== 权限和协作 ====================
+
+    private WorkflowAccess access;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setAccess(WorkflowAccess access) {
+        this.access = access;
+    }
+
+    private WorkflowAccess.Level level(CurrentActor actor, WorkflowRecord record) {
+        if (actor.isSuperAdmin() || record.getOwnerId().equals(actor.getUserId())) {
+            return WorkflowAccess.Level.OWNER;
+        }
+        return access == null ? null : access.level(actor, record);
+    }
+
+    private void require(CurrentActor actor, WorkflowRecord record, WorkflowAccess.Level need) {
+        WorkflowAccess.Level has = level(actor, record);
+        if (has == null) {
+            throw notFound("工作流不存在");
+        }
+        if (has.compareTo(need) < 0) {
+            throw new WorkflowException(HttpStatus.FORBIDDEN,
+                    need == WorkflowAccess.Level.OWNER ? "权限不足：只有负责人能做这个操作" : "权限不足：你只能查看这个工作流");
+        }
+    }
+
+    /** 控制器用：没达到要求就抛错 */
+    @Transactional(readOnly = true)
+    public void require(CurrentActor actor, String id, WorkflowAccess.Level need) {
+        require(actor, readable(actor, id), need);
+    }
+
+    @Transactional(readOnly = true)
+    public CurrentActor resourceActor(CurrentActor actor, String id) {
+        return resourceActor(actor, readable(actor, id));
+    }
+
+    private CurrentActor resourceActor(CurrentActor actor, WorkflowRecord record) {
+        return access == null ? actor : access.resourceActor(actor, record);
+    }
+
+    @Transactional(readOnly = true)
+    public List<WorkflowAccess.Collaborator> collaborators(CurrentActor actor, String id) {
+        require(actor, readable(actor, id), WorkflowAccess.Level.OWNER);
+        return access.list(id);
+    }
+
+    public List<WorkflowAccess.Collaborator> share(CurrentActor actor, String id, String userId, String level) {
+        WorkflowRecord record = locked(actor, id, WorkflowAccess.Level.OWNER);
+        access.put(actor, record, userId, level);
+        return access.list(id);
+    }
+
+    public List<WorkflowAccess.Collaborator> unshare(CurrentActor actor, String id, String userId) {
+        locked(actor, id, WorkflowAccess.Level.OWNER);
+        access.remove(id, userId);
+        return access.list(id);
+    }
+
+    private List<WorkflowRecord> visible(CurrentActor actor) {
+        if (actor.isSuperAdmin()) {
+            return workflows.findAll();
+        }
+        List<WorkflowRecord> mine = new ArrayList<>(workflows.findByOwnerId(actor.getUserId()));
+        if (access != null) {
+            mine.addAll(workflows.findAllById(access.sharedWith(actor)));
+        }
+        return mine;
+    }
+
+    /** 版本对比；from / to 为空表示草稿 */
+    @Transactional(readOnly = true)
+    public WorkflowDiff.Result diff(CurrentActor actor, String id, String from, String to) {
+        WorkflowRecord record = readable(actor, id);
+        return WorkflowDiff.compare(definitionOf(record, from), definitionOf(record, to));
+    }
+
+    private WorkflowDefinition definitionOf(WorkflowRecord record, String versionId) {
+        return parse(versionId == null || versionId.isBlank() ? record.getDraft()
+                : version(record.getId(), versionId).getDefinition());
     }
 
     // ==================== 版本 ====================
@@ -211,7 +298,7 @@ public class WorkflowService {
             return info(latest, names.username(latest.getPublishedBy()), latest.getId().equals(record.getOnlineVersionId()));
         }
         List<WorkflowValidator.Issue> issues = new ArrayList<>(validator.validate(parse(record.getDraft())));
-        issues.addAll(resources.issues(parse(record.getDraft()), actor));
+        issues.addAll(resources.issues(parse(record.getDraft()), resourceActor(actor, record)));
         if (!issues.isEmpty()) {
             throw bad("还有 " + issues.size() + " 个问题，不能发布：" + issues.get(0).message());
         }
@@ -236,6 +323,7 @@ public class WorkflowService {
     /** 删除一个版本。正在线上的不能删；版本号不回收 */
     public void deleteVersion(CurrentActor actor, String id, String versionId) {
         WorkflowRecord record = editable(actor, id);
+        require(actor, record, WorkflowAccess.Level.OWNER);
         WorkflowVersion target = version(id, versionId);
         if (WorkflowRecord.ONLINE.equals(record.getReleaseState()) && target.getId().equals(record.getOnlineVersionId())) {
             throw new WorkflowException(HttpStatus.CONFLICT, "这个版本正在线上，先切换或下线再删除");
@@ -259,11 +347,12 @@ public class WorkflowService {
     /** 上线某个版本；已经在线时就是切换版本（回滚也走这里） */
     public Detail online(CurrentActor actor, String id, String versionId, Long releaseRevision, String reason) {
         WorkflowRecord record = editable(actor, id);
+        require(actor, record, WorkflowAccess.Level.OWNER);
         checkRelease(record, releaseRevision);
         WorkflowVersion target = version(id, versionId);
         boolean live = WorkflowRecord.ONLINE.equals(record.getReleaseState());
         if (live && target.getId().equals(record.getOnlineVersionId())) {
-            return detail(record);
+            return detail(record, actor);
         }
         Integer from = live ? onlineNo(record) : null;
         if (rules != null) {
@@ -273,12 +362,12 @@ public class WorkflowService {
         record.release(target.getId(), WorkflowRecord.ONLINE);
         logs.save(new WorkflowReleaseLog(id, live ? "SWITCH" : "ONLINE", from, target.getVersionNo(), text(reason, 200),
                 actor.getUserId(), actor.getUsername()));
-        return detail(workflows.save(record));
+        return detail(workflows.save(record), actor);
     }
 
     /** 下线后对外接口立即拒绝调用 */
     public Detail offline(CurrentActor actor, String id, Long releaseRevision, String reason) {
-        WorkflowRecord record = locked(actor, id);
+        WorkflowRecord record = locked(actor, id, WorkflowAccess.Level.OWNER);
         checkRelease(record, releaseRevision);
         if (!WorkflowRecord.ONLINE.equals(record.getReleaseState())) {
             throw new WorkflowException(HttpStatus.CONFLICT, "这个工作流没有在线上");
@@ -290,7 +379,7 @@ public class WorkflowService {
         }
         logs.save(new WorkflowReleaseLog(id, "OFFLINE", from, null, text(reason, 200), actor.getUserId(),
                 actor.getUsername()));
-        return detail(workflows.save(record));
+        return detail(workflows.save(record), actor);
     }
 
     @Transactional(readOnly = true)
@@ -327,21 +416,23 @@ public class WorkflowService {
         return check(actor, workflows.findById(id).orElse(null));
     }
 
-    private WorkflowRecord locked(CurrentActor actor, String id) {
+    private WorkflowRecord locked(CurrentActor actor, String id, WorkflowAccess.Level need) {
         requireEditor(actor);
-        return check(actor, workflows.lock(id).orElse(null));
+        WorkflowRecord record = check(actor, workflows.lock(id).orElse(null));
+        require(actor, record, need);
+        return record;
     }
 
     private WorkflowRecord editable(CurrentActor actor, String id) {
-        WorkflowRecord record = locked(actor, id);
+        WorkflowRecord record = locked(actor, id, WorkflowAccess.Level.EDIT);
         if (WorkflowRecord.ARCHIVED.equals(record.getStatus())) {
             throw new WorkflowException(HttpStatus.CONFLICT, "工作流已归档，请先恢复");
         }
         return record;
     }
 
-    private static WorkflowRecord check(CurrentActor actor, WorkflowRecord record) {
-        if (record == null || !actor.isSuperAdmin() && !record.getOwnerId().equals(actor.getUserId())) {
+    private WorkflowRecord check(CurrentActor actor, WorkflowRecord record) {
+        if (record == null || level(actor, record) == null) {
             throw notFound("工作流不存在");
         }
         return record;
@@ -366,15 +457,15 @@ public class WorkflowService {
         record.setDraft(write(definition));
         record.setCreatedAt(LocalDateTime.now());
         record.setUpdatedAt(record.getCreatedAt());
-        return detail(workflows.save(record));
+        return detail(workflows.save(record), actor);
     }
 
-    private Detail detail(WorkflowRecord record) {
+    private Detail detail(WorkflowRecord record, CurrentActor actor) {
         WorkflowVersion latest = versions.findFirstByWorkflowIdAndDeletedFalseOrderByVersionNoDesc(record.getId()).orElse(null);
         return new Detail(record.getId(), record.getName(), record.getDescription(), record.getIcon(), record.getStatus(),
                 record.getRevision(), parse(record.getDraft()), latest == null ? null : latest.getVersionNo(),
                 unpublished(record, latest), record.getReleaseState(), onlineNo(record), record.getReleaseRevision(),
-                record.getUpdatedAt());
+                record.getUpdatedAt(), level(actor, record).name());
     }
 
     /** 只挪了节点位置也算有改动：修订号不同就提示未发布 */

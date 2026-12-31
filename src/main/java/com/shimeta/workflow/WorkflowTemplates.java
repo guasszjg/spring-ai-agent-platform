@@ -71,19 +71,66 @@ public class WorkflowTemplates {
                 throw new WorkflowException(HttpStatus.BAD_REQUEST, "请选好「" + slot.label() + "」");
             }
         }
-        List<WorkflowDefinition.Node> nodes = template.definition().nodes().stream().map(n -> {
+        return workflows.createFrom(actor, name, template.description(),
+                icon != null ? icon : template.icon(), fill(template.definition(), given));
+    }
+
+    /** 把填好的空位放回节点；没填的保持空白 */
+    private static WorkflowDefinition fill(WorkflowDefinition def, Map<String, Object> values) {
+        List<WorkflowDefinition.Node> nodes = def.nodes().stream().map(n -> {
             String key = slotKey(n);
-            if (key == null) {
+            Object value = key == null ? null : values.get(key);
+            if (value == null) {
                 return n;
             }
             Map<String, Object> config = new LinkedHashMap<>(n.config());
-            config.put(key.startsWith(KNOWLEDGE) ? "knowledgeBaseIds" : "tool", given.get(key));
+            config.put(key.startsWith(KNOWLEDGE) ? "knowledgeBaseIds" : "tool", value);
             return new WorkflowDefinition.Node(n.id(), n.type(), config);
         }).toList();
-        WorkflowDefinition filled = new WorkflowDefinition(1, nodes, template.definition().edges(),
-                template.definition().layout());
-        return workflows.createFrom(actor, name, template.description(),
-                icon != null ? icon : template.icon(), filled);
+        return new WorkflowDefinition(1, nodes, def.edges(), def.layout());
+    }
+
+    public static final String FILE_TYPE = "agentmatrix.workflow";
+
+    /** 导出 / 导入的文件内容。不带知识库、工具、模型、请求头和机器人地址，环境变量也不带 */
+    public record FlowFile(String type, Integer format, String name, String description, String icon,
+                           WorkflowDefinition definition) {
+    }
+
+    public FlowFile export(CurrentActor actor, String workflowId) {
+        WorkflowService.Detail source = workflows.detail(actor, workflowId);
+        return new FlowFile(FILE_TYPE, 1, source.name(), source.description(), source.icon(), strip(source.definition()));
+    }
+
+    /** 读文件，返回要填的空位 */
+    public View preview(CurrentActor actor, FlowFile file) {
+        WorkflowService.requireEditor(actor);
+        WorkflowDefinition def = imported(file);
+        return view("", file.name(), file.description(), "通用", file.icon(), false, def);
+    }
+
+    public WorkflowService.Detail importFile(CurrentActor actor, FlowFile file, String name,
+                                             Map<String, Object> values) {
+        WorkflowService.requireEditor(actor);
+        String icon = file != null && file.icon() != null && WorkflowService.ICONS.contains(file.icon()) ? file.icon() : null;
+        WorkflowDefinition def = fill(imported(file), values == null ? Map.of() : values);
+        return workflows.createFrom(actor, name == null || name.isBlank() ? file.name() : name, file.description(),
+                icon, def);
+    }
+
+    /** 文件是外来内容：类型、节点都要查，并再清一遍资源和密钥字段 */
+    private WorkflowDefinition imported(FlowFile file) {
+        if (file == null || !FILE_TYPE.equals(file.type()) || file.format() == null || file.format() != 1) {
+            throw new WorkflowException(HttpStatus.BAD_REQUEST, "这不是工作流导出文件");
+        }
+        WorkflowDefinition def = file.definition();
+        if (def == null || def.nodes() == null || def.edges() == null || def.nodes().isEmpty()
+                || def.nodes().size() > WorkflowValidator.MAX_NODES || def.edges().size() > WorkflowService.MAX_EDGES
+                || def.nodes().stream().anyMatch(n -> n == null || n.id() == null || n.type() == null || n.config() == null)
+                || def.edges().stream().anyMatch(e -> e == null || e.from() == null || e.to() == null)) {
+            throw new WorkflowException(HttpStatus.BAD_REQUEST, "文件里的流程不完整或超出大小限制");
+        }
+        return strip(def);
     }
 
     /** 把一个工作流的草稿存成自己的模板 */

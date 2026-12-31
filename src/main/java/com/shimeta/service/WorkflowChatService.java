@@ -258,6 +258,13 @@ public class WorkflowChatService {
         }
     }
 
+    private com.shimeta.workflow.WorkflowAccess access;
+
+    @Autowired(required = false)
+    void setAccess(com.shimeta.workflow.WorkflowAccess access) {
+        this.access = access;
+    }
+
     private com.shimeta.workflow.WorkflowReleaseRuleRepository releaseRules;
 
     @Autowired(required = false)
@@ -295,7 +302,10 @@ public class WorkflowChatService {
         // 编辑器每次打开用一个试运行会话号，多轮之间的会话变量靠它接上
         request.setNewConversationId(session != null && session.matches("[A-Za-z0-9_-]{8,64}")
                 ? session : AgentConversationService.newConversationId());
-        WorkflowExecutor.Services services = services(agent, request, sink, "debug", actor);
+        // 协作者试运行时，知识库权限按负责人算
+        CurrentActor resourceActor = access == null ? actor
+                : access.resourceActor(actor, workflows.findById(workflowId).orElse(null));
+        WorkflowExecutor.Services services = services(agent, request, sink, "debug", resourceActor);
         if (!realTools) {
             return run.apply(simulated(services));
         }
