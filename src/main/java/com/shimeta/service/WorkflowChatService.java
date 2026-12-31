@@ -112,14 +112,6 @@ public class WorkflowChatService {
         if (!com.shimeta.workflow.WorkflowRecord.ONLINE.equals(record.getReleaseState())) {
             throw new WorkflowException(HttpStatus.CONFLICT, "工作流没有上线");
         }
-        WorkflowVersion version = versions.findById(record.getOnlineVersionId())
-                .orElseThrow(() -> new IllegalStateException("上线版本不存在，请重新上线"));
-        WorkflowDefinition definition;
-        try {
-            definition = json.readValue(version.getDefinition(), WorkflowDefinition.class);
-        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
-            throw new IllegalStateException("上线版本数据损坏", e);
-        }
         var user = users.findById(record.getOwnerId()).orElse(null);
         CurrentActor owner = user == null ? null : new CurrentActor(user.getId(), user.getUsername(),
                 com.shimeta.model.UserRole.fromRaw(user.getRole()));
@@ -132,6 +124,21 @@ public class WorkflowChatService {
             }
         } else {
             request.setNewConversationId(request.getConversationId().trim());
+        }
+        // 灰度：一部分会话走另一个版本
+        String versionId = record.getOnlineVersionId();
+        var rule = releaseRules == null ? null : releaseRules.findById(workflowId).orElse(null);
+        if (rule != null && rule.useCanary(request.getChannel() == null ? "api" : request.getChannel(),
+                request.getNewConversationId()) && versions.existsById(rule.getCanaryVersionId())) {
+            versionId = rule.getCanaryVersionId();
+        }
+        WorkflowVersion version = versions.findById(versionId)
+                .orElseThrow(() -> new IllegalStateException("上线版本不存在，请重新上线"));
+        WorkflowDefinition definition;
+        try {
+            definition = json.readValue(version.getDefinition(), WorkflowDefinition.class);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException("上线版本数据损坏", e);
         }
         boolean[] streamed = {false};
         java.util.function.Consumer<String> push = sink == null ? null : text -> {
@@ -249,6 +256,20 @@ public class WorkflowChatService {
                     request.getNewConversationId(), request.getAccount(), request.getMessage(), result, failure,
                     sink != null && sink.cancelled(), System.currentTimeMillis() - began, startedAt, request.getMessageId()));
         }
+    }
+
+    private com.shimeta.workflow.WorkflowReleaseRuleRepository releaseRules;
+
+    @Autowired(required = false)
+    void setReleaseRules(com.shimeta.workflow.WorkflowReleaseRuleRepository releaseRules) {
+        this.releaseRules = releaseRules;
+    }
+
+    /** 评测：工具和 HTTP 走模拟结果，不写会话和运行记录 */
+    public WorkflowExecutor.Result evaluate(CurrentActor actor, String workflowId, WorkflowDefinition definition,
+                                            String message) {
+        return standalone(actor, workflowId, message, Map.of(), false, null, List.of(), null,
+                services -> executor.execute(definition, message, Map.of(), services, null));
     }
 
     /** 单节点调试。和整图调试用同一套权限、模拟工具规则 */

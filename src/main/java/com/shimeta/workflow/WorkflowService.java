@@ -240,11 +240,21 @@ public class WorkflowService {
         if (WorkflowRecord.ONLINE.equals(record.getReleaseState()) && target.getId().equals(record.getOnlineVersionId())) {
             throw new WorkflowException(HttpStatus.CONFLICT, "这个版本正在线上，先切换或下线再删除");
         }
+        if (rules != null && rules.isCanary(id, versionId)) {
+            throw new WorkflowException(HttpStatus.CONFLICT, "这个版本正在灰度，先停止灰度再删除");
+        }
         target.markDeleted();
         versions.save(target);
     }
 
     // ==================== 上线 ====================
+
+    private WorkflowRuleService rules;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setRules(WorkflowRuleService rules) {
+        this.rules = rules;
+    }
 
     /** 上线某个版本；已经在线时就是切换版本（回滚也走这里） */
     public Detail online(CurrentActor actor, String id, String versionId, Long releaseRevision, String reason) {
@@ -256,6 +266,10 @@ public class WorkflowService {
             return detail(record);
         }
         Integer from = live ? onlineNo(record) : null;
+        if (rules != null) {
+            rules.checkGate(id, target);
+            rules.clearCanary(id);
+        }
         record.release(target.getId(), WorkflowRecord.ONLINE);
         logs.save(new WorkflowReleaseLog(id, live ? "SWITCH" : "ONLINE", from, target.getVersionNo(), text(reason, 200),
                 actor.getUserId(), actor.getUsername()));
@@ -271,6 +285,9 @@ public class WorkflowService {
         }
         Integer from = onlineNo(record);
         record.release(record.getOnlineVersionId(), WorkflowRecord.OFFLINE);
+        if (rules != null) {
+            rules.clearCanary(id);
+        }
         logs.save(new WorkflowReleaseLog(id, "OFFLINE", from, null, text(reason, 200), actor.getUserId(),
                 actor.getUsername()));
         return detail(workflows.save(record));

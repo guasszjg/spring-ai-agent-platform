@@ -385,6 +385,88 @@ public class WorkflowController {
         return ApiResponse.ok(alerts.save(id, request));
     }
 
+    // ---------- 评测、上线规则 ----------
+
+    public record EvalCases(List<com.shimeta.service.WorkflowEvalService.CaseRequest> cases) {
+    }
+
+    public record EvalRunRequest(String versionId) {
+    }
+
+    public record GateRequest(boolean enabled, int minPassRate) {
+    }
+
+    public record CanaryRequest(String versionId, int percent, List<String> channels) {
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.shimeta.service.WorkflowEvalService evals;
+    @org.springframework.beans.factory.annotation.Autowired
+    private WorkflowRuleService releaseRules;
+
+    @GetMapping("/workflows/{id}/eval")
+    public ApiResponse<com.shimeta.service.WorkflowEvalService.Overview> eval(@PathVariable String id) {
+        service.detail(CurrentActor.get(), id);
+        return ApiResponse.ok(evals.overview(id));
+    }
+
+    @PostMapping("/workflows/{id}/eval/cases")
+    public ApiResponse<Integer> addCases(@PathVariable String id, @RequestBody EvalCases request) {
+        service.detail(CurrentActor.get(), id);
+        return ApiResponse.ok(evals.add(id, request.cases()));
+    }
+
+    @PutMapping("/workflows/{id}/eval/cases/{caseId}")
+    public ApiResponse<Void> updateCase(@PathVariable String id, @PathVariable String caseId,
+                                        @RequestBody com.shimeta.service.WorkflowEvalService.CaseRequest request) {
+        service.detail(CurrentActor.get(), id);
+        evals.update(id, caseId, request);
+        return ApiResponse.ok(null);
+    }
+
+    @DeleteMapping("/workflows/{id}/eval/cases/{caseId}")
+    public ApiResponse<Void> deleteCase(@PathVariable String id, @PathVariable String caseId) {
+        service.detail(CurrentActor.get(), id);
+        evals.delete(id, caseId);
+        return ApiResponse.ok(null);
+    }
+
+    @AuditedAction(action = "workflow.eval.run", resourceType = "WORKFLOW", riskLevel = "LOW")
+    @PostMapping("/workflows/{id}/eval/runs")
+    public ApiResponse<com.shimeta.service.WorkflowEvalService.RunView> startEval(@PathVariable String id,
+                                                                                 @RequestBody EvalRunRequest request) {
+        service.detail(CurrentActor.get(), id);
+        return ApiResponse.ok(evals.start(CurrentActor.get(), id, request.versionId()));
+    }
+
+    @GetMapping("/workflows/{id}/eval/runs/{runId}")
+    public ApiResponse<com.shimeta.service.WorkflowEvalService.RunDetail> evalRun(@PathVariable String id,
+                                                                                @PathVariable String runId) {
+        service.detail(CurrentActor.get(), id);
+        return ApiResponse.ok(evals.detail(id, runId));
+    }
+
+    @GetMapping("/workflows/{id}/release-rules")
+    public ApiResponse<WorkflowRuleService.View> releaseRules(@PathVariable String id) {
+        service.detail(CurrentActor.get(), id);
+        return ApiResponse.ok(releaseRules.view(id));
+    }
+
+    @AuditedAction(action = "workflow.gate.save", resourceType = "WORKFLOW", riskLevel = "MEDIUM")
+    @PutMapping("/workflows/{id}/release-rules/gate")
+    public ApiResponse<WorkflowRuleService.View> gate(@PathVariable String id, @RequestBody GateRequest request) {
+        service.detail(CurrentActor.get(), id);
+        return ApiResponse.ok(releaseRules.gate(id, request.enabled(), request.minPassRate()));
+    }
+
+    @AuditedAction(action = "workflow.canary", resourceType = "WORKFLOW", riskLevel = "HIGH")
+    @PutMapping("/workflows/{id}/release-rules/canary")
+    public ApiResponse<WorkflowRuleService.View> canary(@PathVariable String id, @RequestBody CanaryRequest request) {
+        service.detail(CurrentActor.get(), id);
+        return ApiResponse.ok(releaseRules.canary(CurrentActor.get(), id, request.versionId(), request.percent(),
+                request.channels()));
+    }
+
     @ExceptionHandler(WorkflowException.class)
     public ResponseEntity<ApiResponse<Void>> handle(WorkflowException e) {
         return ResponseEntity.status(e.status()).body(ApiResponse.error(e.getMessage()));
