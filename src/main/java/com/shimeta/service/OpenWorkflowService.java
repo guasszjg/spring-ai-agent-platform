@@ -414,6 +414,63 @@ public class OpenWorkflowService {
         return ResponseEntity.ok(ApiResponse.ok("success", Map.of("message_id", messageId)));
     }
 
+    private WorkflowTaskService tasks;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setTasks(WorkflowTaskService tasks) {
+        this.tasks = tasks;
+    }
+
+    /** 单次任务：blocking 等结果（最多 120 秒），async 马上返回编号 */
+    public ResponseEntity<?> task(String workflowId, WorkflowTaskService.Item item, String responseMode) {
+        return guarded(workflowId, ctx -> {
+            var submitted = tasks.enqueue(workflowId, item,
+                    new WorkflowTaskService.Origin("api", null, null, ctx, null));
+            var future = submitted.result();
+            if ("async".equalsIgnoreCase(responseMode)) {
+                return Map.of("id", submitted.id(), "status", "QUEUED");
+            }
+            try {
+                return future.get(120, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (java.util.concurrent.TimeoutException e) {
+                return Map.of("id", submitted.id(), "status", "RUNNING");
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+    }
+
+    public ResponseEntity<?> taskResult(String workflowId, String taskId) {
+        return guarded(workflowId, ctx -> {
+            var view = tasks.mine(workflowId, taskId, ctx.getKey().getId());
+            if (view == null) {
+                throw new WorkflowException(HttpStatus.NOT_FOUND, "任务不存在");
+            }
+            return view;
+        });
+    }
+
+    public ResponseEntity<?> batch(String workflowId, List<WorkflowTaskService.Item> items) {
+        return guarded(workflowId, ctx -> Map.of("batch_id", tasks.batch(workflowId, items, "api", ctx)));
+    }
+
+    public ResponseEntity<?> batchResult(String workflowId, String batchId) {
+        return guarded(workflowId, ctx -> Map.of("items", tasks.myBatch(workflowId, batchId, ctx.getKey().getId())));
+    }
+
+    private ResponseEntity<?> guarded(String workflowId, java.util.function.Function<OpenApiContext, Object> action) {
+        OpenApiContext ctx = OpenApiContext.get();
+        ResponseEntity<?> denied = check(ctx, workflowId, OpenApiScopes.WORKFLOWS_RUN);
+        if (denied != null) {
+            return denied;
+        }
+        try {
+            return ResponseEntity.ok(ApiResponse.ok("success", action.apply(ctx)));
+        } catch (WorkflowException e) {
+            return error((HttpStatus) e.status(), "task_rejected", e.getMessage());
+        }
+    }
+
     public ResponseEntity<?> info(String workflowId) {
         OpenApiContext ctx = OpenApiContext.get();
         ResponseEntity<?> denied = check(ctx, workflowId, OpenApiScopes.WORKFLOWS_RUN);

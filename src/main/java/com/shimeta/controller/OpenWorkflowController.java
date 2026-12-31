@@ -38,6 +38,34 @@ public class OpenWorkflowController {
         return service.feedback(id, messageId, request.rating(), request.comment(), request.user());
     }
 
+    public record RunRequest(String message, java.util.Map<String, Object> inputs,
+                             @com.fasterxml.jackson.annotation.JsonProperty("response_mode") String responseMode) {
+    }
+
+    public record BatchRequest(java.util.List<com.shimeta.service.WorkflowTaskService.Item> items) {
+    }
+
+    @PostMapping("/runs")
+    public Object run(@PathVariable String id, @RequestBody RunRequest request) {
+        return service.task(id, new com.shimeta.service.WorkflowTaskService.Item(request.message(), request.inputs()),
+                request.responseMode());
+    }
+
+    @GetMapping("/runs/{runId}")
+    public Object runResult(@PathVariable String id, @PathVariable String runId) {
+        return service.taskResult(id, runId);
+    }
+
+    @PostMapping("/runs/batch")
+    public Object batch(@PathVariable String id, @RequestBody BatchRequest request) {
+        return service.batch(id, request.items());
+    }
+
+    @GetMapping("/runs/batch/{batchId}")
+    public Object batchResult(@PathVariable String id, @PathVariable String batchId) {
+        return service.batchResult(id, batchId);
+    }
+
     @GetMapping
     public Object info(@PathVariable String id) {
         return service.info(id);

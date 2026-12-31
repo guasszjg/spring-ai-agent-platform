@@ -471,6 +471,85 @@ public class WorkflowController {
                 request.channels()));
     }
 
+    // ---------- 触发器、批量运行 ----------
+
+    public record BatchItems(List<com.shimeta.service.WorkflowTaskService.Item> items) {
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.shimeta.service.WorkflowTriggerService triggers;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.shimeta.service.WorkflowTaskService tasks;
+
+    @GetMapping("/workflows/{id}/triggers")
+    public ApiResponse<List<com.shimeta.service.WorkflowTriggerService.View>> triggers(@PathVariable String id) {
+        service.require(CurrentActor.get(), id, WorkflowAccess.Level.OWNER);
+        return ApiResponse.ok(triggers.list(id));
+    }
+
+    @AuditedAction(action = "workflow.trigger.create", resourceType = "WORKFLOW", riskLevel = "HIGH")
+    @PostMapping("/workflows/{id}/triggers")
+    public ApiResponse<com.shimeta.service.WorkflowTriggerService.View> createTrigger(
+            @PathVariable String id, @RequestBody com.shimeta.service.WorkflowTriggerService.Save request) {
+        service.require(CurrentActor.get(), id, WorkflowAccess.Level.OWNER);
+        return ApiResponse.ok(triggers.create(id, request));
+    }
+
+    @AuditedAction(action = "workflow.trigger.update", resourceType = "WORKFLOW", riskLevel = "HIGH")
+    @PutMapping("/workflows/{id}/triggers/{triggerId}")
+    public ApiResponse<com.shimeta.service.WorkflowTriggerService.View> updateTrigger(
+            @PathVariable String id, @PathVariable String triggerId,
+            @RequestBody com.shimeta.service.WorkflowTriggerService.Save request) {
+        service.require(CurrentActor.get(), id, WorkflowAccess.Level.OWNER);
+        return ApiResponse.ok(triggers.update(id, triggerId, request));
+    }
+
+    @AuditedAction(action = "workflow.trigger.delete", resourceType = "WORKFLOW", riskLevel = "MEDIUM")
+    @DeleteMapping("/workflows/{id}/triggers/{triggerId}")
+    public ApiResponse<Void> deleteTrigger(@PathVariable String id, @PathVariable String triggerId) {
+        service.require(CurrentActor.get(), id, WorkflowAccess.Level.OWNER);
+        triggers.delete(id, triggerId);
+        return ApiResponse.ok(null);
+    }
+
+    @AuditedAction(action = "workflow.trigger.token", resourceType = "WORKFLOW", riskLevel = "HIGH")
+    @PostMapping("/workflows/{id}/triggers/{triggerId}/token")
+    public ApiResponse<com.shimeta.service.WorkflowTriggerService.View> resetToken(@PathVariable String id,
+                                                                                 @PathVariable String triggerId) {
+        service.require(CurrentActor.get(), id, WorkflowAccess.Level.OWNER);
+        return ApiResponse.ok(triggers.resetToken(id, triggerId));
+    }
+
+    @AuditedAction(action = "workflow.trigger.run", resourceType = "WORKFLOW", riskLevel = "MEDIUM")
+    @PostMapping("/workflows/{id}/triggers/{triggerId}/run")
+    public ApiResponse<com.shimeta.service.WorkflowTaskService.View> runTrigger(@PathVariable String id,
+                                                                               @PathVariable String triggerId) {
+        service.require(CurrentActor.get(), id, WorkflowAccess.Level.OWNER);
+        return ApiResponse.ok(triggers.runNow(id, triggerId));
+    }
+
+    @GetMapping("/workflows/{id}/tasks")
+    public ApiResponse<PageResult<com.shimeta.service.WorkflowTaskService.View>> tasks(
+            @PathVariable String id, @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size) {
+        service.require(CurrentActor.get(), id, WorkflowAccess.Level.EDIT);
+        return ApiResponse.ok(tasks.list(id, page, size));
+    }
+
+    @AuditedAction(action = "workflow.batch", resourceType = "WORKFLOW", riskLevel = "MEDIUM")
+    @PostMapping("/workflows/{id}/batches")
+    public ApiResponse<String> batch(@PathVariable String id, @RequestBody BatchItems request) {
+        service.require(CurrentActor.get(), id, WorkflowAccess.Level.OWNER);
+        return ApiResponse.ok(tasks.batch(id, request.items(), "batch", null));
+    }
+
+    @GetMapping("/workflows/{id}/batches/{batchId}")
+    public ApiResponse<List<com.shimeta.service.WorkflowTaskService.View>> batchResults(@PathVariable String id,
+                                                                                       @PathVariable String batchId) {
+        service.require(CurrentActor.get(), id, WorkflowAccess.Level.EDIT);
+        return ApiResponse.ok(tasks.batchResults(id, batchId));
+    }
+
     // ---------- 导入导出、对比、协作 ----------
 
     public record ImportRequest(WorkflowTemplates.FlowFile file, String name, Map<String, Object> values) {
