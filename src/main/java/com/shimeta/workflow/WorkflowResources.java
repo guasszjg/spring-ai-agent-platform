@@ -28,7 +28,7 @@ public class WorkflowResources {
     private final KnowledgeBaseRepository knowledgeBases;
 
     /** 可调用的工作流和智能体 */
-    public record Option(String id, String name, boolean online) {
+    public record Option(String id, String name, boolean online, String description, String tag) {
     }
 
     private WorkflowRecordRepository workflows;
@@ -44,14 +44,15 @@ public class WorkflowResources {
     public List<Option> workflowOptions(CurrentActor actor) {
         return workflows == null ? List.of() : workflows.findAll().stream()
                 .filter(w -> actor.isSuperAdmin() || w.getOwnerId().equals(actor.getUserId()))
-                .map(w -> new Option(w.getId(), w.getName(), WorkflowRecord.ONLINE.equals(w.getReleaseState())))
+                .map(w -> new Option(w.getId(), w.getName(), WorkflowRecord.ONLINE.equals(w.getReleaseState()),
+                        w.getDescription(), null))
                 .toList();
     }
 
     public List<Option> agentOptions(CurrentActor actor) {
         return agents == null ? List.of() : agents.findAll().stream()
                 .filter(a -> authorization.canRunAgent(actor, a))
-                .map(a -> new Option(a.getId(), a.getName(), true))
+                .map(a -> new Option(a.getId(), a.getName(), true, a.getDescription(), a.getCategory()))
                 .toList();
     }
     private final ResourceAuthorizationService authorization;
