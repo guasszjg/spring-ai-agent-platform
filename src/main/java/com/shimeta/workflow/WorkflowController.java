@@ -120,7 +120,8 @@ public class WorkflowController {
             actor = service.resourceActor(actor, workflowId);
         }
         return ApiResponse.ok(Map.of("knowledgeBases", resources.knowledgeOptions(actor),
-                "models", resources.modelOptions(), "tools", runtime.toolOptions()));
+                "models", resources.modelOptions(), "tools", runtime.toolOptions(),
+                "workflows", resources.workflowOptions(actor), "agents", resources.agentOptions(actor)));
     }
 
     @GetMapping("/workflows/templates")

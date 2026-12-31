@@ -65,6 +65,14 @@ public class WorkflowExecutor {
         }
     }
 
+    /** 调用子流程或智能体的结果 */
+    public record Called(String text, boolean failed, List<String> images, List<String> videos,
+                         int promptTokens, int completionTokens) {
+        public static Called failure(String reason) {
+            return new Called(reason, true, List.of(), List.of(), 0, 0);
+        }
+    }
+
     /** 节点要用到的平台能力；抛异常表示节点失败，走错误出口 */
     public interface Services {
         FaqResult faq(String query);
@@ -103,6 +111,14 @@ public class WorkflowExecutor {
 
         /** 转人工时通知值班群 */
         default void handoff(Node node, String question) {
+        }
+
+        default Called subflow(Node node, String message, Map<String, Object> inputs) {
+            throw new IllegalStateException("这里不能调用子流程");
+        }
+
+        default Called agent(Node node, String message) {
+            throw new IllegalStateException("这里不能调用智能体");
         }
 
         default ToolResult tool(String function, Map<String, Object> arguments) {
@@ -429,6 +445,39 @@ public class WorkflowExecutor {
                     } catch (RuntimeException e) {
                         port = "error";
                         detail = function + " 失败：" + e.getMessage();
+                    }
+                }
+                case WorkflowDefinition.SUBFLOW, WorkflowDefinition.AGENT -> {
+                    boolean sub = WorkflowDefinition.SUBFLOW.equals(current.type());
+                    String text = render(current.config().get("message"), variables);
+                    String ask = text.isBlank() ? query : text;
+                    Map<String, Object> arguments = new LinkedHashMap<>();
+                    if (current.config().get("args") instanceof Map<?, ?> args) {
+                        for (Map.Entry<?, ?> arg : args.entrySet()) {
+                            String value = render(arg.getValue(), variables);
+                            if (!value.isBlank()) {
+                                arguments.put(String.valueOf(arg.getKey()), value);
+                            }
+                        }
+                    }
+                    Called r;
+                    try {
+                        r = sub ? services.subflow(current, ask, arguments) : services.agent(current, ask);
+                    } catch (RuntimeException ex) {
+                        r = Called.failure(ex.getMessage() == null ? "调用失败" : ex.getMessage());
+                    }
+                    promptTokens += r.promptTokens();
+                    completionTokens += r.completionTokens();
+                    String fallback = r.failed() ? render(current.config().get("fallback"), variables) : "";
+                    port = r.failed() && fallback.isBlank() ? "error" : "ok";
+                    detail = r.failed() ? "失败：" + brief(r.text()) : "返回 " + brief(r.text());
+                    if (!fallback.isBlank()) {
+                        variables.put(current.id() + ".text", fallback);
+                        detail += "，用默认值";
+                    } else if (!r.failed()) {
+                        variables.put(current.id() + ".text", r.text());
+                        // 回复节点引用它时，图片和视频跟着回答走
+                        faqs.put(current.id(), new FaqAnswer(r.text(), r.images(), r.videos(), null, null));
                     }
                 }
                 case WorkflowDefinition.EXTRACT -> {
@@ -845,7 +894,8 @@ public class WorkflowExecutor {
                 || WorkflowDefinition.LLM.equals(type) || WorkflowDefinition.CLASSIFY.equals(type)
                 || WorkflowDefinition.TOOL.equals(type) || WorkflowDefinition.EXTRACT.equals(type)
                 || WorkflowDefinition.ENTITY.equals(type) || WorkflowDefinition.REWRITE.equals(type)
-                || WorkflowDefinition.HTTP.equals(type) || WorkflowDefinition.LOOP.equals(type);
+                || WorkflowDefinition.HTTP.equals(type) || WorkflowDefinition.LOOP.equals(type)
+                || WorkflowDefinition.SUBFLOW.equals(type) || WorkflowDefinition.AGENT.equals(type);
     }
 
     private static String brief(String text) {

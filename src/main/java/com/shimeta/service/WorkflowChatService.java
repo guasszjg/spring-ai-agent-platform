@@ -49,6 +49,20 @@ public class WorkflowChatService {
 
     private com.shimeta.workflow.WorkflowRunService runLog;
 
+    private AgentService agents;
+    private ResourceAuthorizationService authorization;
+
+    @Autowired(required = false)
+    void setAgents(AgentService agents, ResourceAuthorizationService authorization) {
+        this.agents = agents;
+        this.authorization = authorization;
+    }
+
+    /** 子流程最多嵌套几层 */
+    static final int MAX_DEPTH = 3;
+    /** 当前线程正在跑的工作流编号，用来拦住互相调用 */
+    private static final ThreadLocal<java.util.Deque<String>> CALLS = ThreadLocal.withInitial(java.util.ArrayDeque::new);
+
     @Autowired
     void setRunLog(com.shimeta.workflow.WorkflowRunService runLog) {
         this.runLog = runLog;
@@ -146,7 +160,7 @@ public class WorkflowChatService {
             sink.onDelta(text);
         };
         try (var navigation = new com.shimeta.mcp.NavigationTurn(request.getNavigationBinding())) {
-            WorkflowExecutor.Services services = services(agent, request, sink, "v" + version.getVersionNo(), owner);
+            WorkflowExecutor.Services services = services(agent, request, sink, "v" + version.getVersionNo(), owner, false);
             WorkflowExecutor.Result result = logged(workflowId, version.getVersionNo(), request.getChannel(), request,
                     sink, () -> runTurn(definition, request.getMessage(), terminalInputs(definition, request), services,
                             push, sessionKey(agent, request, "v" + version.getVersionNo())));
@@ -305,7 +319,7 @@ public class WorkflowChatService {
         // 协作者试运行时，知识库权限按负责人算
         CurrentActor resourceActor = access == null ? actor
                 : access.resourceActor(actor, workflows.findById(workflowId).orElse(null));
-        WorkflowExecutor.Services services = services(agent, request, sink, "debug", resourceActor);
+        WorkflowExecutor.Services services = services(agent, request, sink, "debug", resourceActor, !realTools);
         if (!realTools) {
             return run.apply(simulated(services));
         }
@@ -378,6 +392,16 @@ public class WorkflowChatService {
                 real.remember(name, value, minutes);
             }
 
+            @Override
+            public WorkflowExecutor.Called subflow(com.shimeta.workflow.WorkflowDefinition.Node node, String message,
+                                                   Map<String, Object> inputs) {
+                return real.subflow(node, message, inputs);
+            }
+
+            @Override
+            public WorkflowExecutor.Called agent(com.shimeta.workflow.WorkflowDefinition.Node node, String message) {
+                return real.agent(node, message);
+            }
         };
     }
 
@@ -397,7 +421,7 @@ public class WorkflowChatService {
      * @param actor 用这个账号检查知识库权限
      */
     private WorkflowExecutor.Services services(Agent agent, ChatRequest request, AiChatService.StreamSink sink,
-                                               String scope, CurrentActor actor) {
+                                               String scope, CurrentActor actor, boolean simulate) {
         com.shimeta.workflow.WorkflowEnvService.Env env = envs == null ? com.shimeta.workflow.WorkflowEnvService.Env.EMPTY
                 : envs.env(agent.getId().substring(STANDALONE.length()));
         return new WorkflowExecutor.Services() {
@@ -468,6 +492,18 @@ public class WorkflowChatService {
             }
 
             @Override
+            public WorkflowExecutor.Called subflow(com.shimeta.workflow.WorkflowDefinition.Node node, String message,
+                                                   Map<String, Object> inputs) {
+                return callSubflow(agent.getId().substring(STANDALONE.length()), request, actor,
+                        String.valueOf(node.config().get("workflowId")), message, inputs, simulate);
+            }
+
+            @Override
+            public WorkflowExecutor.Called agent(com.shimeta.workflow.WorkflowDefinition.Node node, String message) {
+                return callAgent(request, actor, String.valueOf(node.config().get("agentId")), message, simulate);
+            }
+
+            @Override
             public Map<String, Object> session() {
                 Map<String, Object> values = sessions.read(sessionKey(agent, request, scope));
                 values.remove(PAUSE);
@@ -507,6 +543,93 @@ public class WorkflowChatService {
                 sessions.write(sessionKey(agent, request, scope), name, value, minutes);
             }
         };
+    }
+
+    /** 跑另一个工作流的线上版本。只能调同一负责人的工作流 */
+    private WorkflowExecutor.Called callSubflow(String parentId, ChatRequest parent, CurrentActor actor,
+                                                String targetId, String message, Map<String, Object> inputs,
+                                                boolean simulate) {
+        var record = workflows.findById(targetId).orElse(null);
+        if (record == null || actor == null
+                || !(actor.isSuperAdmin() || record.getOwnerId().equals(actor.getUserId()))) {
+            return WorkflowExecutor.Called.failure("子流程不存在或无权使用");
+        }
+        if (!com.shimeta.workflow.WorkflowRecord.ONLINE.equals(record.getReleaseState())) {
+            return WorkflowExecutor.Called.failure("子流程「" + record.getName() + "」没有上线");
+        }
+        java.util.Deque<String> stack = CALLS.get();
+        if (targetId.equals(parentId) || stack.contains(targetId)) {
+            return WorkflowExecutor.Called.failure("子流程不能调用自己，也不能互相调用");
+        }
+        if (stack.size() >= MAX_DEPTH) {
+            return WorkflowExecutor.Called.failure("子流程最多嵌套 " + MAX_DEPTH + " 层");
+        }
+        WorkflowVersion version = versions.findById(record.getOnlineVersionId())
+                .orElseThrow(() -> new IllegalStateException("子流程的上线版本不存在"));
+        WorkflowDefinition definition;
+        try {
+            definition = json.readValue(version.getDefinition(), WorkflowDefinition.class);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException("子流程版本数据损坏", e);
+        }
+        var user = users.findById(record.getOwnerId()).orElse(null);
+        CurrentActor owner = user == null ? actor : new CurrentActor(user.getId(), user.getUsername(),
+                com.shimeta.model.UserRole.fromRaw(user.getRole()));
+        Agent agent = new Agent();
+        agent.setId(STANDALONE + targetId);
+        agent.setName(record.getName());
+        ChatRequest request = new ChatRequest();
+        request.setMessage(message);
+        request.setInputs(inputs);
+        request.setAccount(parent.getAccount());
+        request.setChannel(parent.getChannel());
+        request.setNewConversationId(parent.getNewConversationId() == null
+                ? AgentConversationService.newConversationId() : parent.getNewConversationId());
+        request.setNavigationBinding(parent.getNavigationBinding());
+        stack.push(parentId);
+        try {
+            WorkflowExecutor.Services real = services(agent, request, null, "v" + version.getVersionNo(), owner, simulate);
+            WorkflowExecutor.Services services = simulate ? simulated(real) : real;
+            WorkflowExecutor.Result result = logged(targetId, version.getVersionNo(), "subflow", request, null,
+                    () -> executor.execute(definition, message, terminalInputs(definition, request), services, null));
+            if (result.pause() != null) {
+                return WorkflowExecutor.Called.failure("子流程里不支持「选项」节点");
+            }
+            return new WorkflowExecutor.Called(result.reply() == null ? "" : result.reply(), false, result.images(),
+                    result.videos(), result.promptTokens(), result.completionTokens());
+        } finally {
+            stack.pop();
+            if (stack.isEmpty()) {
+                CALLS.remove();
+            }
+        }
+    }
+
+    /** 按智能体当前发布的配置问一次，不写会话、不记它的调用统计 */
+    private WorkflowExecutor.Called callAgent(ChatRequest parent, CurrentActor actor, String agentId, String message,
+                                              boolean simulate) {
+        Agent target = agents == null ? null : agents.getById(agentId).orElse(null);
+        if (target == null || actor == null || !authorization.canRunAgent(actor, target)) {
+            return WorkflowExecutor.Called.failure("智能体不存在或无权使用");
+        }
+        String tools = target.getToolsConfig();
+        if (simulate && tools != null && !tools.isBlank() && !"[]".equals(tools.strip())) {
+            return new WorkflowExecutor.Called("（模拟结果，智能体带工具，没有真的调用）", false, List.of(), List.of(), 0, 0);
+        }
+        ChatRequest request = new ChatRequest();
+        request.setAgentId(agentId);
+        request.setMessage(message);
+        request.setAccount(parent.getAccount());
+        request.setChannel("workflow");
+        request.setEvaluation(true);
+        request.setTraceEnabled(false);
+        var response = chat.chat(request);
+        if (response == null || response.getReply() == null || Boolean.TRUE.equals(response.getDegraded())) {
+            return WorkflowExecutor.Called.failure("智能体没有正常回答");
+        }
+        return new WorkflowExecutor.Called(response.getReply(), false, response.getImages(), response.getVideos(),
+                response.getPromptTokens() == null ? 0 : response.getPromptTokens(),
+                response.getCompletionTokens() == null ? 0 : response.getCompletionTokens());
     }
 
     private WorkflowExecutor.ToolResult callTool(Agent agent, ChatRequest request, String function,

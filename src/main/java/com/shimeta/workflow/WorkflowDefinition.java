@@ -39,6 +39,10 @@ public record WorkflowDefinition(Integer schemaVersion, List<Node> nodes, List<E
     public static final String TRANSFORM = "TRANSFORM";
     /** 对列表逐项发请求或调工具 */
     public static final String LOOP = "LOOP";
+    /** 调用另一个已上线的工作流 */
+    public static final String SUBFLOW = "SUBFLOW";
+    /** 调用一个现有智能体 */
+    public static final String AGENT = "AGENT";
     /** 环境变量引用前缀 {{env.名字}} 和循环里的当前项 {{item.字段}}，节点 ID 不能叫这两个 */
     public static final String ENV = "env";
     /** 会话变量的引用前缀：{{session.名字}}，节点 ID 不能叫这个 */

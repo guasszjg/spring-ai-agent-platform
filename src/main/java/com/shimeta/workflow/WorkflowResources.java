@@ -26,6 +26,34 @@ public class WorkflowResources {
     }
 
     private final KnowledgeBaseRepository knowledgeBases;
+
+    /** 可调用的工作流和智能体 */
+    public record Option(String id, String name, boolean online) {
+    }
+
+    private WorkflowRecordRepository workflows;
+    private com.shimeta.repository.AgentRepository agents;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCallables(WorkflowRecordRepository workflows, com.shimeta.repository.AgentRepository agents) {
+        this.workflows = workflows;
+        this.agents = agents;
+    }
+
+    /** 子流程只能选自己名下的工作流 */
+    public List<Option> workflowOptions(CurrentActor actor) {
+        return workflows == null ? List.of() : workflows.findAll().stream()
+                .filter(w -> actor.isSuperAdmin() || w.getOwnerId().equals(actor.getUserId()))
+                .map(w -> new Option(w.getId(), w.getName(), WorkflowRecord.ONLINE.equals(w.getReleaseState())))
+                .toList();
+    }
+
+    public List<Option> agentOptions(CurrentActor actor) {
+        return agents == null ? List.of() : agents.findAll().stream()
+                .filter(a -> authorization.canRunAgent(actor, a))
+                .map(a -> new Option(a.getId(), a.getName(), true))
+                .toList();
+    }
     private final ResourceAuthorizationService authorization;
     private final LlmGatewayService gateway;
 
@@ -91,6 +119,16 @@ public class WorkflowResources {
         }
         Set<String> channels = null;
         for (WorkflowDefinition.Node n : def.nodes()) {
+            if (WorkflowDefinition.SUBFLOW.equals(n.type()) && workflows != null
+                    && n.config().get("workflowId") instanceof String target && !target.isBlank()
+                    && workflowOptions(actor).stream().noneMatch(o -> o.id().equals(target) && o.online())) {
+                issues.add(new WorkflowValidator.Issue(n.id(), "workflowId", "BAD_WORKFLOW", "选的工作流不存在、没上线或不是你的"));
+            }
+            if (WorkflowDefinition.AGENT.equals(n.type()) && agents != null
+                    && n.config().get("agentId") instanceof String target && !target.isBlank()
+                    && agentOptions(actor).stream().noneMatch(o -> o.id().equals(target))) {
+                issues.add(new WorkflowValidator.Issue(n.id(), "agentId", "BAD_AGENT", "选的智能体不存在或无权使用"));
+            }
             if (WorkflowDefinition.FAQ.equals(n.type()) || WorkflowDefinition.RETRIEVE.equals(n.type())
                     || WorkflowDefinition.ENTITY.equals(n.type())) {
                 List<String> ids = knowledgeBaseIds(n);

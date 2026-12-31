@@ -220,7 +220,8 @@ public class WorkflowValidator {
             return List.of("next", "error");
         }
         if (WorkflowDefinition.TOOL.equals(n.type()) || WorkflowDefinition.HTTP.equals(n.type())
-                || WorkflowDefinition.LOOP.equals(n.type())) {
+                || WorkflowDefinition.LOOP.equals(n.type()) || WorkflowDefinition.SUBFLOW.equals(n.type())
+                || WorkflowDefinition.AGENT.equals(n.type())) {
             return List.of("ok", "error");
         }
         if (WorkflowDefinition.EXTRACT.equals(n.type())) {
@@ -385,6 +386,16 @@ public class WorkflowValidator {
                 }
             }
             case WorkflowDefinition.HTTP -> checkHttp(n, issues);
+            case WorkflowDefinition.SUBFLOW -> {
+                if (!(n.config().get("workflowId") instanceof String id) || id.isBlank()) {
+                    issues.add(new Issue(n.id(), "workflowId", "NO_WORKFLOW", "请选择要调用的工作流"));
+                }
+            }
+            case WorkflowDefinition.AGENT -> {
+                if (!(n.config().get("agentId") instanceof String id) || id.isBlank()) {
+                    issues.add(new Issue(n.id(), "agentId", "NO_AGENT", "请选择要调用的智能体"));
+                }
+            }
             case WorkflowDefinition.LOOP -> {
                 if (!(n.config().get("list") instanceof Map<?, ?> ref) || !(ref.get("from") instanceof String)
                         || !(ref.get("field") instanceof String)) {
@@ -484,7 +495,8 @@ public class WorkflowValidator {
             case WorkflowDefinition.LLM, WorkflowDefinition.TEMPLATE, WorkflowDefinition.REWRITE -> new String[]{"text", "next"};
             case WorkflowDefinition.ENTITY -> new String[]{"answer", "hit"};
             case WorkflowDefinition.OPTIONS -> new String[]{"choice", "*"};
-            case WorkflowDefinition.TOOL, WorkflowDefinition.HTTP, WorkflowDefinition.LOOP -> new String[]{"text", "ok"};
+            case WorkflowDefinition.TOOL, WorkflowDefinition.HTTP, WorkflowDefinition.LOOP, WorkflowDefinition.SUBFLOW,
+                    WorkflowDefinition.AGENT -> new String[]{"text", "ok"};
             case WorkflowDefinition.TRANSFORM -> new String[]{"data", "next"};
             case WorkflowDefinition.EXTRACT -> new String[]{"data", "found"};
             default -> null;
@@ -515,7 +527,7 @@ public class WorkflowValidator {
             checkReference(n, "list", String.valueOf(ref.get("from")), String.valueOf(ref.get("field")),
                     available, nodes, issues);
         }
-        for (String key : List.of("text", "prompt", "value", "images", "url", "body", "fallback")) {
+        for (String key : List.of("text", "prompt", "value", "images", "url", "body", "fallback", "message")) {
             if (n.config().get(key) instanceof String s && !(WorkflowDefinition.REPLY.equals(n.type()) && from(n) != null)) {
                 templates.add(new String[]{key, s});
             }
@@ -540,7 +552,7 @@ public class WorkflowValidator {
             Node source = nodes.get(from(n));
             String[] out = source == null ? null : output(source.type());
             if (out == null || WorkflowDefinition.RETRIEVE.equals(source.type()) || !available.contains(source.id() + ":" + out[1])) {
-                issues.add(new Issue(n.id(), "from", "BAD_REFERENCE", "只能回复上游一定生成过的答案（FAQ 命中、实体查询、大模型、模板、工具）"));
+                issues.add(new Issue(n.id(), "from", "BAD_REFERENCE", "只能回复上游一定生成过的答案（FAQ 命中、实体查询、大模型、模板、工具、子流程、智能体）"));
             }
         }
         if (WorkflowDefinition.LLM.equals(n.type()) && n.config().get("evidence") instanceof String id && !id.isBlank()) {
