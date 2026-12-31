@@ -37,7 +37,8 @@ class WorkflowTemplatesTest {
 
         List<WorkflowTemplates.View> views = templates.list(alice);
         assertThat(views).extracting(WorkflowTemplates.View::id)
-                .containsExactly("member", "triage", "navigation", "activity", "parking", "booking", "blank");
+                .containsExactly("member", "triage", "navigation", "activity", "parking", "booking", "followup", "shops",
+                        "repair", "order", "logistics", "feedback", "experts", "hub", "daily", "blank");
         for (WorkflowTemplates.View view : views) {
             Map<String, Object> values = new LinkedHashMap<>();
             view.slots().forEach(s -> values.put(s.key(), "knowledge".equals(s.kind()) ? List.of("kb1") : "t_" + s.key().hashCode()));
@@ -54,6 +55,14 @@ class WorkflowTemplatesTest {
                 assertThat(issues).as(view.id()).isEmpty();
             }
         }
+        var byId = new java.util.HashMap<String, WorkflowTemplates.View>();
+        views.forEach(v -> byId.put(v.id(), v));
+        assertThat(byId.get("repair").envs()).containsExactly("TICKET_API");
+        assertThat(byId.get("logistics").envs()).containsExactly("ORDER_API", "LOGISTICS_API");
+        assertThat(byId.get("experts").slots()).extracting(WorkflowTemplates.Slot::kind)
+                .containsExactlyInAnyOrder("agent", "agent", "knowledge");
+        assertThat(byId.get("hub").slots()).extracting(WorkflowTemplates.Slot::kind).containsOnly("workflow");
+        assertThat(views).allSatisfy(v -> assertThat(v.id().equals("blank") || !v.guide().isEmpty()).as(v.id()).isTrue());
         assertThat(views.get(2).slots()).extracting(WorkflowTemplates.Slot::label)
                 .containsExactlyInAnyOrder("导航工具：选候选", "导航工具：找目的地", "知识库");
     }

@@ -22,19 +22,32 @@ import java.util.UUID;
 @Transactional
 public class WorkflowTemplates {
 
-    public static final Set<String> CATEGORIES = Set.of("客服问答", "导购问路", "会员营销", "信息收集", "通用");
+    public static final Set<String> CATEGORIES = Set.of("客服问答", "导购问路", "会员营销", "信息收集", "售后服务",
+            "自动任务", "智能体协作", "通用");
     static final String KNOWLEDGE = "knowledge";
     static final String TOOL = "tool";
+    static final String AGENT = "agent";
+    static final String WORKFLOW = "workflow";
+    private static final java.util.regex.Pattern ENV_REF =
+            java.util.regex.Pattern.compile("\\{\\{\\s*env\\.([A-Za-z0-9_]{1,40})\\s*}}");
 
     /** 用模板时要填的空位 */
     public record Slot(String key, String kind, String label, List<String> params) {
     }
 
+    /**
+     * @param envs  流程里用到的环境变量，建好后要在编辑器「环境变量」里填
+     * @param guide 上线前要做的事，一行一条
+     */
     public record View(String id, String name, String description, String category, String icon, boolean builtin,
-                       WorkflowDefinition definition, List<Slot> slots) {
+                       WorkflowDefinition definition, List<Slot> slots, List<String> envs, List<String> guide) {
     }
 
-    private record Builtin(String id, String name, String description, String category, String icon, String definition) {
+    record Builtin(String id, String name, String description, String category, String icon, String definition,
+                           List<String> guide) {
+        Builtin(String id, String name, String description, String category, String icon, String definition) {
+            this(id, name, description, category, icon, definition, List.of());
+        }
     }
 
     private final WorkflowTemplateRepository repository;
@@ -50,9 +63,9 @@ public class WorkflowTemplates {
     public List<View> list(CurrentActor actor) {
         WorkflowService.requireEditor(actor);
         List<View> views = new ArrayList<>(builtins().stream().map(b -> view(b.id(), b.name(), b.description(),
-                b.category(), b.icon(), true, parse(b.definition()))).toList());
+                b.category(), b.icon(), true, parse(b.definition()), b.guide())).toList());
         repository.findByOwnerIdOrderByCreatedAtDesc(actor.getUserId()).forEach(t -> views.add(view(t.getId(),
-                t.getName(), t.getDescription(), t.getCategory(), t.getIcon(), false, parse(t.getDefinition()))));
+                t.getName(), t.getDescription(), t.getCategory(), t.getIcon(), false, parse(t.getDefinition()), List.of())));
         return views;
     }
 
@@ -84,7 +97,8 @@ public class WorkflowTemplates {
                 return n;
             }
             Map<String, Object> config = new LinkedHashMap<>(n.config());
-            config.put(key.startsWith(KNOWLEDGE) ? "knowledgeBaseIds" : "tool", value);
+            config.put(key.startsWith(KNOWLEDGE) ? "knowledgeBaseIds" : key.startsWith(AGENT) ? "agentId"
+                    : key.startsWith(WORKFLOW) ? "workflowId" : "tool", value);
             return new WorkflowDefinition.Node(n.id(), n.type(), config);
         }).toList();
         return new WorkflowDefinition(1, nodes, def.edges(), def.layout());
@@ -106,7 +120,7 @@ public class WorkflowTemplates {
     public View preview(CurrentActor actor, FlowFile file) {
         WorkflowService.requireEditor(actor);
         WorkflowDefinition def = imported(file);
-        return view("", file.name(), file.description(), "通用", file.icon(), false, def);
+        return view("", file.name(), file.description(), "通用", file.icon(), false, def, List.of());
     }
 
     public WorkflowService.Detail importFile(CurrentActor actor, FlowFile file, String name,
@@ -146,7 +160,7 @@ public class WorkflowTemplates {
                 : description.strip().substring(0, Math.min(500, description.strip().length()));
         WorkflowTemplate saved = repository.save(new WorkflowTemplate(UUID.randomUUID().toString(), actor.getUserId(),
                 title, text, kind, source.icon(), write(blank)));
-        return view(saved.getId(), saved.getName(), saved.getDescription(), kind, saved.getIcon(), false, blank);
+        return view(saved.getId(), saved.getName(), saved.getDescription(), kind, saved.getIcon(), false, blank, List.of());
     }
 
     public void delete(CurrentActor actor, String templateId) {
@@ -182,10 +196,27 @@ public class WorkflowTemplates {
                     config.put("toolLabel", "工具：" + tool.substring(tool.lastIndexOf("__") < 0 ? 0 : tool.lastIndexOf("__") + 2));
                 }
                 config.put("tool", "");
+            } else if (WorkflowDefinition.AGENT.equals(n.type())) {
+                // 智能体和子流程是自己账号下的，换个账号用不了
+                config.putIfAbsent("agentLabel", "智能体：" + n.id());
+                config.put("agentId", "");
+            } else if (WorkflowDefinition.SUBFLOW.equals(n.type())) {
+                config.putIfAbsent("workflowLabel", "工作流：" + n.id());
+                config.put("workflowId", "");
             }
             return new WorkflowDefinition.Node(n.id(), n.type(), config);
         }).toList();
         return new WorkflowDefinition(1, nodes, def.edges(), def.layout());
+    }
+
+    /** 流程里引用的环境变量名，按出现顺序 */
+    static List<String> envs(WorkflowDefinition def) {
+        java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<>();
+        java.util.regex.Matcher m = ENV_REF.matcher(String.valueOf(def.nodes()));
+        while (m.find()) {
+            names.add(m.group(1));
+        }
+        return List.copyOf(names);
     }
 
     /** 这个节点要不要填空位：知识库节点和没选工具的工具节点 */
@@ -197,6 +228,13 @@ public class WorkflowTemplates {
         if (WorkflowDefinition.TOOL.equals(n.type())) {
             return TOOL + ":" + label(n, "toolLabel", "工具：" + n.id());
         }
+        if (WorkflowDefinition.AGENT.equals(n.type()) && !(n.config().get("agentId") instanceof String a && !a.isBlank())) {
+            return AGENT + ":" + label(n, "agentLabel", "智能体：" + n.id());
+        }
+        if (WorkflowDefinition.SUBFLOW.equals(n.type())
+                && !(n.config().get("workflowId") instanceof String w && !w.isBlank())) {
+            return WORKFLOW + ":" + label(n, "workflowLabel", "工作流：" + n.id());
+        }
         return null;
     }
 
@@ -205,18 +243,19 @@ public class WorkflowTemplates {
     }
 
     private static View view(String id, String name, String description, String category, String icon,
-                             boolean builtin, WorkflowDefinition def) {
+                             boolean builtin, WorkflowDefinition def, List<String> guide) {
         Map<String, Slot> slots = new LinkedHashMap<>();
         for (WorkflowDefinition.Node n : def.nodes()) {
             String key = slotKey(n);
             if (key != null) {
                 List<String> params = n.config().get("args") instanceof Map<?, ?> args
                         ? args.keySet().stream().map(String::valueOf).toList() : List.of();
-                slots.putIfAbsent(key, new Slot(key, key.startsWith(KNOWLEDGE) ? KNOWLEDGE : TOOL,
+                slots.putIfAbsent(key, new Slot(key, key.substring(0, key.indexOf(':')),
                         key.substring(key.indexOf(':') + 1), params));
             }
         }
-        return new View(id, name, description, category, icon, builtin, def, List.copyOf(slots.values()));
+        return new View(id, name, description, category, icon, builtin, def, List.copyOf(slots.values()), envs(def),
+                guide == null ? List.of() : guide);
     }
 
     private WorkflowDefinition parse(String text) {
@@ -236,16 +275,24 @@ public class WorkflowTemplates {
     }
 
     private List<Builtin> builtins() {
+        List<String> kbGuide = List.of("知识库里准备好常见问题（FAQ）和资料文档", "试运行问几句常见问题，确认回答对了再上线");
         return List.of(
                 new Builtin("member", "会员问答", "先查 FAQ 直接回标准答案，没有再查知识库让模型回答", "客服问答", "chat",
-                        write(workflows.member())),
-                new Builtin("triage", "智能客服分流", "按意图分流：投诉转人工提示，咨询走 FAQ 和知识库", "客服问答", "headset", TRIAGE),
+                        write(workflows.member()), kbGuide),
+                new Builtin("triage", "智能客服分流", "按意图分流：投诉转人工提示，咨询走 FAQ 和知识库", "客服问答", "headset", TRIAGE,
+                        kbGuide),
                 new Builtin("navigation", "商场问路与咨询", "问路调导航工具，多个结果能接着说「第二个」；咨询走知识库", "导购问路", "route",
-                        write(workflows.navigation())),
-                new Builtin("activity", "活动咨询", "回答会员活动和优惠问题，查不到不编", "会员营销", "gift", ACTIVITY),
-                new Builtin("parking", "停车缴费查询", "从话里认出车牌号，调接口查停车费用", "信息收集", "car", PARKING),
-                new Builtin("booking", "预约登记", "分几轮问手机号和日期，问齐了再提交", "信息收集", "ticket", BOOKING),
+                        write(workflows.navigation()), List.of("先在「工具」里接好导航服务", "终端凭证绑定设备号，起点才准")),
+                new Builtin("activity", "活动咨询", "回答会员活动和优惠问题，查不到不编", "会员营销", "gift", ACTIVITY, kbGuide),
+                new Builtin("parking", "停车缴费查询", "从话里认出车牌号，调接口查停车费用", "信息收集", "car", PARKING,
+                        List.of("先在「工具」里接好停车查询服务，参数 query 收车牌号")),
+                new Builtin("booking", "预约登记", "分几轮问手机号和日期，问齐了再提交", "信息收集", "ticket", BOOKING,
+                        List.of("先在「工具」里接好预约提交服务，参数 query 收手机号和日期")),
+                ProWorkflowTemplates.FOLLOWUP, ProWorkflowTemplates.SHOPS, ProWorkflowTemplates.REPAIR,
+                ProWorkflowTemplates.ORDER, ProWorkflowTemplates.LOGISTICS, ProWorkflowTemplates.FEEDBACK,
+                ProWorkflowTemplates.EXPERTS, ProWorkflowTemplates.HUB, ProWorkflowTemplates.DAILY,
                 new Builtin("blank", "空白流程", "只有开始和结束，自己搭", "通用", "flow", write(WorkflowService.blank())));
+
     }
 
     private static final String TRIAGE = """
