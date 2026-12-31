@@ -152,6 +152,13 @@ public class AgentToolRegistry {
         }
     }
 
+    private final ThreadLocal<com.shimeta.mcp.McpToolInvoker> currentWorkflowInvoker = new ThreadLocal<>();
+
+    /** 本次对话里「工作流」工具由它执行 */
+    public void setWorkflowInvoker(com.shimeta.mcp.McpToolInvoker invoker) {
+        currentWorkflowInvoker.set(invoker);
+    }
+
     private final ThreadLocal<com.shimeta.skill.SkillSession> currentSkills = new ThreadLocal<>();
     private final ThreadLocal<com.shimeta.service.KnowledgeSearchSession> currentKnowledge = new ThreadLocal<>();
 
@@ -198,6 +205,7 @@ public class AgentToolRegistry {
         currentDisabledPlatformTools.remove();
         currentHttpTools.remove();
         currentMcpTools.remove();
+        currentWorkflowInvoker.remove();
         currentSkills.remove();
         currentKnowledge.remove();
         ToolParamTurn.clear();
@@ -474,6 +482,10 @@ public class AgentToolRegistry {
             }
             com.shimeta.mcp.McpToolSpec mcpTool = findMcpTool(toolName);
             if (mcpTool != null) {
+                com.shimeta.mcp.McpToolInvoker flow = currentWorkflowInvoker.get();
+                if (flow != null && "workflow".equals(mcpTool.serverId())) {
+                    return flow.call(mcpTool, argumentsJson);
+                }
                 return mcpInvoker != null ? mcpInvoker.call(mcpTool, argumentsJson)
                         : com.shimeta.mcp.McpToolInvoker.FAILURE_PREFIX + "MCP 功能不可用";
             }

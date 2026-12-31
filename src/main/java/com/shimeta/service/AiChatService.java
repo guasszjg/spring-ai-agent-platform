@@ -111,6 +111,13 @@ public class AiChatService {
         this.mcpServerService = mcpServerService;
     }
 
+    private WorkflowToolService workflowTools;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setWorkflowTools(@org.springframework.context.annotation.Lazy WorkflowToolService workflowTools) {
+        this.workflowTools = workflowTools;
+    }
+
     private com.shimeta.skill.SkillService skillService;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -407,9 +414,15 @@ public class AiChatService {
             toolRegistry.setHttpTools(platformToolService.httpRuntimeSpecs());
         }
         // 智能体勾选了 MCP 工具（函数名以 mcp_ 开头）才去查，其它对话不多这一次查询
-        if (mcpServerService != null && request.getEnabledTools() != null
-                && request.getEnabledTools().stream().anyMatch(AiChatService::isMcpToolName)) {
-            toolRegistry.setMcpTools(mcpServerService.runtimeSpecs());
+        if (request.getEnabledTools() != null && request.getEnabledTools().stream().anyMatch(AiChatService::isMcpToolName)) {
+            List<com.shimeta.mcp.McpToolSpec> specs = new java.util.ArrayList<>(
+                    mcpServerService == null ? List.of() : mcpServerService.runtimeSpecs());
+            // 工作流里调用的智能体不再带工作流工具，避免互相调用绕成圈
+            if (workflowTools != null && !"workflow".equals(request.getChannel())) {
+                specs.addAll(workflowTools.specs(agent.getOwnerId()));
+                toolRegistry.setWorkflowInvoker(workflowTools::call);
+            }
+            toolRegistry.setMcpTools(specs);
         }
         applyToolParamBindings(request, agent, effectivePromptVariables);
         List<java.util.Map<String, Object>> tools = toolRegistry.getToolDefinitions(request.getEnabledTools());

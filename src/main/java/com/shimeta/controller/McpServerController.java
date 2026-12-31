@@ -35,17 +35,29 @@ public class McpServerController {
 
     private final McpServerService service;
 
+    private com.shimeta.service.WorkflowToolService workflowTools;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setWorkflowTools(com.shimeta.service.WorkflowToolService workflowTools) {
+        this.workflowTools = workflowTools;
+    }
+
     public McpServerController(McpServerService service) {
         this.service = service;
     }
 
     /** 智能体可选的 MCP 工具（已审核启用），不含服务地址和密钥 */
     @GetMapping("/available-tools")
-    public ResponseEntity<ApiResponse<List<McpToolView>>> availableTools() {
+    public ResponseEntity<ApiResponse<List<Object>>> availableTools() {
         if (CurrentActor.get() == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(ApiResponse.error("请先登录"));
         }
-        return ResponseEntity.ok(ApiResponse.ok(service.availableTools()));
+        List<Object> tools = new java.util.ArrayList<>(service.availableTools());
+        // 自己名下已上线的工作流也能勾给智能体
+        if (workflowTools != null) {
+            tools.addAll(workflowTools.views(CurrentActor.get()));
+        }
+        return ResponseEntity.ok(ApiResponse.ok(tools));
     }
 
     @GetMapping
