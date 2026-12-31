@@ -210,8 +210,12 @@ public class WorkflowChatService {
         if (sessions.read(key).get(PAUSE) instanceof Map<?, ?> state) {
             sessions.write(key, PAUSE, null, 1);
             var node = definition.nodes().stream()
-                    .filter(n -> n.id().equals(state.get("node")) && WorkflowDefinition.OPTIONS.equals(n.type()))
+                    .filter(n -> n.id().equals(state.get("node")) && (WorkflowDefinition.OPTIONS.equals(n.type())
+                            || WorkflowDefinition.FORM.equals(n.type())))
                     .findFirst().orElse(null);
+            if (node != null && WorkflowDefinition.FORM.equals(node.type())) {
+                return formTurn(definition, node, state, message, inputs, services, push, key);
+            }
             String port = node == null ? null : WorkflowExecutor.chosenPort(node, message);
             if (port != null) {
                 Map<String, Object> saved = new java.util.HashMap<>();
@@ -226,10 +230,41 @@ public class WorkflowChatService {
         if (result == null) {
             result = executor.execute(definition, message, inputs, services, push);
         }
+        remember(key, result);
+        return result;
+    }
+
+    private void remember(String key, WorkflowExecutor.Result result) {
         if (result.pause() != null) {
             sessions.write(key, PAUSE, Map.of("node", result.pause().nodeId(), "message", result.pause().message(),
                     "variables", compact(result.pause().variables())), 10);
         }
+    }
+
+    /** 表单的一次回复：填齐或取消就往下走，没填齐就追问，答非所问当新问题 */
+    private WorkflowExecutor.Result formTurn(WorkflowDefinition definition, WorkflowDefinition.Node node,
+                                             Map<?, ?> state, String message, Map<String, Object> inputs,
+                                             WorkflowExecutor.Services services,
+                                             java.util.function.Consumer<String> push, String key) {
+        Map<String, Object> saved = new java.util.HashMap<>();
+        if (state.get("variables") instanceof Map<?, ?> v) {
+            v.forEach((k, value) -> saved.put(String.valueOf(k), value));
+        }
+        String asked = String.valueOf(state.get("message"));
+        WorkflowExecutor.FormTurn turn = WorkflowExecutor.fill(node, saved, message);
+        WorkflowExecutor.Result result;
+        if (turn == null) {
+            result = executor.execute(definition, message, inputs, services, push);
+        } else if (turn.port() == null) {
+            var pause = new WorkflowExecutor.Pause(node.id(), asked, turn.variables());
+            result = new WorkflowExecutor.Result(turn.reply(), List.of(new WorkflowExecutor.Step(node.id(),
+                    node.type(), null, "还没填齐", 0)), List.of(), List.of(), 0, 0, null, null, List.of(), pause,
+                    List.of(), turn.fields());
+        } else {
+            result = executor.resume(definition, asked, inputs, services, push,
+                    new WorkflowExecutor.Resume(node.id(), turn.port(), turn.variables()));
+        }
+        remember(key, result);
         return result;
     }
 
@@ -593,7 +628,7 @@ public class WorkflowChatService {
             WorkflowExecutor.Result result = logged(targetId, version.getVersionNo(), "subflow", request, null,
                     () -> executor.execute(definition, message, terminalInputs(definition, request), services, null));
             if (result.pause() != null) {
-                return WorkflowExecutor.Called.failure("子流程里不支持「选项」节点");
+                return WorkflowExecutor.Called.failure("子流程里不支持「选项」「表单」节点");
             }
             return new WorkflowExecutor.Called(result.reply() == null ? "" : result.reply(), false, result.images(),
                     result.videos(), result.promptTokens(), result.completionTokens());

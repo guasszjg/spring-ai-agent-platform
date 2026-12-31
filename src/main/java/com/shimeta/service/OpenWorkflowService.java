@@ -196,6 +196,9 @@ public class OpenWorkflowService {
             if (!output.isBlocked() && !run.result().options().isEmpty()) {
                 data.put("options", run.result().options());
             }
+            if (!output.isBlocked() && !run.result().fields().isEmpty()) {
+                data.put("fields", run.result().fields());
+            }
             data.put("answer_source", "workflow");
             data.put("workflow_version", run.version());
             data.put("tokens_used", run.result().promptTokens() + run.result().completionTokens());
@@ -289,6 +292,9 @@ public class OpenWorkflowService {
                 end.putAll(media(run, baseUrl, writer.blocked));
                 if (!writer.blocked && !run.result().options().isEmpty()) {
                     end.put("options", run.result().options());
+                }
+                if (!writer.blocked && !run.result().fields().isEmpty()) {
+                    end.put("fields", run.result().fields());
                 }
                 Map<String, Object> metadata = new LinkedHashMap<>();
                 metadata.put("tokens_used", run.result().promptTokens() + run.result().completionTokens());

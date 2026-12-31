@@ -43,6 +43,8 @@ public record WorkflowDefinition(Integer schemaVersion, List<Node> nodes, List<E
     public static final String SUBFLOW = "SUBFLOW";
     /** 调用一个现有智能体 */
     public static final String AGENT = "AGENT";
+    /** 一次问几个字段，填齐了往下走 */
+    public static final String FORM = "FORM";
     /** 环境变量引用前缀 {{env.名字}} 和循环里的当前项 {{item.字段}}，节点 ID 不能叫这两个 */
     public static final String ENV = "env";
     /** 会话变量的引用前缀：{{session.名字}}，节点 ID 不能叫这个 */

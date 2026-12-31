@@ -137,7 +137,15 @@ public class WorkflowExecutor {
 
     public record Result(String reply, List<Step> path, List<String> images, List<String> videos,
                          int promptTokens, int completionTokens, String model, String faqId,
-                         List<String> options, Pause pause, List<com.shimeta.model.ChatAttachment> figures) {
+                         List<String> options, Pause pause, List<com.shimeta.model.ChatAttachment> figures,
+                         List<Map<String, Object>> fields) {
+        public Result(String reply, List<Step> path, List<String> images, List<String> videos,
+                      int promptTokens, int completionTokens, String model, String faqId,
+                      List<String> options, Pause pause, List<com.shimeta.model.ChatAttachment> figures) {
+            this(reply, path, images, videos, promptTokens, completionTokens, model, faqId, options, pause, figures,
+                    List.of());
+        }
+
         public Result(String reply, List<Step> path, List<String> images, List<String> videos,
                       int promptTokens, int completionTokens, String model, String faqId,
                       List<String> options, Pause pause) {
@@ -269,9 +277,17 @@ public class WorkflowExecutor {
         String query = message;
         if (resume != null) {
             variables.putAll(resume.variables());
-            variables.put(resume.nodeId() + ".choice", portLabel(nodes.get(resume.nodeId()), resume.port()));
-            path.add(new Step(resume.nodeId(), WorkflowDefinition.OPTIONS, resume.port(),
-                    "选了「" + variables.get(resume.nodeId() + ".choice") + "」", 0));
+            Node paused = nodes.get(resume.nodeId());
+            if (WorkflowDefinition.FORM.equals(paused.type())) {
+                Map<String, Object> data = formData(paused, variables);
+                objects.put(paused.id() + ".data", data);
+                path.add(new Step(paused.id(), paused.type(), resume.port(),
+                        "done".equals(resume.port()) ? "填好了 " + data.size() + " 项" : "取消了", 0));
+            } else {
+                variables.put(resume.nodeId() + ".choice", portLabel(paused, resume.port()));
+                path.add(new Step(resume.nodeId(), WorkflowDefinition.OPTIONS, resume.port(),
+                        "选了「" + variables.get(resume.nodeId() + ".choice") + "」", 0));
+            }
             current = nodes.get(out.get(resume.nodeId()).get(resume.port()));
         }
         String reply = null;
@@ -650,6 +666,16 @@ public class WorkflowExecutor {
                     return new Result(text.toString(), path, images, videos, promptTokens, completionTokens, model,
                             faqId, labels, only != null ? null : new Pause(current.id(), query, variables));
                 }
+                case WorkflowDefinition.FORM -> {
+                    List<Map<?, ?>> fields = WorkflowValidator.items(current, "fields");
+                    String intro = render(current.config().get("text"), variables);
+                    path.add(new Step(current.id(), current.type(), null, "等用户填写", 0));
+                    Result asked = result(formPrompt(intro, fields), path, images, videos, promptTokens,
+                            completionTokens, model, faqId, figures);
+                    return new Result(asked.reply(), path, images, videos, promptTokens, completionTokens, model,
+                            faqId, List.of(), only != null ? null : new Pause(current.id(), query, variables),
+                            asked.figures(), formFields(fields));
+                }
                 case WorkflowDefinition.HANDOFF -> {
                     reply = render(current.config().get("text"), variables);
                     if (services != null) {
@@ -834,6 +860,74 @@ public class WorkflowExecutor {
             return s.length() >= 2 && (label.contains(s) || s.contains(label) && s.length() <= label.length() + 4);
         }).toList();
         return close.size() == 1 ? String.valueOf(close.get(0).get("port")) : null;
+    }
+
+    /** 用户对表单的一次回复：port 为空表示还没填齐，reply 是追问 */
+    public record FormTurn(String port, String reply, Map<String, Object> variables,
+                           List<Map<String, Object>> fields) {
+    }
+
+    /** 返回 null 表示这句话和表单无关，按新问题处理 */
+    public static FormTurn fill(Node node, Map<String, Object> saved, String message) {
+        Map<String, Object> variables = new HashMap<>(saved);
+        if (FormParser.cancelled(message)) {
+            return new FormTurn("cancel", null, variables, List.of());
+        }
+        List<Map<?, ?>> fields = WorkflowValidator.items(node, "fields");
+        String prefix = node.id() + ".data.";
+        List<Map<?, ?>> missing = fields.stream().filter(f -> !variables.containsKey(prefix + f.get("name"))).toList();
+        FormParser.Parsed parsed = FormParser.parse(fields, missing, message);
+        if (parsed.values().isEmpty() && parsed.invalid().isEmpty()) {
+            return null;
+        }
+        parsed.values().forEach((name, value) -> variables.put(prefix + name, value));
+        List<Map<?, ?>> left = fields.stream().filter(f -> !variables.containsKey(prefix + f.get("name"))).toList();
+        if (left.isEmpty()) {
+            return new FormTurn("done", null, variables, List.of());
+        }
+        StringBuilder reply = new StringBuilder();
+        if (!parsed.invalid().isEmpty()) {
+            reply.append("「").append(String.join("」「", parsed.invalid())).append("」格式不对。\n");
+        }
+        reply.append("还差：").append(String.join("、", left.stream().map(WorkflowExecutor::fieldHint).toList()))
+                .append("。回复「取消」退出。");
+        return new FormTurn(null, reply.toString(), variables, formFields(left));
+    }
+
+    private static Map<String, Object> formData(Node node, Map<String, Object> variables) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        for (Map<?, ?> f : WorkflowValidator.items(node, "fields")) {
+            Object value = variables.get(node.id() + ".data." + f.get("name"));
+            if (value != null) {
+                data.put(String.valueOf(f.get("name")), value);
+            }
+        }
+        return data;
+    }
+
+    private static String fieldHint(Map<?, ?> field) {
+        List<String> choices = "choice".equals(field.get("kind")) ? FormParser.choices(field) : List.of();
+        return field.get("label") + (choices.isEmpty() ? "" : "（" + String.join(" / ", choices) + "）");
+    }
+
+    private static String formPrompt(String intro, List<Map<?, ?>> fields) {
+        String example = String.join("，", fields.stream().map(f -> f.get("label") + "：…").toList());
+        return intro + "\n\n请告诉我：" + String.join("、", fields.stream().map(WorkflowExecutor::fieldHint).toList())
+                + "。\n可以这样回：" + example + "\n回复「取消」退出。";
+    }
+
+    /** 给能画表单的页面用 */
+    private static List<Map<String, Object>> formFields(List<Map<?, ?>> fields) {
+        return fields.stream().map(f -> {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("name", f.get("name"));
+            m.put("label", f.get("label"));
+            m.put("kind", f.get("kind") == null ? "text" : f.get("kind"));
+            if ("choice".equals(f.get("kind"))) {
+                m.put("choices", FormParser.choices(f));
+            }
+            return m;
+        }).toList();
     }
 
     static String extractPrompt(Map<?, ?> field) {

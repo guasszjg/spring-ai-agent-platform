@@ -238,6 +238,9 @@ public class WorkflowValidator {
             ports.add("error");
             return ports;
         }
+        if (WorkflowDefinition.FORM.equals(n.type())) {
+            return List.of("done", "cancel");
+        }
         if (WorkflowDefinition.OPTIONS.equals(n.type())) {
             return items(n, "options").stream().map(o -> String.valueOf(o.get("port"))).distinct().toList();
         }
@@ -448,6 +451,25 @@ public class WorkflowValidator {
                     }
                 }
             }
+            case WorkflowDefinition.FORM -> {
+                checkText(n, "text", "给用户的话", issues);
+                List<Map<?, ?>> fields = items(n, "fields");
+                if (fields.isEmpty() || fields.size() > 8) {
+                    issues.add(new Issue(n.id(), "fields", "NO_FIELD", "表单要有 1 到 8 个字段"));
+                }
+                Set<String> names = new HashSet<>();
+                for (Map<?, ?> f : fields) {
+                    if (!(f.get("name") instanceof String name) || !ID.matcher(name).matches() || !names.add(name)) {
+                        issues.add(new Issue(n.id(), "fields", "BAD_FIELD", "字段代号要是不重复的英文或数字"));
+                    } else if (!(f.get("label") instanceof String label) || label.isBlank() || label.length() > 20) {
+                        issues.add(new Issue(n.id(), "fields", "BAD_FIELD", "每个字段要写名称（20 字以内）"));
+                    } else if (f.get("kind") != null && !FormParser.KINDS.contains(String.valueOf(f.get("kind")))) {
+                        issues.add(new Issue(n.id(), "fields", "BAD_FIELD", "不支持的字段类型"));
+                    } else if ("choice".equals(f.get("kind")) && FormParser.choices(f).size() < 2) {
+                        issues.add(new Issue(n.id(), "fields", "BAD_FIELD", "「" + label + "」至少写两个可选项"));
+                    }
+                }
+            }
             case WorkflowDefinition.HANDOFF -> {
                 checkText(n, "text", "给用户的话", issues);
                 if (n.config().get("webhook") instanceof String url && !url.isBlank() && !HandoffNotifier.allowed(url)) {
@@ -499,6 +521,7 @@ public class WorkflowValidator {
                     WorkflowDefinition.AGENT -> new String[]{"text", "ok"};
             case WorkflowDefinition.TRANSFORM -> new String[]{"data", "next"};
             case WorkflowDefinition.EXTRACT -> new String[]{"data", "found"};
+            case WorkflowDefinition.FORM -> new String[]{"data", "done"};
             default -> null;
         };
     }
@@ -582,7 +605,8 @@ public class WorkflowValidator {
         }
         String[] out = source == null ? null : output(source.type());
         boolean structured = source != null && Set.of(WorkflowDefinition.TOOL, WorkflowDefinition.EXTRACT,
-                WorkflowDefinition.HTTP, WorkflowDefinition.LOOP, WorkflowDefinition.TRANSFORM).contains(source.type())
+                WorkflowDefinition.HTTP, WorkflowDefinition.LOOP, WorkflowDefinition.TRANSFORM,
+                WorkflowDefinition.FORM).contains(source.type())
                 && field.startsWith("data.");
         if (out == null || !(out[0].equals(field) || structured) || !available.contains(from + ":" + out[1])) {
             issues.add(new Issue(n.id(), key, "BAD_REFERENCE", "引用的变量在这条路上不一定有：" + from + "." + field));
