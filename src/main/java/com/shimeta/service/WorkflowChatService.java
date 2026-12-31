@@ -30,7 +30,9 @@ public class WorkflowChatService {
     /** 工作流不借智能体运行时用的占位智能体编号前缀 */
     static final String STANDALONE = "wf:";
 
-    public record ToolOption(String name, String label, List<String> params) {
+    /** kind：platform / mcp；source：MCP 服务名 */
+    public record ToolOption(String name, String label, List<String> params, String kind, String source,
+                             String description) {
     }
 
     private final WorkflowVersionRepository versions;

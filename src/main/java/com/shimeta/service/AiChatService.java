@@ -899,17 +899,29 @@ public class AiChatService {
     /** 工具节点可选的工具和它们的参数名 */
     List<WorkflowChatService.ToolOption> workflowToolOptions() {
         java.util.Map<String, String> labels = new java.util.LinkedHashMap<>();
+        java.util.Map<String, String> about = new java.util.HashMap<>();
+        java.util.Map<String, String> servers = new java.util.HashMap<>();
         if (platformToolService != null) {
             toolRegistry.setPlatformConfigs(platformToolService.runtimeConfigs());
             toolRegistry.setDisabledPlatformTools(platformToolService.disabledToolCodes());
             toolRegistry.setHttpTools(platformToolService.httpRuntimeSpecs());
-            platformToolService.list().forEach(t -> labels.put(t.getCode(), t.getName()));
+            platformToolService.list().forEach(t -> {
+                labels.put(t.getCode(), t.getName());
+                if (t.getDescription() != null) {
+                    about.put(t.getCode(), t.getDescription());
+                }
+            });
         }
         if (mcpServerService != null) {
             var specs = mcpServerService.runtimeSpecs();
             toolRegistry.setMcpTools(specs);
-            specs.forEach(s -> labels.put(s.functionName(),
-                    s.title() != null && !s.title().isBlank() ? s.title() : s.toolName()));
+            specs.forEach(s -> {
+                labels.put(s.functionName(), s.title() != null && !s.title().isBlank() ? s.title() : s.toolName());
+                servers.put(s.functionName(), s.serverName());
+                if (s.description() != null) {
+                    about.put(s.functionName(), s.description());
+                }
+            });
         }
         try {
             java.util.Map<String, WorkflowChatService.ToolOption> options = new java.util.LinkedHashMap<>();
@@ -922,7 +934,9 @@ public class AiChatService {
                         && schema.get("properties") instanceof java.util.Map<?, ?> props
                         ? props.keySet().stream().map(String::valueOf).filter(k -> !"session_id".equals(k)).toList()
                         : List.of();
-                options.put(name, new WorkflowChatService.ToolOption(name, labels.getOrDefault(name, name), params));
+                String description = about.getOrDefault(name, fn.get("description") instanceof String d ? d : "");
+                options.put(name, new WorkflowChatService.ToolOption(name, labels.getOrDefault(name, name), params,
+                        servers.containsKey(name) ? "mcp" : "platform", servers.get(name), description));
             }
             return List.copyOf(options.values());
         } finally {
