@@ -36,7 +36,7 @@ public class HandoffNotifier {
         }
     }
 
-    static Map<String, Object> payload(String url, String text) {
+    public static Map<String, Object> payload(String url, String text) {
         String host = URI.create(url.strip()).getHost().toLowerCase();
         return host.endsWith("feishu.cn") || host.endsWith("larksuite.com")
                 ? Map.of("msg_type", "text", "content", Map.of("text", text))

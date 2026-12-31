@@ -4,13 +4,13 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.shimeta.security.guardrail.ContentGuardService;
+import com.shimeta.service.channel.GroupBotPusher;
 import com.shimeta.model.ChatRequest;
 import com.shimeta.model.GuardrailPolicy;
 import com.shimeta.model.PageResult;
 import com.shimeta.repository.GuardrailPolicyRepository;
 import com.shimeta.repository.UserRepository;
 import com.shimeta.security.OpenApiContext;
-import com.shimeta.workflow.HandoffNotifier;
 import com.shimeta.workflow.WorkflowException;
 import com.shimeta.workflow.WorkflowRecord;
 import com.shimeta.workflow.WorkflowRecordRepository;
@@ -72,7 +72,7 @@ public class WorkflowTaskService {
     private final ContentGuardService contentGuard;
     private final UsageRecorder usage;
     private final UserRepository users;
-    private final HandoffNotifier notifier;
+    private final GroupBotPusher pusher;
     private final ObjectMapper json = new ObjectMapper();
     private final ThreadPoolExecutor executor = new ThreadPoolExecutor(2, 2, 0, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(500), r -> {
@@ -84,7 +84,7 @@ public class WorkflowTaskService {
     public WorkflowTaskService(WorkflowTaskRepository tasks, WorkflowTriggerRepository triggers,
                                WorkflowRecordRepository workflows, WorkflowChatService runtime,
                                GuardrailPolicyRepository policies, ContentGuardService contentGuard,
-                               UsageRecorder usage, UserRepository users, HandoffNotifier notifier) {
+                               UsageRecorder usage, UserRepository users, GroupBotPusher pusher) {
         this.tasks = tasks;
         this.triggers = triggers;
         this.workflows = workflows;
@@ -93,7 +93,7 @@ public class WorkflowTaskService {
         this.contentGuard = contentGuard;
         this.usage = usage;
         this.users = users;
-        this.notifier = notifier;
+        this.pusher = pusher;
     }
 
     /** 已排队的任务：编号马上可用，结果等 future */
@@ -148,6 +148,7 @@ public class WorkflowTaskService {
         long began = System.currentTimeMillis();
         task.running();
         tasks.save(task);
+        List<String> images = new ArrayList<>();
         var owner = users.findById(record.getOwnerId()).orElse(null);
         OpenApiContext context = origin.api() != null ? origin.api() : owner == null ? null
                 : new OpenApiContext(task.getId(), null, owner, origin.source());
@@ -171,6 +172,10 @@ public class WorkflowTaskService {
             if (output.isBlocked()) {
                 throw new WorkflowException(HttpStatus.UNPROCESSABLE_ENTITY, "回复没有通过内容安全审核");
             }
+            images.addAll(run.result().images());
+            if (run.result().figures() != null) {
+                run.result().figures().forEach(f -> images.add(f.url()));
+            }
             long tokens = run.result().promptTokens() + run.result().completionTokens();
             task.done(output.getProcessedText(), tokens, System.currentTimeMillis() - began);
             usage.record("workflow-task", WorkflowChatService.STANDALONE + record.getId(), run.conversationId(), 200,
@@ -191,8 +196,12 @@ public class WorkflowTaskService {
             });
         }
         if (origin.notifyUrl() != null) {
-            notifier.sendText(origin.notifyUrl(), "【工作流】" + record.getName() + "\n"
-                    + (WorkflowTask.DONE.equals(task.getStatus()) ? task.getReply() : "执行失败：" + task.getError()));
+            boolean done = WorkflowTask.DONE.equals(task.getStatus());
+            String body = done ? task.getReply() : "执行失败：" + task.getError();
+            List<String> pictures = done ? List.copyOf(images) : List.of();
+            // 上传图片较慢，不占任务线程
+            CompletableFuture.runAsync(() -> pusher.push(origin.notifyUrl(), WorkflowChatService.STANDALONE + record.getId(),
+                    "【工作流】" + record.getName(), body, pictures));
         }
         return view(task);
     }
