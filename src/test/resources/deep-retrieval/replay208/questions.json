@@ -1,0 +1,650 @@
+{
+  "group": "208 回放",
+  "questions": [
+    {
+      "category": "MISSING",
+      "question": "钱宁书店的位置在哪",
+      "expectPath": "REFUSE",
+      "mustContain": [],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "MISSING",
+      "question": "钱宁书店位置在哪",
+      "expectPath": "REFUSE",
+      "mustContain": [],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "MISSING",
+      "question": "钱宁书店在哪？",
+      "expectPath": "REFUSE",
+      "mustContain": [],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "MISSING",
+      "question": "钱宁书店在几楼",
+      "expectPath": "REFUSE",
+      "mustContain": [],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "MISSING",
+      "question": "海奈儿在哪",
+      "expectPath": "REFUSE",
+      "mustContain": [],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "MISSING",
+      "question": "楠书阁在哪里",
+      "expectPath": "REFUSE",
+      "mustContain": [],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "MISSING",
+      "question": "前海书店在哪",
+      "expectPath": "REFUSE",
+      "mustContain": [],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "MISSING",
+      "question": "墨香书店在几楼",
+      "expectPath": "REFUSE",
+      "mustContain": [],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "MISSING",
+      "question": "迪奥尼在哪",
+      "expectPath": "REFUSE",
+      "mustContain": [],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "MISSING",
+      "question": "兰蔻拉在几楼",
+      "expectPath": "REFUSE",
+      "mustContain": [],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "MISSING",
+      "question": "明月书屋在哪",
+      "expectPath": "REFUSE",
+      "mustContain": [],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "MISSING",
+      "question": "青禾茶馆在几楼",
+      "expectPath": "REFUSE",
+      "mustContain": [],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "MISSING",
+      "question": "云上牙科的营业时间",
+      "expectPath": "REFUSE",
+      "mustContain": [],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "MISSING",
+      "question": "妙妙在哪个位置",
+      "expectPath": "REFUSE",
+      "mustContain": [],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "MISSING",
+      "question": "香奈尔珠宝在哪",
+      "expectPath": "REFUSE",
+      "mustContain": [],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "MISSING",
+      "question": "蓝海之谜珠宝的营业时间",
+      "expectPath": "REFUSE",
+      "mustContain": [],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "MISSING",
+      "question": "周大壮珠宝在哪",
+      "expectPath": "REFUSE",
+      "mustContain": [],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "SUNMOON在哪",
+      "mustContain": [
+        "CB167"
+      ],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "BV在哪",
+      "mustContain": [
+        "CL100"
+      ],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "HH的店在哪",
+      "mustContain": [
+        "DL103"
+      ],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "Qeelin在几层",
+      "mustContain": [
+        "L2"
+      ],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "Christofle是卖什么的",
+      "mustContain": [
+        "家居"
+      ],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "alexanderwang的营业时间",
+      "mustContain": [
+        "亚历山大王|营业"
+      ],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "ENUM",
+      "question": "迪桑特有几家",
+      "mustContain": [
+        "DL102",
+        "L308"
+      ],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "ENUM",
+      "question": "LA MER在几楼",
+      "mustContain": [
+        "A区",
+        "C区"
+      ],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "海蓝之迷在哪",
+      "mustContain": [
+        "海蓝之谜"
+      ],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "索康妮在哪",
+      "mustContain": [
+        "DL207"
+      ],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "爱马市卖什么",
+      "mustContain": [
+        "爱马仕"
+      ],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "雅诗兰带在几楼",
+      "mustContain": [
+        "B1"
+      ],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "麒麟珠宝怎么走",
+      "mustContain": [
+        "L213"
+      ],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "I-PRIMO在哪",
+      "mustContain": [
+        "L314"
+      ],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "怡式的铺位号",
+      "mustContain": [
+        "CB157"
+      ],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "bebe在哪里",
+      "mustContain": [
+        "CB105"
+      ],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "hypershell在几楼",
+      "mustContain": [
+        "B1"
+      ],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "icebreaker在哪个区",
+      "mustContain": [
+        "D区"
+      ],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "索康尼在几层",
+      "mustContain": [
+        "L2"
+      ],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "YRGD在哪",
+      "mustContain": [
+        "B328"
+      ],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "TOM FORD美妆在哪",
+      "mustContain": [
+        "CB171"
+      ],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "CHJ几点关门",
+      "mustContain": [
+        ":"
+      ],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "ST.LOUIS卖什么",
+      "mustContain": [
+        "工艺品|礼品"
+      ],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "哈苏专卖店在哪",
+      "mustContain": [
+        "DB109"
+      ],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "三星手机店在哪",
+      "mustContain": [
+        "DB132"
+      ],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "前檐在哪里",
+      "mustContain": [
+        "L329"
+      ],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "至外在哪",
+      "mustContain": [
+        "B324"
+      ],
+      "mustNotContain": [],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "有卖眼镜的吗",
+      "mustContain": [],
+      "mustNotContain": [
+        "无法确认",
+        "没有找到",
+        "未找到",
+        "没有相关"
+      ],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "哪里可以剪头发",
+      "mustContain": [],
+      "mustNotContain": [
+        "无法确认",
+        "没有找到",
+        "未找到",
+        "没有相关"
+      ],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "想喝奶茶去哪",
+      "mustContain": [],
+      "mustNotContain": [
+        "无法确认",
+        "没有找到",
+        "未找到",
+        "没有相关"
+      ],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "给小朋友买衣服去哪",
+      "mustContain": [],
+      "mustNotContain": [
+        "无法确认",
+        "没有找到",
+        "未找到",
+        "没有相关"
+      ],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "有修汽车的地方吗",
+      "mustContain": [],
+      "mustNotContain": [
+        "无法确认",
+        "没有找到",
+        "未找到",
+        "没有相关"
+      ],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "哪里能做SPA",
+      "mustContain": [],
+      "mustNotContain": [
+        "无法确认",
+        "没有找到",
+        "未找到",
+        "没有相关"
+      ],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "想吃火锅",
+      "mustContain": [],
+      "mustNotContain": [
+        "无法确认",
+        "没有找到",
+        "未找到",
+        "没有相关"
+      ],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "书店在哪",
+      "mustContain": [],
+      "mustNotContain": [
+        "无法确认",
+        "没有找到",
+        "未找到",
+        "没有相关"
+      ],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "哪里可以买书",
+      "mustContain": [],
+      "mustNotContain": [
+        "无法确认",
+        "没有找到",
+        "未找到",
+        "没有相关"
+      ],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "停车一小时多少钱",
+      "mustContain": [],
+      "mustNotContain": [
+        "无法确认",
+        "没有找到",
+        "未找到",
+        "没有相关"
+      ],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "积分怎么用",
+      "mustContain": [],
+      "mustNotContain": [
+        "无法确认",
+        "没有找到",
+        "未找到",
+        "没有相关"
+      ],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "开发票找谁",
+      "mustContain": [],
+      "mustNotContain": [
+        "无法确认",
+        "没有找到",
+        "未找到",
+        "没有相关"
+      ],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "可以存包吗",
+      "mustContain": [],
+      "mustNotContain": [
+        "无法确认",
+        "没有找到",
+        "未找到",
+        "没有相关"
+      ],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "坐地铁怎么来",
+      "mustContain": [],
+      "mustNotContain": [
+        "无法确认",
+        "没有找到",
+        "未找到",
+        "没有相关"
+      ],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "东西丢了怎么办",
+      "mustContain": [],
+      "mustNotContain": [
+        "无法确认",
+        "没有找到",
+        "未找到",
+        "没有相关"
+      ],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "有母婴室吗",
+      "mustContain": [],
+      "mustNotContain": [
+        "无法确认",
+        "没有找到",
+        "未找到",
+        "没有相关"
+      ],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "会员怎么办理",
+      "mustContain": [],
+      "mustNotContain": [
+        "无法确认",
+        "没有找到",
+        "未找到",
+        "没有相关"
+      ],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "小孩走丢了怎么办",
+      "mustContain": [],
+      "mustNotContain": [
+        "无法确认",
+        "没有找到",
+        "未找到",
+        "没有相关"
+      ],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "迪奥和香奈儿分别在哪",
+      "mustContain": [],
+      "mustNotContain": [
+        "无法确认",
+        "没有找到",
+        "未找到",
+        "没有相关"
+      ],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "爱马仕和葆蝶家在哪",
+      "mustContain": [],
+      "mustNotContain": [
+        "无法确认",
+        "没有找到",
+        "未找到",
+        "没有相关"
+      ],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "前檐能喝咖啡吗",
+      "mustContain": [],
+      "mustNotContain": [
+        "无法确认",
+        "没有找到",
+        "未找到",
+        "没有相关"
+      ],
+      "expectedIds": []
+    },
+    {
+      "category": "SIMPLE",
+      "question": "你好",
+      "mustContain": [],
+      "mustNotContain": [
+        "无法确认",
+        "没有找到",
+        "未找到",
+        "没有相关"
+      ],
+      "expectedIds": []
+    }
+  ]
+}

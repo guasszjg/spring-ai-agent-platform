@@ -17,4 +17,6 @@ public interface AgentQaRunRepository extends JpaRepository<AgentQaRun, String> 
     List<AgentQaRun> findByAgentIdAndStatusIn(String agentId, Collection<String> statuses);
 
     List<AgentQaRun> findByStatusIn(Collection<String> statuses);
+
+    List<AgentQaRun> findByAgentIdAndBatchIdOrderByCreatedAtAsc(String agentId, String batchId);
 }

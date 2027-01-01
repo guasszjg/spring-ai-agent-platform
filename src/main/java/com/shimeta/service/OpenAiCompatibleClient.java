@@ -499,6 +499,44 @@ public class OpenAiCompatibleClient {
         return new ChatResult(TOOL_LIMIT_FALLBACK, promptTokens, completionTokens, promptTokens + completionTokens, toolCalled, cachedTokens);
     }
 
+    /** 能力检测：给一个工具并要求使用，看返回里有没有 tool_calls（不执行工具） */
+    public boolean probeToolCall(String baseUrl, String apiKey, String model, Map<String, String> headers, int timeoutMs) {
+        outboundUrlValidator.validateProviderBaseUrl(baseUrl);
+        try {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("model", model);
+            payload.put("messages", List.of(Map.of("role", "user", "content", "请用工具查一下编号 A12 的状态。")));
+            payload.put("tools", List.of(Map.of("type", "function", "function", Map.of("name", "get_status",
+                    "description", "按编号查状态", "parameters", Map.of("type", "object",
+                            "properties", Map.of("code", Map.of("type", "string")), "required", List.of("code"))))));
+            payload.put("max_tokens", 256);
+            HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(resolveChatUrl(baseUrl)))
+                    .timeout(Duration.ofMillis(Math.max(5000, timeoutMs)))
+                    .header("Content-Type", "application/json");
+            if (apiKey != null && !apiKey.isBlank()) {
+                builder.header("Authorization", "Bearer " + apiKey.trim());
+            }
+            if (headers != null) {
+                headers.forEach((k, v) -> {
+                    if (k != null && !k.isBlank() && v != null && !"content-type".equalsIgnoreCase(k)) {
+                        builder.header(k.trim(), v.trim());
+                    }
+                });
+            }
+            HttpResponse<String> response = httpClient.send(builder.POST(HttpRequest.BodyPublishers.ofString(
+                    objectMapper.writeValueAsString(payload), StandardCharsets.UTF_8)).build(),
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                throw new IllegalStateException("HTTP " + response.statusCode() + " " + truncate(response.body()));
+            }
+            return objectMapper.readTree(response.body()).path("choices").path(0).path("message").path("tool_calls").size() > 0;
+        } catch (IllegalStateException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalStateException(e.getMessage(), e);
+        }
+    }
+
     private static String llmRoundTitle(int turn, List<Map<String, Object>> tools) {
         if (turn == 0 && (tools == null || tools.isEmpty())) {
             return "大模型推理";

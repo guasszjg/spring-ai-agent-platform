@@ -27,6 +27,8 @@ public class LlmProviderView {
     private java.util.List<String> visionModelList = java.util.List.of();
     private String remark;
     private String lastProbeStatus;
+    private String capabilityProbe;
+    private boolean capabilityStale;
     private String lastProbeMessage;
     private LocalDateTime lastProbeAt;
     private LocalDateTime updatedAt;
@@ -205,6 +207,22 @@ public class LlmProviderView {
 
     public void setRemark(String remark) {
         this.remark = remark;
+    }
+
+    public String getCapabilityProbe() {
+        return capabilityProbe;
+    }
+
+    public void setCapabilityProbe(String capabilityProbe) {
+        this.capabilityProbe = capabilityProbe;
+    }
+
+    public boolean isCapabilityStale() {
+        return capabilityStale;
+    }
+
+    public void setCapabilityStale(boolean capabilityStale) {
+        this.capabilityStale = capabilityStale;
     }
 
     public String getLastProbeStatus() {

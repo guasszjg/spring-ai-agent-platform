@@ -68,6 +68,17 @@ public class AgentQaCase {
     @Column(length = 64)
     private String sourceRef;
 
+    /** v4.0：SIMPLE / COMPOUND / ENUM / MISSING / CONFLICT / ACCESS */
+    @Column(length = 16)
+    private String category;
+
+    /** 枚举题：回答里必须出现的条目名称（JSON 数组） */
+    @Column(columnDefinition = "TEXT")
+    private String expectedIds;
+
+    @Column(nullable = false)
+    private Boolean allowRefusal = false;
+
     @Column(nullable = false)
     private Boolean enabled = true;
 
@@ -206,6 +217,30 @@ public class AgentQaCase {
 
     public void setSourceRef(String sourceRef) {
         this.sourceRef = sourceRef;
+    }
+
+    public String getCategory() {
+        return category;
+    }
+
+    public void setCategory(String category) {
+        this.category = category;
+    }
+
+    public String getExpectedIds() {
+        return expectedIds;
+    }
+
+    public void setExpectedIds(String expectedIds) {
+        this.expectedIds = expectedIds;
+    }
+
+    public Boolean getAllowRefusal() {
+        return allowRefusal;
+    }
+
+    public void setAllowRefusal(Boolean allowRefusal) {
+        this.allowRefusal = allowRefusal;
     }
 
     public Boolean getEnabled() {

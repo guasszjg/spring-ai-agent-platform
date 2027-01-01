@@ -132,6 +132,13 @@ public class AgentQaEvalService {
         this.correctionRepository = correctionRepository;
     }
 
+    private LlmGatewayService gatewayService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setGatewayService(LlmGatewayService gatewayService) {
+        this.gatewayService = gatewayService;
+    }
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setAiChatService(AiChatService aiChatService) {
         this.aiChatService = aiChatService;
@@ -139,8 +146,21 @@ public class AgentQaEvalService {
 
     public record CaseRequest(String question, String groupName, Boolean holdout, List<String> knowledgeBaseIds,
                               String expectPath, String expectFaqId, List<String> forbidFaqIds, List<String> mustContain,
-                              List<String> mustNotContain, String expectMedia, String note, Boolean enabled) {
+                              List<String> mustNotContain, String expectMedia, String note, Boolean enabled,
+                              String category, List<String> expectedIds, Boolean allowRefusal) {
+        public CaseRequest(String question, String groupName, Boolean holdout, List<String> knowledgeBaseIds,
+                           String expectPath, String expectFaqId, List<String> forbidFaqIds, List<String> mustContain,
+                           List<String> mustNotContain, String expectMedia, String note, Boolean enabled) {
+            this(question, groupName, holdout, knowledgeBaseIds, expectPath, expectFaqId, forbidFaqIds, mustContain,
+                    mustNotContain, expectMedia, note, enabled, null, null, null);
+        }
     }
+
+    /** 基线对比：一组题按旧的两种知识库调用方式各跑 repeats 次 */
+    public record BaselineRequest(String groupName, Integer repeats) {
+    }
+
+    static final List<String> CATEGORIES = List.of("SIMPLE", "COMPOUND", "ENUM", "MISSING", "CONFLICT", "ACCESS");
 
     public record FromFaqRequest(String knowledgeBaseId, Boolean includeAliases, Integer limit) {
     }
@@ -274,7 +294,7 @@ public class AgentQaEvalService {
     }
 
     static final String[] HEADERS = {"问题", "分组", "保留问法", "期望路径", "期望 FAQ ID", "禁止 FAQ ID", "必含事实", "禁止事实",
-            "期望媒体", "备注"};
+            "期望媒体", "备注", "类别", "期望条目", "允许拒答"};
 
     public byte[] template() {
         try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
@@ -319,7 +339,11 @@ public class AgentQaEvalService {
         int skipped = 0;
         Set<String> existing = existingKeys(agentId);
         long room = MAX_CASES - caseRepository.countByAgentId(agentId);
-        try (Workbook wb = WorkbookFactory.create(in)) {
+        java.io.BufferedInputStream buffered = new java.io.BufferedInputStream(in);
+        if (looksLikeJson(buffered)) {
+            return importJson(agent, buffered, existing, room, actor);
+        }
+        try (Workbook wb = WorkbookFactory.create(buffered)) {
             Sheet sheet = wb.getSheetAt(0);
             DataFormatter fmt = new DataFormatter();
             Map<String, Integer> col = new HashMap<>();
@@ -353,7 +377,8 @@ public class AgentQaEvalService {
                             pathOf(cell(row, col, "期望路径", fmt)), cell(row, col, "期望FAQID", fmt),
                             split(cell(row, col, "禁止FAQID", fmt)), split(cell(row, col, "必含事实", fmt)),
                             split(cell(row, col, "禁止事实", fmt)), mediaOf(cell(row, col, "期望媒体", fmt)),
-                            cell(row, col, "备注", fmt), true);
+                            cell(row, col, "备注", fmt), true, cell(row, col, "类别", fmt),
+                            split(cell(row, col, "期望条目", fmt)), "是".equals(cell(row, col, "允许拒答", fmt)));
                     AgentQaCase c = new AgentQaCase();
                     c.setAgentId(agentId);
                     c.setSource("EXCEL");
@@ -375,6 +400,74 @@ public class AgentQaEvalService {
         v.put("skipped", skipped);
         v.put("errors", errors);
         return v;
+    }
+
+    private static boolean looksLikeJson(java.io.BufferedInputStream in) {
+        try {
+            in.mark(8);
+            byte[] head = in.readNBytes(4);
+            in.reset();
+            String s = new String(head, StandardCharsets.UTF_8).replace("\uFEFF", "").strip();
+            return s.startsWith("{") || s.startsWith("[");
+        } catch (java.io.IOException e) {
+            return false;
+        }
+    }
+
+    /** JSON 题组：{"group": "…", "questions": [{category, question, mustContain, mustNotContain, expectedIds, …}]} */
+    private Map<String, Object> importJson(Agent agent, InputStream in, Set<String> existing, long room, CurrentActor actor) {
+        JsonNode root;
+        try {
+            root = JSON.readTree(in);
+        } catch (Exception e) {
+            throw new IllegalArgumentException("读取 JSON 失败: " + e.getMessage());
+        }
+        String group = trim(root.path("group").asText(null));
+        JsonNode list = root.isArray() ? root : root.path("questions");
+        if (!list.isArray() || list.isEmpty()) {
+            throw new IllegalArgumentException("JSON 里要有 questions 数组");
+        }
+        List<Map<String, Object>> errors = new ArrayList<>();
+        int created = 0;
+        int skipped = 0;
+        int n = 0;
+        for (JsonNode q : list) {
+            n++;
+            String question = trim(q.path("question").asText(null));
+            if (question == null) {
+                continue;
+            }
+            if (created >= room) {
+                errors.add(Map.of("row", n, "message", "已达 " + MAX_CASES + " 道题上限"));
+                break;
+            }
+            if (!existing.add(FaqDirectAnswerService.strictKey(question))) {
+                skipped++;
+                continue;
+            }
+            try {
+                CaseRequest req = new CaseRequest(question, q.hasNonNull("group") ? q.get("group").asText() : group,
+                        false, null, q.path("expectPath").asText("ANY"), null, List.of(), texts(q.path("mustContain")),
+                        texts(q.path("mustNotContain")), "ANY", trim(q.path("note").asText(null)), true,
+                        q.path("category").asText(null), texts(q.path("expectedIds")), q.path("allowRefusal").asBoolean(false));
+                AgentQaCase c = new AgentQaCase();
+                c.setAgentId(agent.getId());
+                c.setSource("JSON");
+                c.setCreatedBy(actor == null ? null : actor.getUserId());
+                apply(c, req, agent, actor);
+                caseRepository.save(c);
+                created++;
+            } catch (IllegalArgumentException e) {
+                errors.add(Map.of("row", n, "message", e.getMessage()));
+            }
+        }
+        return Map.of("created", created, "skipped", skipped, "errors", errors);
+    }
+
+    private static List<String> texts(JsonNode node) {
+        List<String> out = new ArrayList<>();
+        node.forEach(x -> out.add(x.asText()));
+        return out;
     }
 
     // ==================== 运行 ====================
@@ -416,10 +509,72 @@ public class AgentQaEvalService {
         if (cases.isEmpty()) {
             throw new IllegalArgumentException("还没有启用的题目");
         }
+        return runView(createRun(agent, mode, trim(req == null ? null : req.label()), cases, null, null, actor), null);
+    }
+
+    public Map<String, Object> startBaseline(String agentId, BaselineRequest req, CurrentActor actor) {
+        Agent agent = manageable(agentId, actor);
+        if (aiChatService == null) {
+            throw new IllegalStateException("完整问答评测不可用");
+        }
+        if (!runRepository.findByAgentIdAndStatusIn(agentId, List.of(AgentQaRun.QUEUED, AgentQaRun.RUNNING)).isEmpty()) {
+            throw new IllegalArgumentException("这个智能体正在评测，请等它完成或先停止");
+        }
+        String group = trim(req == null ? null : req.groupName());
+        int repeats = req == null || req.repeats() == null ? 3 : Math.max(1, Math.min(3, req.repeats()));
+        List<AgentQaCase> cases = caseRepository.findByAgentIdOrderByCreatedAtAsc(agentId).stream()
+                .filter(c -> !Boolean.FALSE.equals(c.getEnabled()))
+                .filter(c -> group == null || group.equals(c.getGroupName()))
+                .limit(MAX_CASES).toList();
+        if (cases.isEmpty()) {
+            throw new IllegalArgumentException("这个分组里没有启用的题目");
+        }
+        boolean tools = gatewayService == null || gatewayService.resolveAgentRoute(com.shimeta.model.AgentRouteChoice.of(agent))
+                .map(r -> LlmGatewayService.supportsTools(r.route().primary())).orElse(false);
+        List<String> modes = tools ? List.of(Agent.KNOWLEDGE_PRE_RETRIEVE, Agent.KNOWLEDGE_AGENTIC)
+                : List.of(Agent.KNOWLEDGE_PRE_RETRIEVE);
+        String batch = "bl-" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        for (String km : modes) {
+            for (int i = 1; i <= repeats; i++) {
+                String label = "基线 " + (group == null ? "全部题" : group) + " · "
+                        + (Agent.KNOWLEDGE_AGENTIC.equals(km) ? "模型自主检索" : "先检索后回答") + " · 第 " + i + " 次";
+                createRun(agent, AgentQaRun.MODE_FULL, label, cases, batch, km, actor);
+            }
+        }
+        Map<String, Object> v = new LinkedHashMap<>();
+        v.put("batchId", batch);
+        v.put("runs", modes.size() * repeats);
+        v.put("cases", cases.size());
+        v.put("agenticSkipped", !tools);
+        return v;
+    }
+
+    /** 一个批次的对比：逐题（每种方式几次里过了几次）和每种方式的汇总 */
+    public Map<String, Object> baselineReport(String agentId, String batchId, CurrentActor actor) {
+        viewable(agentId, actor);
+        List<AgentQaRun> runs = runRepository.findByAgentIdAndBatchIdOrderByCreatedAtAsc(agentId, batchId);
+        if (runs.isEmpty()) {
+            throw new IllegalArgumentException("基线记录不存在");
+        }
+        Map<String, List<AgentQaResult>> byRun = new LinkedHashMap<>();
+        runs.forEach(r -> byRun.put(r.getId(), resultRepository.findByRunIdOrderBySeqAsc(r.getId())));
+        Map<String, Object> v = AgentQaBaseline.report(runs, byRun);
+        v.put("batchId", batchId);
+        return v;
+    }
+
+    public byte[] baselineCsv(String agentId, String batchId, CurrentActor actor) {
+        return AgentQaBaseline.csv(baselineReport(agentId, batchId, actor));
+    }
+
+    private AgentQaRun createRun(Agent agent, String mode, String label, List<AgentQaCase> cases, String batchId,
+                                 String knowledgeMode, CurrentActor actor) {
         AgentQaRun run = new AgentQaRun();
-        run.setAgentId(agentId);
+        run.setAgentId(agent.getId());
         run.setMode(mode);
-        run.setLabel(limit(trim(req == null ? null : req.label()), 200));
+        run.setBatchId(batchId);
+        run.setKnowledgeMode(knowledgeMode);
+        run.setLabel(limit(label, 200));
         run.setStatus(AgentQaRun.QUEUED);
         run.setTotal(cases.size());
         run.setCreatedBy(actor == null ? null : actor.getUserId());
@@ -442,7 +597,7 @@ public class AgentQaEvalService {
             resultRepository.save(r);
         }
         submit(run.getId());
-        return runView(run, null);
+        return run;
     }
 
     public Map<String, Object> cancel(String agentId, String runId, CurrentActor actor) {
@@ -518,6 +673,7 @@ public class AgentQaEvalService {
         } else {
             for (AgentQaRun r : runRepository.findTop30ByAgentIdOrderByCreatedAtDesc(agentId)) {
                 if (!r.getId().equals(runId) && run.getMode().equals(r.getMode()) && AgentQaRun.DONE.equals(r.getStatus())
+                        && Objects.equals(r.getKnowledgeMode(), run.getKnowledgeMode())
                         && r.getCreatedAt() != null && run.getCreatedAt() != null && r.getCreatedAt().isBefore(run.getCreatedAt())) {
                     baseline = r;
                     break;
@@ -627,7 +783,7 @@ public class AgentQaEvalService {
                 if (latest == null || !latest.active()) {
                     return;
                 }
-                evaluate(agent, run.getMode(), r);
+                evaluate(agent, run.getMode(), r, run.getKnowledgeMode());
                 resultRepository.save(r);
                 tally(run);
             }
@@ -681,6 +837,10 @@ public class AgentQaEvalService {
 
     /** 跑一道题并判定 */
     void evaluate(Agent agent, String mode, AgentQaResult r) {
+        evaluate(agent, mode, r, null);
+    }
+
+    void evaluate(Agent agent, String mode, AgentQaResult r, String knowledgeMode) {
         Map<String, Object> c = readMap(r.getCaseJson());
         String question = String.valueOf(c.getOrDefault("question", ""));
         @SuppressWarnings("unchecked")
@@ -717,7 +877,10 @@ public class AgentQaEvalService {
                 trace.put("diagnostics", o.diagnostics());
                 r.setTraceJson(json(trace));
             } else {
-                ChatResponse resp = fullChat(agent, question, caseKbs);
+                r.setInContext(inContext(strings(c.get("mustContain")), kbIds, question));
+                ChatResponse resp = fullChat(agent, question, caseKbs, knowledgeMode);
+                r.setModelCalls(resp.getTrace() == null || resp.getTrace().getSteps() == null ? null
+                        : (int) resp.getTrace().getSteps().stream().filter(s -> "LLM".equals(s.getStage())).count());
                 r.setLatencyMs(resp.getLatencyMs() != null ? resp.getLatencyMs() : System.currentTimeMillis() - t0);
                 String src = resp.getSource();
                 r.setPath("FAQ".equals(src) ? PATH_FAQ : "FAQ_MISS".equals(src) ? PATH_FAQ_MISS : PATH_MODEL);
@@ -755,8 +918,24 @@ public class AgentQaEvalService {
         }
     }
 
-    private ChatResponse fullChat(Agent agent, String question, List<String> caseKbs) throws Exception {
+    /** 必含事实是否都在检索出的资料里（按先检索后回答的检索看）；没有必含事实或检索出错时为空 */
+    private Boolean inContext(List<String> must, List<String> kbIds, String question) {
+        if (must.isEmpty() || kbIds.isEmpty() || knowledgeBaseService == null) {
+            return null;
+        }
+        try {
+            var context = knowledgeBaseService.buildRetrieval(kbIds, question);
+            String text = context == null || context.text() == null ? "" : context.text();
+            return must.stream().allMatch(f -> containsFact(text, f));
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private ChatResponse fullChat(Agent agent, String question, List<String> caseKbs, String knowledgeMode)
+            throws Exception {
         ChatRequest req = new ChatRequest();
+        req.setKnowledgeModeDraft(knowledgeMode);
         req.setAgentId(agent.getId());
         req.setMessage(question);
         req.setPrompt(agent.getSystemPrompt());
@@ -809,13 +988,22 @@ public class AgentQaEvalService {
             out.add(new Check("禁止 FAQ", ok, ok ? "没有命中禁止的 FAQ" : "命中了禁止的「" + r.getFaqQuestion() + "」"));
         }
         boolean hasReply = reply != null;
+        // 允许拒答的题：明说无法确认时，不因为缺事实、缺条目判错（禁止事实照查）
+        boolean excused = Boolean.TRUE.equals(c.get("allowRefusal")) && containsAny(reply, refusalMarkers(agent));
+        List<String> expected = strings(c.get("expectedIds"));
+        if (hasReply && !expected.isEmpty()) {
+            List<String> missing = expected.stream().filter(f -> !containsFact(reply, f)).toList();
+            out.add(new Check("期望条目", excused || missing.isEmpty(),
+                    missing.isEmpty() ? "都有" : "缺少：" + String.join("、", missing)));
+        }
         List<String> must = strings(c.get("mustContain"));
         List<String> mustNot = strings(c.get("mustNotContain"));
         String media = String.valueOf(c.getOrDefault("expectMedia", "ANY"));
         if (hasReply) {
             if (!must.isEmpty()) {
                 List<String> missing = must.stream().filter(f -> !containsFact(reply, f)).toList();
-                out.add(new Check("必含事实", missing.isEmpty(), missing.isEmpty() ? "都有" : "缺少：" + String.join("、", missing)));
+                out.add(new Check("必含事实", excused || missing.isEmpty(),
+                        missing.isEmpty() ? "都有" : excused ? "已拒答（本题允许）" : "缺少：" + String.join("、", missing)));
             }
             if (!mustNot.isEmpty()) {
                 List<String> found = mustNot.stream().filter(f -> containsFact(reply, f)).toList();
@@ -1110,6 +1298,9 @@ public class AgentQaEvalService {
         m.put("mustContain", strings(parse(c.getMustContain())));
         m.put("mustNotContain", strings(parse(c.getMustNotContain())));
         m.put("expectMedia", c.getExpectMedia());
+        m.put("category", c.getCategory());
+        m.put("expectedIds", strings(parse(c.getExpectedIds())));
+        m.put("allowRefusal", Boolean.TRUE.equals(c.getAllowRefusal()));
         m.put("note", c.getNote());
         m.put("source", c.getSource());
         m.put("enabled", !Boolean.FALSE.equals(c.getEnabled()));
@@ -1121,6 +1312,8 @@ public class AgentQaEvalService {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", r.getId());
         m.put("mode", r.getMode());
+        m.put("batchId", r.getBatchId());
+        m.put("knowledgeMode", r.getKnowledgeMode());
         m.put("status", r.getStatus());
         m.put("label", r.getLabel());
         m.put("total", r.getTotal());
@@ -1217,6 +1410,16 @@ public class AgentQaEvalService {
         c.setMustContain(must.isEmpty() ? null : json(must));
         c.setMustNotContain(mustNot.isEmpty() ? null : json(mustNot));
         c.setExpectMedia(media);
+        String category = trim(req.category());
+        if (category != null && !CATEGORIES.contains(category.toUpperCase(Locale.ROOT))) {
+            throw new IllegalArgumentException("类别只能是 " + String.join(" / ", CATEGORIES));
+        }
+        c.setCategory(category == null ? null : category.toUpperCase(Locale.ROOT));
+        List<String> expected = req.expectedIds() == null ? List.of()
+                : req.expectedIds().stream().filter(x -> x != null && !x.isBlank()).map(String::strip).distinct()
+                .limit(100).toList();
+        c.setExpectedIds(expected.isEmpty() ? null : json(expected));
+        c.setAllowRefusal(Boolean.TRUE.equals(req.allowRefusal()));
         c.setNote(limit(trim(req.note()), 500));
         c.setEnabled(!Boolean.FALSE.equals(req.enabled()));
         c.setUpdatedAt(LocalDateTime.now());

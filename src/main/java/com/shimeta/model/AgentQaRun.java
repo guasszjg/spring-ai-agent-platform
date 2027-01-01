@@ -34,6 +34,13 @@ public class AgentQaRun {
     @Column(nullable = false, length = 8)
     private String mode;
 
+    /** v4.0：一次基线对比的批次号；knowledgeMode 非空时覆盖智能体的知识库调用方式 */
+    @Column(length = 64)
+    private String batchId;
+
+    @Column(length = 16)
+    private String knowledgeMode;
+
     @Column(nullable = false, length = 16)
     private String status = QUEUED;
 
@@ -110,6 +117,22 @@ public class AgentQaRun {
 
     public void setAgentId(String agentId) {
         this.agentId = agentId;
+    }
+
+    public String getBatchId() {
+        return batchId;
+    }
+
+    public void setBatchId(String batchId) {
+        this.batchId = batchId;
+    }
+
+    public String getKnowledgeMode() {
+        return knowledgeMode;
+    }
+
+    public void setKnowledgeMode(String knowledgeMode) {
+        this.knowledgeMode = knowledgeMode;
     }
 
     public String getMode() {

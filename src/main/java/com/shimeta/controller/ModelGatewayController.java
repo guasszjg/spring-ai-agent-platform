@@ -206,6 +206,20 @@ public class ModelGatewayController {
         }
     }
 
+    /** v4.0：模型能力检测（会调用模型约 12 次，按通道计费） */
+    @PostMapping("/providers/{id}/capability")
+    public ResponseEntity<ApiResponse<LlmProviderView>> capability(@PathVariable String id) {
+        if (!checkAdmin()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(ApiResponse.error("权限不足：仅超级管理员可做能力检测"));
+        }
+        try {
+            return ResponseEntity.ok(ApiResponse.ok("能力检测完成", gatewayService.probeCapabilities(id)));
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
+        }
+    }
+
     @PostMapping("/probe")
     public ResponseEntity<ApiResponse<GatewayProbeResult>> testConnection(@RequestBody GatewayProbeRequest request) {
         if (!checkAdmin()) {

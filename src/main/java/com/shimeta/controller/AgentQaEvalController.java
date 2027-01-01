@@ -118,6 +118,30 @@ public class AgentQaEvalController {
         return wrap(() -> service.report(id, runId, baseline, CurrentActor.get()), null);
     }
 
+    @PostMapping(BASE + "/baselines")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> startBaseline(@PathVariable String id,
+                                                                          @RequestBody AgentQaEvalService.BaselineRequest body) {
+        return wrap(() -> service.startBaseline(id, body, CurrentActor.get()), "已开始基线对比");
+    }
+
+    @GetMapping(BASE + "/baselines/{batchId}")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> baselineReport(@PathVariable String id,
+                                                                           @PathVariable String batchId) {
+        return wrap(() -> service.baselineReport(id, batchId, CurrentActor.get()), null);
+    }
+
+    @GetMapping(BASE + "/baselines/{batchId}/export")
+    public ResponseEntity<byte[]> exportBaseline(@PathVariable String id, @PathVariable String batchId) {
+        try {
+            return file(service.baselineCsv(id, batchId, CurrentActor.get()), "基线报告-" + batchId + ".csv",
+                    new MediaType("text", "csv", StandardCharsets.UTF_8));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().build();
+        }
+    }
+
     @PostMapping(BASE + "/runs/{runId}/cancel")
     public ResponseEntity<ApiResponse<Map<String, Object>>> cancel(@PathVariable String id, @PathVariable String runId) {
         return wrap(() -> service.cancel(id, runId, CurrentActor.get()), "已停止");

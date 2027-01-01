@@ -40,6 +40,11 @@ public class AgentQaResult {
     @Column(nullable = false, columnDefinition = "TEXT")
     private String caseJson;
 
+    /** v4.0：必含事实在检索出的资料里是否都有；没有必含事实时为空 */
+    private Boolean inContext;
+
+    private Integer modelCalls;
+
     @Column(length = 16)
     private String path;
 
@@ -130,6 +135,22 @@ public class AgentQaResult {
 
     public void setStatus(String status) {
         this.status = status;
+    }
+
+    public Boolean getInContext() {
+        return inContext;
+    }
+
+    public void setInContext(Boolean inContext) {
+        this.inContext = inContext;
+    }
+
+    public Integer getModelCalls() {
+        return modelCalls;
+    }
+
+    public void setModelCalls(Integer modelCalls) {
+        this.modelCalls = modelCalls;
     }
 
     public String getCaseJson() {

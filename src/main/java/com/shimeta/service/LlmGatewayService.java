@@ -783,6 +783,110 @@ public class LlmGatewayService {
         return new Completion(result.content(), result.promptTokens(), result.completionTokens(), provider.getName(), model);
     }
 
+    // ==================== 模型能力检测（v4.0 步骤 01） ====================
+
+    static final int JSON_ROUNDS = 10;
+
+    /** 地址、默认模型、上下文窗口变了，检测结果就过期 */
+    static String capabilitySignature(LlmProvider p) {
+        return Integer.toHexString(java.util.Objects.hash(p.getBaseUrl(), p.getDefaultModel(), p.getContextWindow()));
+    }
+
+    /** 用固定题（不含业务数据）测：结构化 JSON 稳定性、工具调用、长上下文。会真的调用模型 */
+    public LlmProviderView probeCapabilities(String id) {
+        LlmProvider p = providerRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("未找到通道"));
+        String model = pickModel(p, p.getDefaultModel());
+        int timeout = Math.max(5000, Math.min(firstPositive(p.getTimeoutMs(), 60_000), 120_000));
+        List<Map<String, Object>> items = new ArrayList<>();
+        int ok = 0;
+        String lastError = null;
+        for (int i = 0; i < JSON_ROUNDS; i++) {
+            try {
+                String reply = ask(p, model, "只输出一个 JSON 对象，不要解释，不要代码块。格式："
+                        + "{\"count\": " + (i + 1) + ", \"tags\": [\"甲\", \"乙\"], \"done\": true}", timeout);
+                ok += validProbeJson(reply, i + 1) ? 1 : 0;
+            } catch (RuntimeException e) {
+                lastError = e.getMessage();
+            }
+        }
+        items.add(item("json", "结构化输出", ok == JSON_ROUNDS,
+                ok + "/" + JSON_ROUNDS + " 次格式正确" + (lastError == null ? "" : "；" + truncate(lastError, 120))));
+        if (p.getProtocol() == LlmProtocolType.CUSTOM_HTTP) {
+            items.add(item("tools", "工具调用", false, "自定义接口不支持工具调用"));
+        } else {
+            try {
+                boolean called = openAiClient.probeToolCall(p.getBaseUrl(), decryptKey(p), model,
+                        parseCustomHeaders(p.getCustomConfig()), timeout);
+                items.add(item("tools", "工具调用", called, called ? "按要求调用了工具" : "没有调用工具"));
+            } catch (RuntimeException e) {
+                items.add(item("tools", "工具调用", false, truncate(e.getMessage(), 160)));
+            }
+        }
+        Integer window = p.getContextWindow();
+        if (window == null || window <= 0) {
+            items.add(item("context", "长上下文", false, "没有填上下文窗口，未检测"));
+        } else {
+            try {
+                // 一句填充约 20 token，凑到窗口的 80%，口令放在中间
+                int lines = Math.max(10, (int) (window * 0.8 / 20));
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < lines; i++) {
+                    sb.append(i == lines / 2 ? "本次口令是 7391-QK，请记住。\n" : "这是第 " + i + " 行填充内容，与问题无关。\n");
+                }
+                String reply = ask(p, model, sb + "\n上面给出的口令是什么？只回答口令。", timeout);
+                boolean found = reply != null && reply.contains("7391");
+                items.add(item("context", "长上下文", found,
+                        (found ? "找到了" : "没找到") + "窗口 80% 处内容里的口令（窗口 " + window + "）"));
+            } catch (RuntimeException e) {
+                items.add(item("context", "长上下文", false, truncate(e.getMessage(), 160)));
+            }
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("at", LocalDateTime.now().withNano(0).toString());
+        result.put("model", model);
+        result.put("signature", capabilitySignature(p));
+        result.put("items", items);
+        try {
+            p.setCapabilityProbe(VISION_JSON.writeValueAsString(result));
+        } catch (Exception e) {
+            throw new IllegalStateException("保存检测结果失败: " + e.getMessage());
+        }
+        return toView(providerRepository.save(p));
+    }
+
+    private String ask(LlmProvider p, String model, String prompt, int timeout) {
+        ChatGeneration generation = new ChatGeneration();
+        generation.setTemperature(0.0);
+        generation.setMaxTokens(256);
+        return completeOnce(p, model, List.of(Map.of("role", "user", "content", prompt)), generation, timeout).content();
+    }
+
+    static boolean validProbeJson(String reply, int count) {
+        if (reply == null) {
+            return false;
+        }
+        String s = reply.strip();
+        if (!s.startsWith("{") || !s.endsWith("}")) {
+            return false;
+        }
+        try {
+            com.fasterxml.jackson.databind.JsonNode n = VISION_JSON.readTree(s);
+            return n.path("count").asInt(-1) == count && n.path("tags").size() == 2 && n.path("done").asBoolean(false);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static Map<String, Object> item(String key, String label, boolean ok, String detail) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("key", key);
+        m.put("label", label);
+        m.put("ok", ok);
+        m.put("detail", detail);
+        return m;
+    }
+
     public String decryptKey(LlmProvider provider) {
         if (provider == null || provider.getApiKeyEncrypted() == null) {
             return null;
@@ -912,6 +1016,9 @@ public class LlmGatewayService {
         view.setLastProbeMessage(provider.getLastProbeMessage());
         view.setLastProbeAt(provider.getLastProbeAt());
         view.setUpdatedAt(provider.getUpdatedAt());
+        view.setCapabilityProbe(provider.getCapabilityProbe());
+        view.setCapabilityStale(provider.getCapabilityProbe() != null
+                && !provider.getCapabilityProbe().contains("\"signature\":\"" + capabilitySignature(provider) + "\""));
         return view;
     }
 
