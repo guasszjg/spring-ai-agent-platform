@@ -38,6 +38,7 @@ public class ChatTraceContext {
     private String serializedTrace;
     private List<String> knowledgeBaseIds;
     private String knowledgeBaseSource;
+    private boolean workflowNodes;
 
     private ChatTraceContext(String agentId, String agentName, Consumer<ChatTraceStep> listener) {
         this.agentId = agentId;
@@ -57,6 +58,24 @@ public class ChatTraceContext {
 
     public static void clear() {
         CURRENT.remove();
+    }
+
+    /** 把当前线程的采集器换回 previous；内部又跑了一次完整对话（它会开始并清掉自己的采集器）时用 */
+    public static void restore(ChatTraceContext previous) {
+        if (previous == null) {
+            CURRENT.remove();
+        } else {
+            CURRENT.set(previous);
+        }
+    }
+
+    /** 开启后工作流执行器把每个节点记成一步，检索、模型、工具的步骤挂在节点下面 */
+    public void traceWorkflowNodes() {
+        this.workflowNodes = true;
+    }
+
+    public boolean tracesWorkflowNodes() {
+        return workflowNodes;
     }
 
     public String getTraceId() {

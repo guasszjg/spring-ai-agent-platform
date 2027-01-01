@@ -39,7 +39,8 @@ public class WorkflowController {
     }
 
     public record RunRequest(WorkflowDefinition definition, String message, Map<String, Object> inputs,
-                             Boolean realTools, String session, List<com.shimeta.model.ChatMessage> history) {
+                             Boolean realTools, String session, List<com.shimeta.model.ChatMessage> history,
+                             Boolean trace) {
     }
 
     public record NodeRunRequest(WorkflowDefinition definition, String nodeId, String message,
@@ -253,6 +254,12 @@ public class WorkflowController {
         };
         java.util.concurrent.CompletableFuture.runAsync(() -> {
             CurrentActor.set(actor);
+            // 调用链分析默认关；打开时每一步实时推 step 事件，结束前推一份完整的 trace 事件
+            com.shimeta.trace.ChatTraceContext trace = null;
+            if (Boolean.TRUE.equals(request.trace())) {
+                trace = com.shimeta.trace.ChatTraceContext.begin(id, "工作流试运行", step -> send.accept("step", step));
+                trace.traceWorkflowNodes();
+            }
             try {
                 WorkflowExecutor.Result result = runtime.debug(actor, id, request.definition(), request.message(),
                         request.inputs(), Boolean.TRUE.equals(request.realTools()), request.session(), request.history(),
@@ -267,11 +274,19 @@ public class WorkflowController {
                                 return closed.get();
                             }
                         });
+                if (trace != null) {
+                    send.accept("trace", trace.snapshotOk(result.model(), null, null, null,
+                            result.promptTokens(), 0, result.completionTokens()));
+                }
                 send.accept("done", result);
             } catch (Exception e) {
-                send.accept("error", Map.of("message",
-                        e.getMessage() == null ? "运行失败" : e.getMessage()));
+                String message = e.getMessage() == null ? "运行失败" : e.getMessage();
+                if (trace != null) {
+                    send.accept("trace", trace.snapshotError(message));
+                }
+                send.accept("error", Map.of("message", message));
             } finally {
+                com.shimeta.trace.ChatTraceContext.clear();
                 CurrentActor.clear();
                 emitter.complete();
             }

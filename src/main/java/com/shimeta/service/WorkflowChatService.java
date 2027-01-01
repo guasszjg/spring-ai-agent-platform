@@ -658,7 +658,14 @@ public class WorkflowChatService {
         request.setChannel("workflow");
         request.setEvaluation(true);
         request.setTraceEnabled(false);
-        var response = chat.chat(request);
+        // 智能体对话会开始并清掉自己的链路采集器，跑完换回工作流的
+        var trace = com.shimeta.trace.ChatTraceContext.current();
+        com.shimeta.model.ChatResponse response;
+        try {
+            response = chat.chat(request);
+        } finally {
+            com.shimeta.trace.ChatTraceContext.restore(trace);
+        }
         if (response == null || response.getReply() == null || Boolean.TRUE.equals(response.getDegraded())) {
             return WorkflowExecutor.Called.failure("智能体没有正常回答");
         }

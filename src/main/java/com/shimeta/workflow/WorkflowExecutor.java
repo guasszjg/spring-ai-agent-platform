@@ -1,5 +1,6 @@
 package com.shimeta.workflow;
 
+import com.shimeta.trace.ChatTraceContext;
 import com.shimeta.workflow.WorkflowDefinition.Edge;
 import com.shimeta.workflow.WorkflowDefinition.Node;
 import org.springframework.stereotype.Component;
@@ -300,6 +301,9 @@ public class WorkflowExecutor {
         int completionTokens = 0;
         int llmCalls = 0;
         long deadline = System.currentTimeMillis() + DEADLINE_MS;
+        // 试运行打开了调用链分析时才不为空
+        ChatTraceContext context = ChatTraceContext.current();
+        ChatTraceContext trace = context != null && context.tracesWorkflowNodes() ? context : null;
         // 校验保证无环，节点数就是步数上限
         for (int i = 0; i < nodes.size(); i++) {
             if (System.currentTimeMillis() > deadline) {
@@ -308,6 +312,7 @@ public class WorkflowExecutor {
             long began = System.currentTimeMillis();
             String port = "next";
             String detail = null;
+            String traced = trace == null ? null : traceStart(trace, current, query, variables);
             switch (current.type()) {
                 case WorkflowDefinition.BRANCH -> {
                     port = "default";
@@ -663,6 +668,7 @@ public class WorkflowExecutor {
                         text.append(n == 0 ? "\n\n" : "\n").append(n + 1).append(". ").append(labels.get(n));
                     }
                     path.add(new Step(current.id(), current.type(), null, "等用户选择", 0));
+                    traceEnd(trace, traced, current, null, "等用户选择", variables);
                     return new Result(text.toString(), path, images, videos, promptTokens, completionTokens, model,
                             faqId, labels, only != null ? null : new Pause(current.id(), query, variables));
                 }
@@ -670,6 +676,7 @@ public class WorkflowExecutor {
                     List<Map<?, ?>> fields = WorkflowValidator.items(current, "fields");
                     String intro = render(current.config().get("text"), variables);
                     path.add(new Step(current.id(), current.type(), null, "等用户填写", 0));
+                    traceEnd(trace, traced, current, null, "等用户填写", variables);
                     Result asked = result(formPrompt(intro, fields), path, images, videos, promptTokens,
                             completionTokens, model, faqId, figures);
                     return new Result(asked.reply(), path, images, videos, promptTokens, completionTokens, model,
@@ -710,18 +717,90 @@ public class WorkflowExecutor {
                 case WorkflowDefinition.END -> {
                     // 单节点调试结束节点时同样从这里返回
                     path.add(new Step(current.id(), current.type(), null, null, 0));
+                    traceEnd(trace, traced, current, null, null, variables);
                     return result(reply, path, images, videos, promptTokens, completionTokens, model, faqId, figures);
                 }
                 default -> {
                 }
             }
             path.add(new Step(current.id(), current.type(), port, detail, System.currentTimeMillis() - began));
+            traceEnd(trace, traced, current, port, detail, variables);
             if (only != null) {
                 return result(reply, path, images, videos, promptTokens, completionTokens, model, faqId, figures);
             }
             current = nodes.get(out.get(current.id()).get(port));
         }
         throw new IllegalStateException("流程没有走到结束节点");
+    }
+
+    private static final int TRACE_VALUE_CHARS = 2000;
+
+    /** 记一个节点开始：带上它配置里引用到的上游值，并让后面的检索、模型、工具步骤挂在它下面 */
+    private static String traceStart(ChatTraceContext trace, Node node, String query, Map<String, Object> variables) {
+        Map<String, Object> inputs = new LinkedHashMap<>();
+        inputs.put("query", brief(query, TRACE_VALUE_CHARS));
+        references(node.config(), variables, inputs);
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("nodeId", node.id());
+        detail.put("nodeType", node.type());
+        detail.put("inputs", inputs);
+        String id = trace.startStep("NODE", node.id(), null, detail);
+        trace.pushParent(id);
+        return id;
+    }
+
+    private static void traceEnd(ChatTraceContext trace, String id, Node node, String port, String note,
+                                 Map<String, Object> variables) {
+        if (trace == null || id == null) {
+            return;
+        }
+        Map<String, Object> outputs = new LinkedHashMap<>();
+        String prefix = node.id() + ".";
+        variables.forEach((key, value) -> {
+            if (key.startsWith(prefix) && outputs.size() < 20) {
+                outputs.put(key.substring(prefix.length()), brief(String.valueOf(value), TRACE_VALUE_CHARS));
+            }
+        });
+        Map<String, Object> detail = new LinkedHashMap<>();
+        if (port != null) {
+            detail.put("port", port);
+        }
+        if (!outputs.isEmpty()) {
+            detail.put("outputs", outputs);
+        }
+        trace.popParent(id);
+        if ("error".equals(port)) {
+            trace.failStep(id, note == null ? "节点出错" : note, detail);
+        } else {
+            trace.finishStep(id, note, detail);
+        }
+    }
+
+    private static String brief(String text, int max) {
+        return ChatTraceContext.truncate(text, max);
+    }
+
+    /** 找出配置里 {{节点.字段}} 引用和条件左值，记下运行时实际取到的值 */
+    private static void references(Object config, Map<String, Object> variables, Map<String, Object> out) {
+        if (config instanceof Map<?, ?> map) {
+            if (map.get("from") instanceof String from && map.get("field") instanceof String field) {
+                put(from + "." + field, variables, out);
+            }
+            map.values().forEach(v -> references(v, variables, out));
+        } else if (config instanceof List<?> list) {
+            list.forEach(v -> references(v, variables, out));
+        } else if (config instanceof String text) {
+            Matcher m = WorkflowDefinition.REFERENCE.matcher(text);
+            while (m.find()) {
+                put(m.group(1) + "." + m.group(2), variables, out);
+            }
+        }
+    }
+
+    private static void put(String key, Map<String, Object> variables, Map<String, Object> out) {
+        if (variables.containsKey(key) && out.size() < 20) {
+            out.put(key, brief(String.valueOf(variables.get(key)), TRACE_VALUE_CHARS));
+        }
     }
 
     static final int MAX_LOOP = 10;
