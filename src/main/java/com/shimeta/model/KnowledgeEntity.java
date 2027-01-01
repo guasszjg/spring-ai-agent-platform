@@ -46,6 +46,10 @@ public class KnowledgeEntity {
     @Column(columnDefinition = "TEXT")
     private String attributes;
 
+    /** 别名，JSON 数组（v4.0，V102）；null 表示还没补算 */
+    @Column(columnDefinition = "TEXT")
+    private String aliases;
+
     @Column(nullable = false, length = 16)
     private String source = "PARSE";
 
@@ -83,6 +87,8 @@ public class KnowledgeEntity {
     public void setCategory(String category) { this.category = category; }
     public String getAttributes() { return attributes; }
     public void setAttributes(String attributes) { this.attributes = attributes; }
+    public String getAliases() { return aliases; }
+    public void setAliases(String aliases) { this.aliases = aliases; }
     public String getSource() { return source; }
     public void setSource(String source) { this.source = source; }
     public String getStatus() { return status; }

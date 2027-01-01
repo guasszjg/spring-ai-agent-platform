@@ -181,7 +181,19 @@ public class KnowledgeBase {
     @Column(name = "entity_answer", nullable = false)
     private Boolean entityAnswer = true;
 
+    /** v4.0：哪些字段的值算别名（逗号分开的字段词），空用默认值 */
+    @Column(name = "entity_alias_keys", length = 300)
+    private String entityAliasKeys;
+
+    /** v4.0：名称只差一个字时让回答先反问「您是问××吗」，默认关 */
+    @Column(name = "entity_typo_suggest", nullable = false)
+    private Boolean entityTypoSuggest = false;
+
     public Boolean getEntityAnswer() { return entityAnswer; }
+    public String getEntityAliasKeys() { return entityAliasKeys; }
+    public void setEntityAliasKeys(String entityAliasKeys) { this.entityAliasKeys = entityAliasKeys; }
+    public Boolean getEntityTypoSuggest() { return entityTypoSuggest; }
+    public void setEntityTypoSuggest(Boolean entityTypoSuggest) { this.entityTypoSuggest = entityTypoSuggest; }
     public void setEntityAnswer(Boolean entityAnswer) { this.entityAnswer = entityAnswer; }
 
     /** M4 以图检索（V85，默认关）：用图片向量按画面内容找图；门槛为空用默认值 */

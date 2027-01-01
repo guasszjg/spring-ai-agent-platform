@@ -36,6 +36,15 @@ public class KnowledgeEntityController {
     public record PreviewRequest(String query) {
     }
 
+    public record AliasRequest(String aliasKeys, Boolean typoSuggest) {
+    }
+
+    @PutMapping("/api/knowledge-bases/{id}/entities/aliases")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> aliases(@PathVariable String id, @RequestBody AliasRequest body) {
+        return wrap(() -> service.setAliasSettings(id, body == null ? null : body.aliasKeys(),
+                body == null ? null : body.typoSuggest(), CurrentActor.get()), "已保存");
+    }
+
     /** 人工确认 / 排除 / 撤销标签：{"ids": [...], "tag": "火锅", "action": "CONFIRM|EXCLUDE|CLEAR"} */
     public record DecideRequest(List<String> ids, String tag, String action) {
     }

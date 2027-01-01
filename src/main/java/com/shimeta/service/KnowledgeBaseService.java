@@ -924,6 +924,19 @@ public class KnowledgeBaseService {
             }
 
             StringBuilder body = new StringBuilder();
+            if (entityService != null) {
+                try {
+                    String typo = entityService.typoHint(knowledgeBaseIds, query);
+                    if (typo != null) {
+                        body.append(typo).append("\n\n");
+                        if (traceCtx != null) {
+                            traceCtx.recordInstantStep("KB_RETRIEVE", "可能的笔误", "ok", typo, null);
+                        }
+                    }
+                } catch (RuntimeException e) {
+                    log.warn("查错别字候选失败: {}", e.getMessage());
+                }
+            }
             if (entityAnswer != null && entityAnswer.block() != null) {
                 body.append(entityAnswer.block()).append("\n\n");
             }

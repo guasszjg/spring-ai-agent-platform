@@ -60,8 +60,15 @@ public final class EntityQuery {
      */
     public record Candidate(String id, String knowledgeBaseId, String name, String location, String category,
                             Map<String, String> fields, Set<String> tags, Set<String> excluded,
-                            Map<String, Integer> templateFields) {
+                            Map<String, Integer> templateFields, List<String> aliases) {
+        public Candidate(String id, String knowledgeBaseId, String name, String location, String category,
+                         Map<String, String> fields, Set<String> tags, Set<String> excluded,
+                         Map<String, Integer> templateFields) {
+            this(id, knowledgeBaseId, name, location, category, fields, tags, excluded, templateFields, List.of());
+        }
+
         public Candidate {
+            aliases = aliases == null ? List.of() : aliases;
             fields = fields == null ? Map.of() : fields;
             tags = tags == null ? Set.of() : tags;
             excluded = excluded == null ? Set.of() : excluded;
@@ -366,10 +373,22 @@ public final class EntityQuery {
             }
             best = new Hit(c, Level.POSSIBLE_PARTIAL, "名称", name);
         }
+        // 条件词就是这个条目的别名：等于叫了它的名字
+        String termKey = EntityAliases.matchKey(term);
+        for (String alias : c.aliases()) {
+            if (EntityAliases.matchKey(alias).equals(termKey)) {
+                return new Hit(c, Level.CONFIRMED_NAME, "别名", alias);
+            }
+        }
         for (Map.Entry<String, String> e : c.fields().entrySet()) {
             String key = e.getKey().strip();
             String value = e.getValue();
             if (value == null || LOCATION_KEYS.contains(key) || !value.toLowerCase(Locale.ROOT).contains(term)) {
+                continue;
+            }
+            // 拉丁缩写在别名字段里只认整词（「HH」不算命中「HHK」）
+            if (EntityAliases.latinOnly(term) && c.aliases().stream().anyMatch(value::contains)
+                    && !EntityAliases.mentions(value, term)) {
                 continue;
             }
             Level level;

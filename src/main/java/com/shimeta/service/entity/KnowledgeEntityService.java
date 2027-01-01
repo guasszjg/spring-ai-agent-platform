@@ -86,6 +86,7 @@ public class KnowledgeEntityService {
     public void setProvider(@org.springframework.context.annotation.Lazy SpringAiKnowledgeBaseProvider provider) {
         if (provider != null) {
             provider.setNameHint(this::mentionsName);
+            provider.setAliasExpander(this::standardNames);
         }
     }
 
@@ -115,6 +116,7 @@ public class KnowledgeEntityService {
         String chunkDocId = doc.getExternalDocId() != null ? doc.getExternalDocId() : doc.getId();
         List<KnowledgeDocumentChunk> chunks = chunkRepository.findByDocumentIdOrderByChunkIndexAsc(chunkDocId);
         List<EntityParser.Record> records = EntityParser.parse(documentText(chunks));
+        List<String> aliasKeys = aliasKeys(doc.getKnowledgeBaseId());
         Integer n = tx.execute(s -> {
             Set<String> disabled = new HashSet<>();
             for (KnowledgeEntity e : repository.findByDocumentId(doc.getId())) {
@@ -137,6 +139,7 @@ public class KnowledgeEntityService {
                 e.setNameKey(cut(key, 200));
                 e.setCategory(r.category() == null ? null : cut(r.category(), 200));
                 e.setAttributes(json(r.fields()));
+                e.setAliases(jsonList(EntityAliases.extract(r.name(), r.fields(), aliasKeys)));
                 e.setStatus(disabled.contains(key) ? KnowledgeEntity.DISABLED : KnowledgeEntity.ACTIVE);
                 byKey.put(uniq, e);
             }
@@ -194,6 +197,7 @@ public class KnowledgeEntityService {
 
     void sweep() {
         try {
+            backfillAliases(repository.findByAliasesIsNull());
             for (KnowledgeDocument doc : documentRepository.findByEntityScannedAtIsNullAndIndexingStatus("completed")) {
                 if (com.shimeta.model.KnowledgeFigure.isImageItemDoc(doc.getExternalDocId())) {
                     continue;
@@ -221,6 +225,80 @@ public class KnowledgeEntityService {
             }
         });
         return Map.of("documents", docs.size());
+    }
+
+    // ==================== 别名（v4.0） ====================
+
+    private List<String> aliasKeys(String kbId) {
+        return EntityAliases.keys(kbRepository.findById(kbId).map(KnowledgeBase::getEntityAliasKeys).orElse(null));
+    }
+
+    /** 按条目已有的字段算别名，不用重新解析文档 */
+    private void backfillAliases(List<KnowledgeEntity> entities) {
+        if (entities == null || entities.isEmpty()) {
+            return;
+        }
+        Map<String, List<String>> keys = new HashMap<>();
+        for (KnowledgeEntity e : entities) {
+            e.setAliases(jsonList(EntityAliases.extract(e.getName(), attrs(e),
+                    keys.computeIfAbsent(e.getKnowledgeBaseId(), this::aliasKeys))));
+        }
+        repository.saveAll(entities);
+        entities.stream().map(KnowledgeEntity::getKnowledgeBaseId).distinct().forEach(cache::remove);
+    }
+
+    /** 改别名字段词、错别字候选开关 */
+    public Map<String, Object> setAliasSettings(String kbId, String keys, Boolean typoSuggest, CurrentActor actor) {
+        KnowledgeBase kb = requireManage(kbId, actor);
+        if (keys != null) {
+            String joined = String.join(",", EntityAliases.keys(keys));
+            if (joined.length() > 300) {
+                throw new IllegalArgumentException("别名字段词太长，最多 300 个字");
+            }
+            kb.setEntityAliasKeys(joined.equals(EntityAliases.DEFAULT_KEYS) ? null : joined);
+        }
+        if (typoSuggest != null) {
+            kb.setEntityTypoSuggest(typoSuggest);
+        }
+        kbRepository.save(kb);
+        if (keys != null) {
+            backfillAliases(repository.findByKnowledgeBaseIdOrderByNameAsc(kbId));
+        }
+        return Map.of("aliasKeys", String.join(",", EntityAliases.keys(kb.getEntityAliasKeys())),
+                "typoSuggest", Boolean.TRUE.equals(kb.getEntityTypoSuggest()));
+    }
+
+    /** 问题里用别名叫到的条目，返回标准名（检索时一起查） */
+    public List<String> standardNames(String kbId, String query) {
+        if (kbId == null || query == null || query.isBlank()) {
+            return List.of();
+        }
+        return candidates(kbId).stream()
+                .filter(c -> !EntityAliases.mentions(query, c.name())
+                        && c.aliases().stream().anyMatch(a -> EntityAliases.mentions(query, a)))
+                .map(EntityQuery.Candidate::name).distinct().limit(3).toList();
+    }
+
+    /** 开了错别字候选的知识库里，问题可能写错一个字时给模型的提示；没有返回 null */
+    public String typoHint(Collection<String> kbIds, String query) {
+        Map<String, String> names = new LinkedHashMap<>();
+        for (String kbId : new java.util.LinkedHashSet<>(kbIds == null ? List.<String>of() : kbIds)) {
+            KnowledgeBase kb = kbId == null ? null : kbRepository.findById(kbId).orElse(null);
+            if (kb == null || !Boolean.TRUE.equals(kb.getEntityTypoSuggest()) || Boolean.FALSE.equals(kb.getEnabled())) {
+                continue;
+            }
+            for (EntityQuery.Candidate c : candidates(kbId)) {
+                names.putIfAbsent(c.name(), c.name());
+                c.aliases().forEach(a -> names.putIfAbsent(a, c.name()));
+            }
+        }
+        List<EntityAliases.Typo> typos = EntityAliases.typos(query, names, 2);
+        if (typos.isEmpty()) {
+            return null;
+        }
+        return "【可能的笔误】" + typos.stream().map(t -> "问题里的「" + t.written() + "」可能是指「" + t.name() + "」")
+                .collect(java.util.stream.Collectors.joining("；"))
+                + "。先问用户「您是问" + typos.get(0).name() + "吗？」，不要直接当成就是它来回答。";
     }
 
     // ==================== 管理 ====================
@@ -298,7 +376,7 @@ public class KnowledgeEntityService {
             if ("TEMPLATE".equalsIgnoreCase(quality) && tpl.isEmpty() || "DECIDED".equalsIgnoreCase(quality) && d == null) {
                 continue;
             }
-            String text = (e.getName() + " " + e.getCategory() + " " + attrs.values() + " "
+            String text = (e.getName() + " " + e.getAliases() + " " + e.getCategory() + " " + attrs.values() + " "
                     + (d == null ? "" : d.getTags() + " " + d.getExcludedTags())).toLowerCase(Locale.ROOT);
             if (!kw.isEmpty() && !text.contains(kw)) {
                 continue;
@@ -306,6 +384,7 @@ public class KnowledgeEntityService {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("id", e.getId());
             row.put("name", e.getName());
+            row.put("aliases", list(e.getAliases()));
             row.put("category", e.getCategory());
             row.put("location", loc);
             row.put("attributes", attrs);
@@ -332,6 +411,8 @@ public class KnowledgeEntityService {
         out.put("decidedCount", decisions.size());
         out.put("categories", categories);
         out.put("entityAnswer", !Boolean.FALSE.equals(kb.getEntityAnswer()));
+        out.put("aliasKeys", String.join(",", EntityAliases.keys(kb.getEntityAliasKeys())));
+        out.put("typoSuggest", Boolean.TRUE.equals(kb.getEntityTypoSuggest()));
         out.put("pendingDocuments", documentRepository.findByKnowledgeBaseId(kb.getId()).stream()
                 .filter(x -> x.getEntityScannedAt() == null && "completed".equals(x.getIndexingStatus())).count());
         return out;
@@ -521,7 +602,7 @@ public class KnowledgeEntityService {
         String q = EntityParser.nameKey(query);
         for (EntityQuery.Candidate c : candidates(kbId)) {
             String k = EntityParser.nameKey(c.name());
-            if (k.length() >= 2 && q.contains(k)) {
+            if (k.length() >= 2 && q.contains(k) || c.aliases().stream().anyMatch(a -> EntityAliases.mentions(query, a))) {
                 return true;
             }
         }
@@ -558,7 +639,27 @@ public class KnowledgeEntityService {
     static EntityQuery.Candidate candidate(KnowledgeEntity e, Map<String, String> attrs, Set<String> tags, Set<String> excluded,
                                            Map<String, Integer> templateFields) {
         return new EntityQuery.Candidate(e.getId(), e.getKnowledgeBaseId(), e.getName(), location(attrs), e.getCategory(),
-                attrs, tags, excluded, templateFields);
+                attrs, tags, excluded, templateFields, list(e.getAliases()));
+    }
+
+    static List<String> list(String json) {
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        try {
+            return new ObjectMapper().readValue(json, new TypeReference<List<String>>() {
+            });
+        } catch (Exception e) {
+            return List.of();
+        }
+    }
+
+    private String jsonList(List<String> values) {
+        try {
+            return mapper.writeValueAsString(values);
+        } catch (Exception e) {
+            return "[]";
+        }
     }
 
     /** 不算「照抄」的字段：位置、分类、时间这些天然会重复 */

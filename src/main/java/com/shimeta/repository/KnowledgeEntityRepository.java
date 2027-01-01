@@ -21,6 +21,9 @@ public interface KnowledgeEntityRepository extends JpaRepository<KnowledgeEntity
 
     long countByKnowledgeBaseId(String knowledgeBaseId);
 
+    /** 升级前提取的条目还没有别名 */
+    List<KnowledgeEntity> findByAliasesIsNull();
+
     @Modifying
     @Query("DELETE FROM KnowledgeEntity e WHERE e.documentId = :docId")
     int deleteByDocumentId(@Param("docId") String documentId);

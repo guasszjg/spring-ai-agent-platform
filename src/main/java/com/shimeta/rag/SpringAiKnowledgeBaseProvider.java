@@ -966,6 +966,7 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
 
         boolean usedPg = false;
         int keywordDroppedByCoverage = 0;
+        String keywordQuery = keywordQuery(kbId, effectiveQuery);
         if (pgChunkSearch != null && !isImageQuery) {
             if (!"keyword_search".equals(searchMethod)) {
                 List<PgChunkSearch.Hit> vHits = pgChunkSearch.vectorSearch(kbId, queryVec, recallK);
@@ -976,7 +977,7 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
                 }
             }
             List<Bm25KeywordIndex.Hit> bm25Hits = !"semantic_search".equals(searchMethod) && bm25Index != null
-                    ? bm25Index.search(kbId, effectiveQuery, recallK) : List.of();
+                    ? bm25Index.search(kbId, keywordQuery, recallK) : List.of();
             if ("hybrid_search".equals(searchMethod) && !bm25Hits.isEmpty()) {
                 double minScore = bm25Index.fusionMinScore();
                 double minCoverage = bm25Index.fusionMinCoverage();
@@ -994,7 +995,7 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
             } else if (!"semantic_search".equals(searchMethod) && keywordDroppedByCoverage == 0) {
                 // BM25 有结果、只是全部因为只命中背景词被过滤时，不再退回数据库关键词匹配和按词打分补位：
                 // 那两种方式没有覆盖度判断，会把刚过滤掉的无关条目（如只含「商场」的）重新带回来
-                List<PgChunkSearch.Hit> kHits = pgChunkSearch.keywordSearch(kbId, effectiveQuery, recallK);
+                List<PgChunkSearch.Hit> kHits = pgChunkSearch.keywordSearch(kbId, keywordQuery, recallK);
                 for (PgChunkSearch.Hit hit : kHits) {
                     keywordIds.add(hit.id());
                     keywordScoreById.put(hit.id(), hit.distanceOrRank());
@@ -1483,6 +1484,25 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
     /** v2.3.0：问题里是否出现了结构化条目的名称（由结构化条目服务注入；为空时不判断） */
     private java.util.function.BiPredicate<String, String> nameHint;
 
+    /** 问题里用别名叫到的条目的标准名：关键词检索时一起查 */
+    private java.util.function.BiFunction<String, String, List<String>> aliasExpander;
+
+    public void setAliasExpander(java.util.function.BiFunction<String, String, List<String>> aliasExpander) {
+        this.aliasExpander = aliasExpander;
+    }
+
+    private String keywordQuery(String kbId, String query) {
+        if (aliasExpander == null) {
+            return query;
+        }
+        try {
+            List<String> names = aliasExpander.apply(kbId, query);
+            return names.isEmpty() ? query : query + " " + String.join(" ", names);
+        } catch (RuntimeException e) {
+            return query;
+        }
+    }
+
     public void setNameHint(java.util.function.BiPredicate<String, String> nameHint) {
         this.nameHint = nameHint;
     }
@@ -1491,6 +1511,9 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
     static final String WEIGHT_HOWTO = "HOWTO";
     private static final java.util.regex.Pattern CODE_LIKE = java.util.regex.Pattern.compile(
             "[A-Za-z]{1,10}[-_ ]?\\d{2,}|[A-Za-z]+\\d+(?:\\.\\d+)+|\\d{4,}|[A-Z]{2,}[0-9A-Z\\-]*");
+    /** 两个以上连续的字母数字且至少一个字母（英文名、缩写、型号） */
+    private static final java.util.regex.Pattern LATIN_WORD = java.util.regex.Pattern.compile(
+            "(?<![A-Za-z0-9])(?=[0-9]*[A-Za-z])[A-Za-z0-9]{2,}");
     private static final java.util.regex.Pattern HOWTO = java.util.regex.Pattern.compile("怎么|如何|怎样|步骤|操作|设置|方法|流程|为什么|原因");
 
     static boolean isDefaultWeights(Double vectorWeight, Double keywordWeight) {
@@ -1505,7 +1528,7 @@ public class SpringAiKnowledgeBaseProvider implements KnowledgeBaseProvider {
         if (query == null) {
             return null;
         }
-        if (nameHit || CODE_LIKE.matcher(query).find()) {
+        if (nameHit || CODE_LIKE.matcher(query).find() || LATIN_WORD.matcher(query).find()) {
             return WEIGHT_NAME;
         }
         if (HOWTO.matcher(query).find() && query.strip().length() >= 6) {
