@@ -989,6 +989,7 @@ public class AiChatService {
             }
         }
         String platformList = list;
+        String style = personaStyle(agent, request);
         com.shimeta.rag.deep.AnswerComposer.Answer answer;
         try {
             answer = com.shimeta.rag.deep.AnswerComposer.compose(request.getMessage(), result, found.outcome(),
@@ -996,7 +997,7 @@ public class AiChatService {
                         if (ctx.halted() != null || !ctx.budget().tryAcquire(com.shimeta.rag.deep.Budget.Kind.MODEL, 1)) {
                             throw new IllegalStateException("时间或模型次数用完");
                         }
-                        return askDeepModel(agent, request, system, user + platformList, ctx.limits().timeoutMs(), 1024, usage);
+                        return askDeepModel(agent, request, system + style, user + platformList, ctx.limits().timeoutMs(), 1024, usage);
                     });
         } catch (RuntimeException e) {
             if (!request.isEvaluation()) {
@@ -1114,6 +1115,21 @@ public class AiChatService {
             log.warn("深度检索取证据出错: {}", e.getMessage());
             return null;
         }
+    }
+
+    /** 智能体的系统提示词只用来定语气和排版：深度检索的事实只能来自核对过的资料 */
+    private String personaStyle(Agent agent, ChatRequest request) {
+        String persona = firstNonBlank(request.getPrompt(), agent.getSystemPrompt());
+        if (persona == null || persona.isBlank()) {
+            return "";
+        }
+        var variables = request.getPromptVariablesDraft() != null
+                ? com.shimeta.model.PromptVariable.normalizeList(request.getPromptVariablesDraft())
+                : agent.getPromptVariables();
+        String rendered = buildPromptLayout(persona, agent, request.getMessage(), List.of(), null, null, false,
+                request.getInputs(), List.of(), variables).system();
+        return "\n\n下面是这个智能体的人设，只按它决定称呼、语气、长短和排版。"
+                + "里面写的具体事实不能当作回答依据，和上面的要求冲突时以上面为准。\n<人设>\n" + rendered + "\n</人设>";
     }
 
     private String askDeepModel(Agent agent, ChatRequest request, String system, String user, long timeoutMs,
