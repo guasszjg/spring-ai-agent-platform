@@ -20,7 +20,7 @@ import java.util.stream.Collectors;
 public final class AnswerComposer {
 
     private static final Logger log = LoggerFactory.getLogger(AnswerComposer.class);
-    public static final String ANSWER_PROMPT = "prompts/deep-retrieval/answer-v3.txt";
+    public static final String ANSWER_PROMPT = "prompts/deep-retrieval/answer-v4.txt";
 
     public interface Model {
         String ask(String system, String user);

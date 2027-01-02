@@ -2000,6 +2000,10 @@ public class KnowledgeBaseService {
                         doc.setSha256(sha256);
                         doc.setObjectKey(objectKey);
                         doc = documentRepository.save(doc);
+                        if (entityService != null && "SPRING_AI".equalsIgnoreCase(kb.getProvider())
+                                && "completed".equalsIgnoreCase(doc.getIndexingStatus())) {
+                            entityService.extractLater(doc.getId());
+                        }
                         // 图文模式：事务提交后在后台提取图片（纯文字模式什么都不做）
                         if (eventPublisher != null && kb.textImageMode()) {
                             eventPublisher.publishEvent(new com.shimeta.service.figure.KnowledgeFigureService.DocumentUploadedEvent(kb.getId(), doc.getId()));

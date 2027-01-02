@@ -176,6 +176,22 @@ public class KnowledgeEntityService {
         });
     }
 
+    /** 上传入库后马上提取，不等定时补提取；在事务里时等提交后再做 */
+    public void extractLater(String documentId) {
+        Runnable job = () -> worker.submit(() -> documentRepository.findById(documentId).ifPresent(this::safeExtract));
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            job.run();
+                        }
+                    });
+        } else {
+            job.run();
+        }
+    }
+
     private void safeExtract(KnowledgeDocument doc) {
         try {
             extractDocument(doc);
