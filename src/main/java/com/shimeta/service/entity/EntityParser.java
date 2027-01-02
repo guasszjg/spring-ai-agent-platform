@@ -66,6 +66,38 @@ public final class EntityParser {
         return repeated(out);
     }
 
+    /** 原文里的一段；record 为 null 表示这段不是一条记录 */
+    public record Segment(Record record, String text) {
+    }
+
+    /**
+     * 按【名称】把一段文字切开，不丢字。单个片段里凑不够 {@link #MIN_REPEAT} 条，所以这里不做成批过滤。
+     */
+    public static List<Segment> segments(String text) {
+        List<Segment> out = new ArrayList<>();
+        if (text == null || text.isBlank()) {
+            return out;
+        }
+        String s = joinLines(text);
+        Matcher m = HEAD.matcher(s);
+        List<int[]> heads = new ArrayList<>();
+        while (m.find()) {
+            heads.add(new int[]{m.start(), m.end()});
+        }
+        int first = heads.isEmpty() ? s.length() : heads.get(0)[0];
+        if (!s.substring(0, first).isBlank()) {
+            out.add(new Segment(null, s.substring(0, first).strip()));
+        }
+        for (int i = 0; i < heads.size(); i++) {
+            int end = i + 1 < heads.size() ? heads.get(i + 1)[0] : s.length();
+            String name = s.substring(heads.get(i)[0] + 1, heads.get(i)[1] - 1).strip();
+            Map<String, String> fields = fields(s.substring(heads.get(i)[1], end));
+            Record r = fields.size() < MIN_FIELDS || name.isEmpty() ? null : new Record(name, null, fields);
+            out.add(new Segment(r, s.substring(heads.get(i)[0], end).strip()));
+        }
+        return out;
+    }
+
     /** 只留下字段成批出现的记录 */
     static List<Record> repeated(List<Record> records) {
         Map<String, Integer> keyCount = new java.util.HashMap<>();

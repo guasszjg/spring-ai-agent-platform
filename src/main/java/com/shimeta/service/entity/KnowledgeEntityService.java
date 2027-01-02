@@ -599,14 +599,40 @@ public class KnowledgeEntityService {
         if (kbId == null || query == null || query.isBlank()) {
             return false;
         }
-        String q = EntityParser.nameKey(query);
-        for (EntityQuery.Candidate c : candidates(kbId)) {
-            String k = EntityParser.nameKey(c.name());
-            if (k.length() >= 2 && q.contains(k) || c.aliases().stream().anyMatch(a -> EntityAliases.mentions(query, a))) {
-                return true;
-            }
+        return candidates(kbId).stream().anyMatch(c -> mentioned(query, c));
+    }
+
+    /** 问题里是否点到了这个条目（名称或别名） */
+    public static boolean mentioned(String text, EntityQuery.Candidate c) {
+        String k = EntityParser.nameKey(c.name());
+        return k.length() >= 2 && EntityParser.nameKey(text).contains(k)
+                || c.aliases().stream().anyMatch(a -> EntityAliases.mentions(text, a));
+    }
+
+    /** 问题里点到名称的条目 */
+    public List<EntityQuery.Candidate> named(String kbId, String query) {
+        return candidates(kbId).stream().filter(c -> mentioned(query, c)).toList();
+    }
+
+    /** 取证据用：点到名称的条目在前，后面是按列举、计数匹配到的条目。知识库关了结构化名单时为空 */
+    public List<EntityQuery.Candidate> relevant(String kbId, String query) {
+        KnowledgeBase kb = kbRepository.findById(kbId).orElse(null);
+        if (kb == null || Boolean.FALSE.equals(kb.getEntityAnswer())) {
+            return List.of();
         }
-        return false;
+        java.util.Set<EntityQuery.Candidate> out = new java.util.LinkedHashSet<>(named(kbId, query));
+        EntityQuery.Result r = EntityQuery.match(query, candidates(kbId));
+        if (r != null) {
+            out.addAll(r.matches());
+        }
+        return List.copyOf(out);
+    }
+
+    /** 名称归一化键 → 条目 ID */
+    public Map<String, String> idsByNameKey(String kbId) {
+        Map<String, String> ids = new LinkedHashMap<>();
+        candidates(kbId).forEach(c -> ids.putIfAbsent(EntityParser.nameKey(c.name()), c.id()));
+        return ids;
     }
 
     List<EntityQuery.Candidate> candidates(String kbId) {

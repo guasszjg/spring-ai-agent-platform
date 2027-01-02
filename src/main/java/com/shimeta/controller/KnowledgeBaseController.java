@@ -382,6 +382,23 @@ public class KnowledgeBaseController {
 
     // ==================== 召回测试与索引版本 (Phase P1) ====================
 
+    /** 深度检索调试：一个问题能取到的全部证据 */
+    public record EvidenceRequest(String query, String cursor, Integer maxTokens) {
+    }
+
+    @PostMapping("/{id}/evidence")
+    public ResponseEntity<ApiResponse<com.shimeta.rag.deep.EvidencePage>> evidence(
+            @PathVariable String id,
+            @RequestBody EvidenceRequest req) {
+        try {
+            return ResponseEntity.ok(ApiResponse.ok("取证据完成", knowledgeBaseService.previewEvidence(
+                    id, req.query(), req.cursor(), req.maxTokens(), CurrentActor.get())));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(e.getMessage()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
+        }
+    }
     @PostMapping("/{id}/retrieval-test")
     public ResponseEntity<ApiResponse<RetrievalResult>> testRetrieval(
             @PathVariable String id,

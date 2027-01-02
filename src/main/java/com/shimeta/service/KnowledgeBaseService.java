@@ -39,6 +39,10 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.shimeta.rag.SpringAiKnowledgeBaseProvider;
 import com.shimeta.rag.cache.SemanticCacheService;
+import com.shimeta.rag.deep.EvidenceCollection;
+import com.shimeta.rag.deep.EvidencePage;
+import com.shimeta.rag.deep.QuerySpec;
+import com.shimeta.rag.deep.SourceRef;
 import com.shimeta.rag.graph.GraphRagService;
 import com.shimeta.rag.offline.OfflineRagGovernanceService;
 import com.shimeta.repository.ResourceGrantRepository;
@@ -690,21 +694,7 @@ public class KnowledgeBaseService {
                         : null;
                 try {
                     KnowledgeBaseProvider provider = resolveProvider(kb.getProvider());
-                    RetrievalRequest req = RetrievalRequest.builder()
-                            .knowledgeBaseId(kb.getId())
-                            .query(query)
-                            .topK(kb.getTopK() != null && kb.getTopK() > 0 ? kb.getTopK() : 5)
-                            .scoreThreshold(kb.getScoreThreshold())
-                            .searchMethod(kb.getSearchMethod())
-                            .rerankEnabled(Boolean.TRUE.equals(kb.getRerankEnabled()))
-                            .rerankMode(savedRerankMode(kb))
-                            .vectorWeight(kb.getVectorWeight())
-                            .keywordWeight(kb.getKeywordWeight())
-                            .expandParent(true)
-                            .rewriteEnabled(true)
-                            .maxContextTokens(ContextBudgetPruner.DEFAULT_MAX_CONTEXT_TOKENS)
-                            .build();
-                    List<RetrievedChunk> chunks = provider.retrieve(datasetId, req);
+                    List<RetrievedChunk> chunks = provider.retrieve(datasetId, retrievalRequest(kb, query, true));
                     allChunks.addAll(chunks);
                     if (extStepId != null) {
                         traceCtx.finishStep(extStepId, "召回 " + chunks.size() + " 条片段",
@@ -969,6 +959,105 @@ public class KnowledgeBaseService {
                 traceCtx.popParent(kbStepId);
             }
         }
+    }
+
+    private static RetrievalRequest retrievalRequest(KnowledgeBase kb, String query, boolean cacheEnabled) {
+        return RetrievalRequest.builder()
+                .knowledgeBaseId(kb.getId())
+                .query(query)
+                .topK(kb.getTopK() != null && kb.getTopK() > 0 ? kb.getTopK() : 5)
+                .scoreThreshold(kb.getScoreThreshold())
+                .searchMethod(kb.getSearchMethod())
+                .rerankEnabled(Boolean.TRUE.equals(kb.getRerankEnabled()))
+                .rerankMode(savedRerankMode(kb))
+                .vectorWeight(kb.getVectorWeight())
+                .keywordWeight(kb.getKeywordWeight())
+                .expandParent(true)
+                .rewriteEnabled(true)
+                .cacheEnabled(cacheEnabled)
+                .maxContextTokens(ContextBudgetPruner.DEFAULT_MAX_CONTEXT_TOKENS)
+                .build();
+    }
+
+    /** 调试接口：看一个问题能从这个知识库取到哪些证据 */
+    public EvidencePage previewEvidence(String kbId, String query, String cursor, Integer maxTokens, CurrentActor actor) {
+        KnowledgeBase kb = knowledgeBaseRepository.findById(kbId)
+                .orElseThrow(() -> new IllegalArgumentException("知识库不存在: " + kbId));
+        requireViewable(kb, actor);
+        if (query == null || query.isBlank()) {
+            throw new IllegalArgumentException("问题不能为空");
+        }
+        int budget = maxTokens != null && maxTokens > 0
+                ? Math.min(maxTokens, ContextBudgetPruner.DEFAULT_MAX_CONTEXT_TOKENS)
+                : ContextBudgetPruner.DEFAULT_MAX_CONTEXT_TOKENS;
+        return collectEvidence(List.of(kbId), new QuerySpec(query, cursor), budget);
+    }
+
+    /**
+     * 深度检索取证据：结构化条目、FAQ、文档片段一条一条返回，在拼文本之前。不查权限，由调用方先查。
+     * 检索失败直接抛出：不能把「没查成」当成「没有资料」。
+     */
+    public EvidencePage collectEvidence(List<String> kbIds, QuerySpec q, int maxTokens) {
+        EvidenceCollection evidence = new EvidenceCollection();
+        for (String kbId : new java.util.LinkedHashSet<>(searchableNames(kbIds).keySet())) {
+            KnowledgeBase kb = knowledgeBaseRepository.findById(kbId).orElseThrow();
+            String revision = kb.getActiveIndexVersionId() != null ? kb.getActiveIndexVersionId()
+                    : String.valueOf(kb.getUpdatedAt());
+            Map<String, String> entityIds = Map.of();
+            List<com.shimeta.service.entity.EntityQuery.Candidate> named = List.of();
+            if (entityService != null) {
+                for (var c : entityService.relevant(kbId, q.query())) {
+                    String line = c.fields().entrySet().stream()
+                            .map(f -> f.getKey() + "：" + f.getValue())
+                            .collect(java.util.stream.Collectors.joining("；"));
+                    evidence.add(new SourceRef(kbId, SourceRef.ENTITY, c.id(), revision, c.name()),
+                            c.id(), c.name(), c.fields(), "【" + c.name() + "】" + line, List.of());
+                }
+                entityIds = entityService.idsByNameKey(kbId);
+                named = entityService.named(kbId, q.query());
+            }
+            KnowledgeBaseProvider provider = resolveProvider(kb.getProvider());
+            List<RetrievedChunk> chunks = provider.retrieve(kb.getExternalDatasetId(), retrievalRequest(kb, q.query(), true));
+            if (staleCacheHit(chunks, q.query(), named)) {
+                chunks = provider.retrieve(kb.getExternalDatasetId(), retrievalRequest(kb, q.query(), false));
+            }
+            for (RetrievedChunk c : chunks) {
+                addEvidence(evidence, kbId, revision, c, entityIds);
+            }
+        }
+        return evidence.page(q.cursor(), maxTokens);
+    }
+
+    /** 语义缓存把相近的问题当同一个：问题点了某个名称，缓存结果里却没有，就不能用 */
+    static boolean staleCacheHit(List<RetrievedChunk> chunks, String query,
+                                 List<com.shimeta.service.entity.EntityQuery.Candidate> named) {
+        boolean cached = chunks.stream()
+                .anyMatch(c -> c.metadata() != null && Boolean.TRUE.equals(c.metadata().get("semanticCacheHit")));
+        return cached && named.stream().anyMatch(n -> chunks.stream()
+                .noneMatch(c -> c.content() != null && com.shimeta.service.entity.KnowledgeEntityService.mentioned(c.content(), n)));
+    }
+
+    private void addEvidence(EvidenceCollection evidence, String kbId, String revision, RetrievedChunk c,
+                             Map<String, String> entityIds) {
+        Object faqId = c.metadata() != null ? c.metadata().get("faqId") : null;
+        String faqKey = faqId != null ? faqId.toString() : c.documentId();
+        Optional<KnowledgeFaq> faq = faqKey == null ? Optional.empty()
+                : faqRepository.findByExternalDocId(faqKey).filter(f -> kbId.equals(f.getKnowledgeBaseId()));
+        if (faq.isPresent()) {
+            KnowledgeFaq f = faq.get();
+            List<String> media = new ArrayList<>(parseMediaUrls(f.getImageUrls(), MAX_FAQ_IMAGES));
+            media.addAll(parseMediaUrls(f.getVideoUrls(), MAX_FAQ_VIDEOS));
+            evidence.add(new SourceRef(kbId, SourceRef.FAQ, f.getId(), revision, f.getQuestion()),
+                    null, null, null, "问：" + f.getQuestion() + "\n答：" + f.getAnswer(), media);
+            return;
+        }
+        String sourceId = c.chunkId() != null ? c.chunkId()
+                : c.documentId() + ":" + Integer.toHexString(String.valueOf(c.content()).hashCode());
+        String locator = c.pageNumber() == null ? c.sourceName() : c.sourceName() + " 第 " + c.pageNumber() + " 页";
+        Object figureId = c.metadata() != null ? c.metadata().get("figureId") : null;
+        List<String> media = figureId != null ? List.of(figureId.toString())
+                : c.imageUrl() != null && !c.imageUrl().isBlank() ? List.of(c.imageUrl()) : List.of();
+        evidence.addChunk(new SourceRef(kbId, SourceRef.CHUNK, sourceId, revision, locator), c.content(), entityIds, media);
     }
 
     /**
