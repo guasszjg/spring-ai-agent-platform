@@ -69,6 +69,14 @@ class DeepRoutingTest {
     }
 
     @Test
+    void twoQuestionsSeparatedByCommaAreCompound() {
+        assertEquals(QueryShape.COMPOUND, QueryAnalyzer.analyze("X100 黑屏怎么办，适配器坏了能保修吗").shape());
+        assertEquals(QueryShape.COMPOUND, QueryAnalyzer.analyze("丙店几点开门，能积分吗").shape());
+        // 前半句只是交代身份
+        assertEquals(QueryShape.SIMPLE, QueryAnalyzer.analyze("我是销售部的，住 500 元一晚能报吗").shape());
+    }
+
+    @Test
     void planValidation() {
         String ok = "```json\n{\"subQuestions\":[{\"id\":\"q1\",\"question\":\"3楼不辣的店\"},"
                 + "{\"id\":\"q2\",\"question\":\"这些店积分吗\",\"dependsOn\":[\"q1\"]}]}\n```";

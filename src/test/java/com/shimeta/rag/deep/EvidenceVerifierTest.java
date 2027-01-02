@@ -83,6 +83,15 @@ class EvidenceVerifierTest {
     }
 
     @Test
+    void askingTwoModelsKeepsBothAndSimilarModelsDiffer() {
+        EvidenceVerifier both = verifier("X100 和 X100S 的电源能通用吗");
+        assertTrue(both.accept(e("1", null, Map.of(), "X100 电源 12V 2A")));
+        assertTrue(both.accept(e("2", null, Map.of(), "X100S 电源 12V 3A")));
+        assertFalse(both.accept(e("3", null, Map.of(), "X200 电源 19V 3A")));
+        assertFalse(verifier("X100 怎么重置").accept(e("4", null, Map.of(), "X100S 长按重置")));
+    }
+
+    @Test
     void policyOnlyUsableInsideItsPeriod() {
         RagSourcePolicy p = new RagSourcePolicy();
         p.setValidFrom(LocalDateTime.of(2027, 1, 10, 0, 0));

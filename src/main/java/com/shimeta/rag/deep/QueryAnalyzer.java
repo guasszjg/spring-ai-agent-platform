@@ -19,6 +19,7 @@ public final class QueryAnalyzer {
                     + "你是谁|你能做什么|介绍一下你自己|你有什么功能)[！!。.?？~～\\s]*$", Pattern.CASE_INSENSITIVE);
     private static final Pattern COMPARE = Pattern.compile("区别|不同|对比|相比|比较|哪个好|哪个更|哪一个更|\\bvs\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern ENUM = Pattern.compile("有哪些|哪些|哪几|几家|几个|几种|多少家|多少个|列出|列一下|全部|所有");
+    private static final Pattern QUESTION = Pattern.compile("吗$|呢$|么$|怎么|如何|多少|多久|什么|哪|几[点天年个元分月号时层楼]|能不能|可不可以|有没有|是否");
     private static final Pattern COMPOUND = Pattern.compile("和|以及|分别|、|并且|还有|同时");
 
     private static final String NUMBER = "[0-9０-９]+(?:\\.[0-9]+)?|[零一二两三四五六七八九十百千万]+(?=[元楼层点天月年个岁折次米号分钟小])";
@@ -66,9 +67,15 @@ public final class QueryAnalyzer {
         }
         QueryShape shape = COMPARE.matcher(q).find() ? QueryShape.COMPARE
                 : ENUM.matcher(q).find() ? QueryShape.ENUM
-                : COMPOUND.matcher(q).find() ? QueryShape.COMPOUND
+                : COMPOUND.matcher(q).find() || questions(clauses) > 1 ? QueryShape.COMPOUND
                 : QueryShape.SIMPLE;
         return new Analysis(shape, false, new ArrayList<>(conditions));
+    }
+
+    /** 逗号隔开的问句有几个。「那某某也一样吗」这类追问按条件处理，不算 */
+    private static long questions(String[] clauses) {
+        return java.util.Arrays.stream(clauses)
+                .filter(c -> QUESTION.matcher(c).find() && !FOLLOW.matcher(c).find()).count();
     }
 
     /** 问题里有、给定资料文字里没有的条件 */

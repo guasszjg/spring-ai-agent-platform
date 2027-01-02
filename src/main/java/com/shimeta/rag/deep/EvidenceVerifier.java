@@ -89,18 +89,35 @@ public class EvidenceVerifier {
         if (subject != null && java.util.Arrays.stream(subject.split("和|与|、|以及")).noneMatch(text::contains)) {
             return "没有提到问的对象「" + subject + "」";
         }
-        for (String model : models) {
-            String prefix = model.replaceAll("\\d.*$", "");
-            Matcher other = MODEL.matcher(text);
-            boolean sameFamily = false;
-            while (other.find()) {
-                sameFamily |= other.group().replaceAll("\\d.*$", "").equals(prefix);
-            }
-            if (sameFamily && !text.contains(model)) {
-                return "型号或版本不是 " + model;
-            }
+        String wrong = otherModel(text);
+        if (wrong != null) {
+            return "型号或版本不是 " + wrong;
         }
         return null;
+    }
+
+    /**
+     * 资料里提到了同一系列的型号，却没有一个是问到的，返回问的那个型号。
+     * 问了几个型号时，提到其中任意一个的资料都留下；X100 和 X100S 是两个型号。
+     */
+    private String otherModel(String text) {
+        if (models.isEmpty()) {
+            return null;
+        }
+        List<String> found = new ArrayList<>();
+        Matcher m = MODEL.matcher(text);
+        while (m.find()) {
+            found.add(m.group());
+        }
+        if (found.stream().anyMatch(models::contains)) {
+            return null;
+        }
+        return models.stream().filter(model -> found.stream().anyMatch(f -> family(f).equals(family(model))))
+                .findFirst().orElse(null);
+    }
+
+    private static String family(String model) {
+        return model.replaceAll("\\d.*$", "");
     }
 
     private static boolean sameObject(String entityName, EntityQuery.Candidate c) {

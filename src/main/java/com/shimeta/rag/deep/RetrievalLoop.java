@@ -61,8 +61,9 @@ public class RetrievalLoop {
     public Outcome run(String original, List<QueryPlan.SubQuestion> subs, List<String> conditions) {
         // 拆过题的，先按原问题查一次：子问题的问法可能偏，不能比普通检索拿到的资料还少
         boolean planned = subs.size() > 1 || !subs.get(0).question().equals(original);
-        if (planned && ctx.budget().remaining(Budget.Kind.RETRIEVAL) > subs.size()
-                && fingerprints.add(fingerprint(original, null))) {
+        boolean seeded = planned && ctx.budget().remaining(Budget.Kind.RETRIEVAL) > subs.size()
+                && fingerprints.add(fingerprint(original, null));
+        if (seeded) {
             fetch("q0", new QuerySpec(original), new ArrayList<>());
         }
         Map<String, List<String>> found = new LinkedHashMap<>();
@@ -84,7 +85,8 @@ public class RetrievalLoop {
             List<Gap> gaps = gaps(sub, names, own);
             while (!gaps.isEmpty() && halt == null) {
                 List<String> wanted = gaps.stream().map(Gap::entity).filter(e -> e != null).distinct().toList();
-                String query = query(original, sub.question(), wanted);
+                // 原问题查过了，子问题就用短问句查，问句越长越查不准
+                String query = query(seeded ? sub.question() : original, sub.question(), wanted);
                 if (!fingerprints.add(fingerprint(query, null))) {
                     weak = StopReason.DUPLICATE_QUERY;
                     break;
