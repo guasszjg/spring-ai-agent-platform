@@ -961,6 +961,39 @@ public class KnowledgeBaseService {
         }
     }
 
+    private com.shimeta.repository.RagSourcePolicyRepository sourcePolicyRepository;
+
+    @Autowired(required = false)
+    public void setSourcePolicyRepository(com.shimeta.repository.RagSourcePolicyRepository sourcePolicyRepository) {
+        this.sourcePolicyRepository = sourcePolicyRepository;
+    }
+
+    /** 这个知识库里设过的来源：类型:来源ID → 设置 */
+    private Map<String, com.shimeta.model.RagSourcePolicy> sourcePolicies(String kbId) {
+        Map<String, com.shimeta.model.RagSourcePolicy> out = new java.util.HashMap<>();
+        if (sourcePolicyRepository != null) {
+            sourcePolicyRepository.findByKbId(kbId).forEach(p -> out.put(p.getSourceKind() + ":" + p.getSourceId(), p));
+        }
+        return out;
+    }
+
+    private static boolean usableSource(Map<String, com.shimeta.model.RagSourcePolicy> policies, String kind, String id) {
+        var policy = policies.get(kind + ":" + id);
+        return policy == null || policy.usableAt(java.time.LocalDateTime.now());
+    }
+
+    /** 证据来源的权威等级 */
+    public int sourceAuthority(SourceRef source) {
+        if (sourcePolicyRepository == null || source.documentId() == null) {
+            return com.shimeta.model.RagSourcePolicy.DEFAULT_AUTHORITY;
+        }
+        String kind = SourceRef.FAQ.equals(source.kind())
+                ? com.shimeta.model.RagSourcePolicy.FAQ : com.shimeta.model.RagSourcePolicy.DOCUMENT;
+        return sourcePolicyRepository.findById(com.shimeta.model.RagSourcePolicy.key(source.kbId(), kind, source.documentId()))
+                .map(com.shimeta.model.RagSourcePolicy::getAuthority)
+                .orElse(com.shimeta.model.RagSourcePolicy.DEFAULT_AUTHORITY);
+    }
+
     private static RetrievalRequest retrievalRequest(KnowledgeBase kb, String query, boolean cacheEnabled) {
         return RetrievalRequest.builder()
                 .knowledgeBaseId(kb.getId())
@@ -1011,12 +1044,18 @@ public class KnowledgeBaseService {
                     : String.valueOf(kb.getUpdatedAt());
             Map<String, String> entityIds = Map.of();
             List<com.shimeta.service.entity.EntityQuery.Candidate> named = List.of();
+            var policies = sourcePolicies(kbId);
             if (entityService != null) {
+                Map<String, String> entityDocuments = entityService.documentIds(kbId);
                 for (var c : entityService.relevant(kbId, q.query())) {
+                    String documentId = entityDocuments.get(c.id());
+                    if (!usableSource(policies, com.shimeta.model.RagSourcePolicy.DOCUMENT, documentId)) {
+                        continue;
+                    }
                     String line = c.fields().entrySet().stream()
                             .map(f -> f.getKey() + "：" + f.getValue())
                             .collect(java.util.stream.Collectors.joining("；"));
-                    evidence.add(new SourceRef(kbId, SourceRef.ENTITY, c.id(), revision, c.name()),
+                    evidence.add(new SourceRef(kbId, SourceRef.ENTITY, c.id(), revision, c.name(), documentId),
                             c.id(), c.name(), c.fields(), "【" + c.name() + "】" + line, List.of());
                 }
                 entityIds = entityService.idsByNameKey(kbId);
@@ -1031,7 +1070,7 @@ public class KnowledgeBaseService {
                         : List.of();
             }
             for (RetrievedChunk c : chunks) {
-                addEvidence(evidence, kbId, revision, c, entityIds);
+                addEvidence(evidence, kbId, revision, c, entityIds, policies);
             }
         }
         return evidence.page(q.cursor(), maxTokens);
@@ -1047,16 +1086,19 @@ public class KnowledgeBaseService {
     }
 
     private void addEvidence(EvidenceCollection evidence, String kbId, String revision, RetrievedChunk c,
-                             Map<String, String> entityIds) {
+                             Map<String, String> entityIds, Map<String, com.shimeta.model.RagSourcePolicy> policies) {
         Object faqId = c.metadata() != null ? c.metadata().get("faqId") : null;
         String faqKey = faqId != null ? faqId.toString() : c.documentId();
         Optional<KnowledgeFaq> faq = faqKey == null ? Optional.empty()
                 : faqRepository.findByExternalDocId(faqKey).filter(f -> kbId.equals(f.getKnowledgeBaseId()));
         if (faq.isPresent()) {
             KnowledgeFaq f = faq.get();
+            if (!usableSource(policies, com.shimeta.model.RagSourcePolicy.FAQ, f.getId())) {
+                return;
+            }
             List<String> media = new ArrayList<>(parseMediaUrls(f.getImageUrls(), MAX_FAQ_IMAGES));
             media.addAll(parseMediaUrls(f.getVideoUrls(), MAX_FAQ_VIDEOS));
-            evidence.add(new SourceRef(kbId, SourceRef.FAQ, f.getId(), revision, f.getQuestion()),
+            evidence.add(new SourceRef(kbId, SourceRef.FAQ, f.getId(), revision, f.getQuestion(), f.getId()),
                     null, null, null, "问：" + f.getQuestion() + "\n答：" + f.getAnswer(), media);
             return;
         }
@@ -1066,7 +1108,13 @@ public class KnowledgeBaseService {
         Object figureId = c.metadata() != null ? c.metadata().get("figureId") : null;
         List<String> media = figureId != null ? List.of(figureId.toString())
                 : c.imageUrl() != null && !c.imageUrl().isBlank() ? List.of(c.imageUrl()) : List.of();
-        evidence.addChunk(new SourceRef(kbId, SourceRef.CHUNK, sourceId, revision, locator), c.content(), entityIds, media);
+        String documentId = c.documentId() == null ? null : documentRepository.findByExternalDocId(c.documentId())
+                .map(com.shimeta.model.KnowledgeDocument::getId).orElse(c.documentId());
+        if (!usableSource(policies, com.shimeta.model.RagSourcePolicy.DOCUMENT, documentId)) {
+            return;
+        }
+        evidence.addChunk(new SourceRef(kbId, SourceRef.CHUNK, sourceId, revision, locator, documentId), c.content(),
+                entityIds, media);
     }
 
     /**

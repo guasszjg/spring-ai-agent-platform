@@ -628,6 +628,13 @@ public class KnowledgeEntityService {
         return List.copyOf(out);
     }
 
+    /** 条目 ID → 所在文档 ID */
+    public Map<String, String> documentIds(String kbId) {
+        Map<String, String> ids = new LinkedHashMap<>();
+        repository.findByKnowledgeBaseIdOrderByNameAsc(kbId).forEach(e -> ids.put(e.getId(), e.getDocumentId()));
+        return ids;
+    }
+
     /** 名称归一化键 → 条目 ID */
     public Map<String, String> idsByNameKey(String kbId) {
         Map<String, String> ids = new LinkedHashMap<>();

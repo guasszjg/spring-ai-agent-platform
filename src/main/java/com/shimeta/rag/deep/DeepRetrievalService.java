@@ -16,7 +16,7 @@ import java.util.List;
 
 /**
  * 深度检索入口：分析问题、分流。只给出候选，不写会话、不计量，由调用方提交。
- * 核对和回答生成在后面的步骤接入。
+ * 回答生成在后面的步骤接入。
  */
 @Service
 public class DeepRetrievalService {
@@ -114,14 +114,18 @@ public class DeepRetrievalService {
      * 不能直答的问题：按分流结果取证据。规划不合法时按原问题查一次。
      */
     public RetrievalLoop.Outcome collect(RunContext ctx, String question, Result route, BudgetedSource.Source source,
-                                         java.util.function.Consumer<RetrievalLoop.Round> rounds) {
-        RetrievalLoop loop = new RetrievalLoop(ctx, source, rounds);
+                                         java.util.function.Consumer<RetrievalLoop.Round> rounds,
+                                         java.util.function.Predicate<Evidence> accept) {
+        RetrievalLoop loop = new RetrievalLoop(ctx, source, rounds).only(accept);
         if (route.route() == Route.CATALOG) {
             return loop.catalog(question);
         }
-        List<QueryPlan.SubQuestion> subs = route.plan() != null ? route.plan().subQuestions()
+        return loop.run(question, subQuestions(question, route));
+    }
+
+    public static List<QueryPlan.SubQuestion> subQuestions(String question, Result route) {
+        return route.plan() != null ? route.plan().subQuestions()
                 : List.of(new QueryPlan.SubQuestion("q1", question, List.of(), List.of()));
-        return loop.run(question, subs);
     }
 
     private QueryPlan plan(RunContext ctx, String question, Planner planner, List<String> notes) {

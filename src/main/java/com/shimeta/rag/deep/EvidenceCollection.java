@@ -49,7 +49,7 @@ public class EvidenceCollection {
                 continue;
             }
             SourceRef part = new SourceRef(source.kbId(), source.kind(), source.sourceId() + "#" + (++n),
-                    source.revision(), source.locator());
+                    source.revision(), source.locator(), source.documentId());
             // 整段的图片分不清属于哪一家，拆开后不带
             add(part, entityIds.get(EntityParser.nameKey(r.name())), r.name(), r.fields(), s.text(), List.of());
         }

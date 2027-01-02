@@ -826,7 +826,7 @@ public class AiChatService {
                 && request.getMessage() != null && !request.getMessage().isBlank() && !request.isPromptOverridden();
     }
 
-    /** 深度检索。能直接回答时提交并返回；其余查完证据返回 null，回答仍走后面的普通流程（核对和生成还没接入） */
+    /** 深度检索。能直接回答时提交并返回；其余查完证据返回 null，回答仍走后面的普通流程（生成还没接入） */
     private ChatResponse tryDeepRetrieval(Agent agent, ChatRequest request, List<String> knowledgeBaseIds, StreamSink sink,
                                           long startTime, ChatTraceContext traceCtx, String prepareStepId) {
         com.shimeta.rag.deep.DeepRetrievalService.Result result;
@@ -894,6 +894,12 @@ public class AiChatService {
     private void collectDeepEvidence(com.shimeta.rag.deep.RunContext ctx, String question,
                                      com.shimeta.rag.deep.DeepRetrievalService.Result result, ChatTraceContext traceCtx) {
         try {
+            List<com.shimeta.service.entity.EntityQuery.Candidate> named = new java.util.ArrayList<>();
+            if (entityService != null) {
+                ctx.knowledgeBaseIds().forEach(kbId -> named.addAll(entityService.named(kbId, question)));
+            }
+            var verifier = new com.shimeta.rag.deep.EvidenceVerifier(question, named, result.analysis().conditions(),
+                    e -> knowledgeBaseService.sourceAuthority(e.source()));
             var outcome = deepRetrievalService.collect(ctx, question, result,
                     (query, extra) -> knowledgeBaseService.collectEvidence(ctx.knowledgeBaseIds(), query,
                             com.shimeta.rag.pipeline.ContextBudgetPruner.DEFAULT_MAX_CONTEXT_TOKENS, extra),
@@ -913,16 +919,24 @@ public class AiChatService {
                         traceCtx.recordInstantStep("DEEP_ROUND", "深度检索 · 查资料", "ok",
                                 String.format("命中 %d 条 · 新增 %d 条%s", round.hits(), round.added(),
                                         round.stop() == null ? "" : " · 停止：" + round.stop()), detail);
-                    });
+                    }, verifier::accept);
+            var review = verifier.review(com.shimeta.rag.deep.DeepRetrievalService.subQuestions(question, result),
+                    outcome.evidence());
             if (traceCtx != null) {
                 java.util.Map<String, Object> detail = new java.util.LinkedHashMap<>();
-                detail.put("stopReason", outcome.stop().name());
+                var stop = review.conflicts().isEmpty() ? outcome.stop() : com.shimeta.rag.deep.StopReason.CONFLICT;
+                detail.put("stopReason", stop.name());
+                detail.put("facts", review.facts().stream().limit(20).toList());
+                detail.put("conflicts", review.conflicts());
+                detail.put("dropped", verifier.dropped().stream().limit(20).toList());
                 detail.put("evidence", outcome.evidence().size());
                 detail.put("listComplete", outcome.listComplete());
-                detail.put("missing", outcome.missing());
+                var missing = new java.util.ArrayList<>(outcome.missing());
+                missing.addAll(review.missing());
+                detail.put("missing", missing);
                 traceCtx.recordInstantStep("DEEP_RESULT", "深度检索 · 查完", "ok",
-                        String.format("证据 %d 条 · 缺 %d 项 · %s", outcome.evidence().size(), outcome.missing().size(),
-                                outcome.stop()), detail);
+                        String.format("证据 %d 条 · 丢弃 %d 条 · 缺 %d 项 · 冲突 %d 项 · %s", outcome.evidence().size(),
+                                verifier.dropped().size(), missing.size(), review.conflicts().size(), stop), detail);
             }
         } catch (RuntimeException e) {
             log.warn("深度检索取证据出错: {}", e.getMessage());

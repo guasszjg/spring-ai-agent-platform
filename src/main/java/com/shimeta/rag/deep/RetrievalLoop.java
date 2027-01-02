@@ -35,11 +35,18 @@ public class RetrievalLoop {
     private final Consumer<Round> rounds;
     private final Map<String, Evidence> evidence = new LinkedHashMap<>();
     private final Set<String> fingerprints = new LinkedHashSet<>();
+    private java.util.function.Predicate<Evidence> accept = e -> true;
 
     public RetrievalLoop(RunContext ctx, BudgetedSource.Source source, Consumer<Round> rounds) {
         this.ctx = ctx;
         this.source = new BudgetedSource(ctx, source);
         this.rounds = rounds;
+    }
+
+    /** 核对不通过的证据不算查到 */
+    public RetrievalLoop only(java.util.function.Predicate<Evidence> accept) {
+        this.accept = accept;
+        return this;
     }
 
     /** @param subs 子问题；只有一个且就是原问题时等于一次检索 */
@@ -125,6 +132,9 @@ public class RetrievalLoop {
                 String key = e.source().kbId() + "|" + e.source().kind() + "|" + e.source().sourceId();
                 Evidence known = evidence.get(key);
                 if (known == null) {
+                    if (!accept.test(e)) {
+                        continue;
+                    }
                     known = new Evidence("e" + (evidence.size() + 1), e.source(), e.entityId(), e.entityName(),
                             e.fields(), e.text(), e.truncated(), e.mediaIds());
                     evidence.put(key, known);
