@@ -37,7 +37,7 @@ public class EvidenceVerifier {
 
     private static final Pattern NEGATION = Pattern.compile("不|否|无(?!需|须)|未|除外|暂停|停止");
     /** 问某个对象的位置、联系方式：问号词前面的就是对象 */
-    private static final Pattern SUBJECT = Pattern.compile("^(?:请问)?(.{2,12}?)(?:在哪|在几|在什么|的电话|电话是|的地址|地址是)");
+    private static final Pattern SUBJECT = Pattern.compile("^(?:请问)?(.{2,16}?)(?:都|也)?(?:在哪|在几[楼层]|的电话|电话是|的地址|地址是)");
     private static final Pattern PRONOUN = Pattern.compile("[你我他她它这那哪]");
     private static final Pattern MODEL = Pattern.compile("[a-z]+[-_]?\\d+[a-z0-9.-]*");
 
@@ -85,7 +85,8 @@ public class EvidenceVerifier {
                 && named.stream().noneMatch(c -> sameObject(e.entityName(), c))) {
             return "是别的对象的资料";
         }
-        if (subject != null && !text.contains(subject)) {
+        // 「甲和乙在几层」问的是两个对象，提到任意一个就留下
+        if (subject != null && java.util.Arrays.stream(subject.split("和|与|、|以及")).noneMatch(text::contains)) {
             return "没有提到问的对象「" + subject + "」";
         }
         for (String model : models) {
@@ -146,7 +147,15 @@ public class EvidenceVerifier {
                     .distinct().count();
             List<String> ids = best.stream().map(c -> c.evidence().id()).distinct().toList();
             String entity = k[0].isEmpty() ? null : k[0];
-            if (distinct > 1 && entity != null) {
+            // 同一份文档里的几条记录字段不同，是几个同名对象（例如两层各一家），不是矛盾
+            boolean namesakes = distinct > 1 && best.stream().allMatch(Claim::field)
+                    && best.stream().map(c -> c.evidence().source().documentId()).distinct().count() == 1
+                    && best.get(0).evidence().source().documentId() != null;
+            if (namesakes) {
+                best.stream().map(Claim::value).distinct().forEach(value -> facts.add(new Fact(entity, k[1], value,
+                        polarity(value), best.stream().filter(c -> c.value().equals(value))
+                        .map(c -> c.evidence().id()).distinct().toList())));
+            } else if (distinct > 1 && entity != null) {
                 conflicts.add(new Conflict(entity, k[1], best.stream().map(Claim::value).distinct().toList(), ids));
             } else {
                 String value = best.get(0).value();

@@ -83,6 +83,6 @@ class AnswerComposerTest {
                 route(DeepRetrievalService.Route.SINGLE, null), out, review(), POLICY, List.of(), (s, u) -> {
                     throw new IllegalStateException("超时");
                 }));
-        assertTrue(AnswerComposer.prompt().contains("只复述"));
+        assertTrue(AnswerComposer.prompt().contains("说法不一致"));
     }
 }

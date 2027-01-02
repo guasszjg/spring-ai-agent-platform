@@ -888,7 +888,9 @@ public class AiChatService {
             return commitEntityDirect(agent, request, result.entity(), Agent.ENTITY_AUTO, sink, startTime, traceCtx,
                     prepareStepId);
         }
-        if (result.route() == com.shimeta.rag.deep.DeepRetrievalService.Route.CHITCHAT || knowledgeBaseService == null) {
+        // 无条件的名单题走普通流程：那里有平台按全部条目整理的名单，比按页取证据全
+        if (result.route() == com.shimeta.rag.deep.DeepRetrievalService.Route.CHITCHAT
+                || result.route() == com.shimeta.rag.deep.DeepRetrievalService.Route.CATALOG || knowledgeBaseService == null) {
             return null;
         }
         DeepFindings found = collectDeepEvidence(ctx, request.getMessage(), result, traceCtx);
@@ -978,10 +980,15 @@ public class AiChatService {
                                             com.shimeta.rag.deep.VerifiedPolicy policy, int[] usage, StreamSink sink,
                                             long startTime, ChatTraceContext traceCtx, String prepareStepId) {
         List<String> known = List.of();
+        String list = "";
         if (entityService != null) {
             var all = entityService.answer(ctx.knowledgeBaseIds(), request.getMessage());
             known = all == null ? List.of() : all.knownNames();
+            if (result.analysis().shape() == com.shimeta.rag.deep.QueryShape.ENUM && all != null && all.result() != null) {
+                list = "\n" + com.shimeta.service.entity.EntityQuery.block(all.result());
+            }
         }
+        String platformList = list;
         com.shimeta.rag.deep.AnswerComposer.Answer answer;
         try {
             answer = com.shimeta.rag.deep.AnswerComposer.compose(request.getMessage(), result, found.outcome(),
@@ -989,7 +996,7 @@ public class AiChatService {
                         if (ctx.halted() != null || !ctx.budget().tryAcquire(com.shimeta.rag.deep.Budget.Kind.MODEL, 1)) {
                             throw new IllegalStateException("时间或模型次数用完");
                         }
-                        return askDeepModel(agent, request, system, user, ctx.limits().timeoutMs(), 1024, usage);
+                        return askDeepModel(agent, request, system, user + platformList, ctx.limits().timeoutMs(), 1024, usage);
                     });
         } catch (RuntimeException e) {
             if (!request.isEvaluation()) {

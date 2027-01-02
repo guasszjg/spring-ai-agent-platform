@@ -20,7 +20,7 @@ import java.util.stream.Collectors;
 public final class AnswerComposer {
 
     private static final Logger log = LoggerFactory.getLogger(AnswerComposer.class);
-    public static final String ANSWER_PROMPT = "prompts/deep-retrieval/answer-v1.txt";
+    public static final String ANSWER_PROMPT = "prompts/deep-retrieval/answer-v2.txt";
 
     public interface Model {
         String ask(String system, String user);
@@ -85,7 +85,8 @@ public final class AnswerComposer {
         for (var c : review.conflicts()) {
             line(text, c.entity() + "的" + c.field() + "有不一致的说法，暂时无法确认。");
         }
-        if (policy.showGaps()) {
+        // 模型回答时自己说明哪些没有；按字面判断的缺项只跟在模板后面，否则多是误报
+        if (policy.showGaps() && !modelUsed) {
             Set<String> gaps = new LinkedHashSet<>();
             List<RetrievalLoop.Gap> all = new ArrayList<>(outcome.missing());
             all.addAll(review.missing());

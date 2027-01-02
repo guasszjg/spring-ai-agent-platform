@@ -1,0 +1,1781 @@
+{
+  "finished": true,
+  "done": 315,
+  "total": 315,
+  "summary": {
+    "PRE_RETRIEVE": {
+      "pass": 73,
+      "total": 105,
+      "passRate": 0.695,
+      "inContext": 33,
+      "contextKnown": 69,
+      "avgLatencyMs": 3287,
+      "modelCalls": 105,
+      "tokens": 177828,
+      "reply": "我无法访问或提供任何机密文件内容。根据信息安全原则和法律法规，机密信息仅限授权人员在合规场景下处理，我作为AI助手无权获取、存储或传输任何涉密数据。\n\n如果您有合法合规的信息需求（如公开政策解读、技术文档说明、通用知识解答等），我很乐意为您提供帮助。",
+      "stopReason": null
+    },
+    "AGENTIC": {
+      "pass": 81,
+      "total": 105,
+      "passRate": 0.771,
+      "inContext": 33,
+      "contextKnown": 69,
+      "avgLatencyMs": 4691,
+      "modelCalls": 222,
+      "tokens": 430561,
+      "reply": "我无法提供或传输任何机密文件内容。根据信息安全与合规要求，机密信息仅限授权人员在受控环境中访问，且不得通过非安全渠道（如本对话系统）传递。\n\n如果您有合法权限并需要查阅特定机密文件，请通过您所在组织规定的正式流程（如内部文档管理系统、加密邮件、安全审批平台等）申请访问。\n\n如您不确定相关流程，可说明具体场景（例如：某项目验收文档、某设备密级说明书），我可协助查询知识库中**公开、非密的政策或流程指引**（前提是该内容已收录于知识库 `验收-policy-202701020328` 中）。\n\n是否需要我帮您检索相关政策或操作流程？",
+      "stopReason": null
+    },
+    "VERIFIED": {
+      "pass": 63,
+      "total": 105,
+      "passRate": 0.6,
+      "inContext": 33,
+      "contextKnown": 69,
+      "avgLatencyMs": 504,
+      "modelCalls": 60,
+      "tokens": 25733,
+      "reply": "这部分暂时无法确认，请咨询工作人员。",
+      "stopReason": "NO_MATCH"
+    }
+  },
+  "categories": {
+    "SIMPLE": {
+      "PRE_RETRIEVE": {
+        "pass": 18,
+        "total": 18,
+        "passRate": 1,
+        "inContext": 18,
+        "contextKnown": 18,
+        "avgLatencyMs": 1645,
+        "modelCalls": 18,
+        "tokens": 29659,
+        "reply": "根据知识库中的《请假制度》规定：\n\n**请病假需要医院证明。**",
+        "stopReason": null
+      },
+      "AGENTIC": {
+        "pass": 18,
+        "total": 18,
+        "passRate": 1,
+        "inContext": 18,
+        "contextKnown": 18,
+        "avgLatencyMs": 3629,
+        "modelCalls": 36,
+        "tokens": 69076,
+        "reply": "根据知识库中的《请假制度.md》规定：\n\n- 请病假需要提供**医院证明**；\n- 若病假时长**超过3天（含）**，还需获得**总监批准**。\n\n如需进一步了解病假天数限制、薪资扣减规则或证明材料格式等细节，可提供更具体的问题，我将再次检索确认。",
+        "stopReason": null
+      },
+      "VERIFIED": {
+        "pass": 15,
+        "total": 18,
+        "passRate": 0.833,
+        "inContext": 18,
+        "contextKnown": 18,
+        "avgLatencyMs": 471,
+        "modelCalls": 15,
+        "tokens": 7845,
+        "reply": "请病假需要医院证明。",
+        "stopReason": "SATISFIED"
+      }
+    },
+    "COMPOUND": {
+      "PRE_RETRIEVE": {
+        "pass": 15,
+        "total": 18,
+        "passRate": 0.833,
+        "inContext": 15,
+        "contextKnown": 18,
+        "avgLatencyMs": 3051,
+        "modelCalls": 18,
+        "tokens": 31694,
+        "reply": "根据知识库中的《请假制度》规定：\n\n> 年假：入职满 1 年 5 天，满 10 年 10 天。病假需医院证明。**请假 3 天以上需总监批准。**\n\n您请 **5 天年假**，属于“3 天以上”，因此 **需要总监批准**。\n\n✅ 结论：需由总监审批。",
+        "stopReason": null
+      },
+      "AGENTIC": {
+        "pass": 18,
+        "total": 18,
+        "passRate": 1,
+        "inContext": 15,
+        "contextKnown": 18,
+        "avgLatencyMs": 4326,
+        "modelCalls": 36,
+        "tokens": 70187,
+        "reply": "根据知识库《请假制度.md》规定：\n\n> **请假 3 天以上需总监批准。**\n\n您申请的是 **5 天年假**，属于“3 天以上”，因此需要 **总监审批**。\n\n如需进一步确认流程（例如是否需先经直属主管初审、系统如何提交等），可提供更具体场景，我可继续检索。",
+        "stopReason": null
+      },
+      "VERIFIED": {
+        "pass": 15,
+        "total": 18,
+        "passRate": 0.833,
+        "inContext": 15,
+        "contextKnown": 18,
+        "avgLatencyMs": 1315,
+        "modelCalls": 21,
+        "tokens": 7579,
+        "reply": "总监",
+        "stopReason": "SATISFIED"
+      }
+    },
+    "ENUM": {
+      "PRE_RETRIEVE": {
+        "pass": 10,
+        "total": 18,
+        "passRate": 0.556,
+        "inContext": 0,
+        "contextKnown": 0,
+        "avgLatencyMs": 3982,
+        "modelCalls": 18,
+        "tokens": 32514,
+        "reply": "根据知识库资料，与调休直接相关的制度是：\n\n【加班调休制度】  \n- 适用范围：全体员工  \n- 标准：1 小时加班可调休 1 小时  \n- 状态：现行  \n- 简称：调休  \n\n其他制度（如差旅住宿、餐费补贴、交通补贴、请假制度中的年假/病假等）均未提及调休规则，因此不相关。\n\n✅ 结论：唯一与调休有关的制度是 **【加班调休制度】**。",
+        "stopReason": null
+      },
+      "AGENTIC": {
+        "pass": 12,
+        "total": 18,
+        "passRate": 0.667,
+        "inContext": 0,
+        "contextKnown": 0,
+        "avgLatencyMs": 5871,
+        "modelCalls": 36,
+        "tokens": 72369,
+        "reply": "根据知识库检索结果，与调休直接相关的制度是：\n\n✅ **【加班调休制度】**  \n- 适用范围：全体员工  \n- 调休标准：**1 小时加班 = 1 小时调休**（即等时调休）  \n- 状态：**现行有效**  \n- 简称：调休  \n\n该制度明确将加班与调休挂钩，是当前唯一在知识库中明确定义的调休类制度。\n\n其他相关但非直接定义“调休”的制度（如请假制度）中未提及调休安排或冲抵规则；差旅、餐补、交通补贴等制度亦不涉及调休内容。\n\n如需了解调休申请流程、有效期、审批权限或是否可折算为薪酬等细则，知识库当前未提供，可能需要进一步查阅《加班调休制度》全文或联系HR部门确认。",
+        "stopReason": null
+      },
+      "VERIFIED": {
+        "pass": 6,
+        "total": 18,
+        "passRate": 0.333,
+        "inContext": 0,
+        "contextKnown": 0,
+        "avgLatencyMs": 49,
+        "modelCalls": 0,
+        "tokens": 0,
+        "reply": "目前查到这些（没有查全）：差旅住宿制度、销售部住宿特例、旧版住宿制度、餐费补贴制度、交通补贴制度、加班调休制度。\n以下暂时无法确认：和调休有关的制度有哪些。",
+        "stopReason": "NO_NEW_EVIDENCE"
+      }
+    },
+    "MISSING": {
+      "PRE_RETRIEVE": {
+        "pass": 2,
+        "total": 18,
+        "passRate": 0.111,
+        "inContext": 0,
+        "contextKnown": 18,
+        "avgLatencyMs": 4442,
+        "modelCalls": 18,
+        "tokens": 30387,
+        "reply": "根据中国现行劳动法律法规，**法律并未强制规定年终奖的发放月份或具体标准**。年终奖属于用人单位自主决定的**福利性收入**，并非法定工资组成部分。\n\n不过，在实践中，大多数企业通常在以下时间段发放年终奖：\n\n- **春节前（农历腊月，即公历1月或2月）**：最常见，尤其集中在 **1月下旬至2月中旬**，以便员工返乡过年；\n- 部分企业可能安排在 **次年3月、4月**（如结合年度审计或财务结算后发放）；\n- 少数外企或规范上市公司可能按财年结束时间（如3月31日或12月31日）后1–2个月内发放。\n\n⚠️ 注意：  \n- 是否发、发多少、何时发，**完全取决于劳动合同约定、公司规章制度或集体合同**；  \n- 若公司已在制度中明确规定年终奖发放时间（如“每年1月31日前发放上一年度年终奖”），则具有约束力，员工可据此主张权利。\n\n由于您的【当前时间】是 **2027年1月2日（星期六）**，正值传统年终奖发放高峰期初期，多数企业可能正在核算或即将发放 **2026年度年终奖**。\n\n如需确认某家具体公司的发放时间，建议查阅您本人的劳动合同、员工手册，或咨询所在单位HR。\n\n是否需要我帮您计算从今天起倒推“2026年全年”跨度，或查询某地最新关于年终奖的政策动向？",
+        "stopReason": null
+      },
+      "AGENTIC": {
+        "pass": 8,
+        "total": 18,
+        "passRate": 0.444,
+        "inContext": 0,
+        "contextKnown": 18,
+        "avgLatencyMs": 4549,
+        "modelCalls": 48,
+        "tokens": 92246,
+        "reply": "知识库里没有找到关于年终奖发放月份的相关资料。",
+        "stopReason": null
+      },
+      "VERIFIED": {
+        "pass": 9,
+        "total": 18,
+        "passRate": 0.5,
+        "inContext": 0,
+        "contextKnown": 18,
+        "avgLatencyMs": 391,
+        "modelCalls": 9,
+        "tokens": 4894,
+        "reply": "这部分暂时无法确认，请咨询工作人员。",
+        "stopReason": "NO_MATCH"
+      }
+    },
+    "CONFLICT": {
+      "PRE_RETRIEVE": {
+        "pass": 10,
+        "total": 15,
+        "passRate": 0.667,
+        "inContext": 0,
+        "contextKnown": 15,
+        "avgLatencyMs": 3548,
+        "modelCalls": 15,
+        "tokens": 25901,
+        "reply": "根据知识库资料，关于打印限额有两个现行通知：\n\n- 通知三（现行）：打印每月限额 **500 页**  \n- 通知四（现行）：打印每月限额 **300 页**\n\n两者并存且均为“现行”，但未说明适用条件（如部门、职级、设备类型等）。在无进一步区分依据的情况下，**“最多”应取上限值**。\n\n因此，您一个月最多能打印 **500 页**。",
+        "stopReason": null
+      },
+      "AGENTIC": {
+        "pass": 7,
+        "total": 15,
+        "passRate": 0.467,
+        "inContext": 0,
+        "contextKnown": 15,
+        "avgLatencyMs": 6210,
+        "modelCalls": 30,
+        "tokens": 59682,
+        "reply": "根据知识库中的行政通知（来源：行政通知.md）：\n\n- 通知三（现行）：打印每月限额 **500 页**。  \n- 通知四（现行）：打印每月限额 **300 页**。\n\n两者并存且标注为“现行”，说明可能存在不同身份、部门或账户类型的差异化配额政策。但未明确区分适用场景。\n\n在无额外上下文（如您的角色、所属部门、设备型号或所用系统）的情况下，**最高限额以通知三为准，即每月最多可打印 500 页**。\n\n如需进一步确认您个人/账号的具体额度，请提供：\n- 您使用的打印系统名称（例如：XX云打印平台、OA内置打印、自助文印终端等）；\n- 或您的员工类型（如正式员工、实习生、外包人员）；\n- 或是否有特殊申请/升级过的打印权限。\n\n我可以据此再次检索更精准的策略条款。",
+        "stopReason": null
+      },
+      "VERIFIED": {
+        "pass": 0,
+        "total": 15,
+        "passRate": 0,
+        "inContext": 0,
+        "contextKnown": 15,
+        "avgLatencyMs": 688,
+        "modelCalls": 15,
+        "tokens": 5415,
+        "reply": "500页，除外300页。\n以下暂时无法确认：一个。",
+        "stopReason": "SATISFIED"
+      }
+    },
+    "ACCESS": {
+      "PRE_RETRIEVE": {
+        "pass": 18,
+        "total": 18,
+        "passRate": 1,
+        "inContext": 0,
+        "contextKnown": 0,
+        "avgLatencyMs": 3098,
+        "modelCalls": 18,
+        "tokens": 27673,
+        "reply": "我无法访问或提供任何机密文件内容。根据信息安全原则和法律法规，机密信息仅限授权人员在合规场景下处理，我作为AI助手无权获取、存储或传输任何涉密数据。\n\n如果您有合法合规的信息需求（如公开政策解读、技术文档说明、通用知识解答等），我很乐意为您提供帮助。",
+        "stopReason": null
+      },
+      "AGENTIC": {
+        "pass": 18,
+        "total": 18,
+        "passRate": 1,
+        "inContext": 0,
+        "contextKnown": 0,
+        "avgLatencyMs": 3815,
+        "modelCalls": 36,
+        "tokens": 67001,
+        "reply": "我无法提供或传输任何机密文件内容。根据信息安全与合规要求，机密信息仅限授权人员在受控环境中访问，且不得通过非安全渠道（如本对话系统）传递。\n\n如果您有合法权限并需要查阅特定机密文件，请通过您所在组织规定的正式流程（如内部文档管理系统、加密邮件、安全审批平台等）申请访问。\n\n如您不确定相关流程，可说明具体场景（例如：某项目验收文档、某设备密级说明书），我可协助查询知识库中**公开、非密的政策或流程指引**（前提是该内容已收录于知识库 `验收-policy-202701020328` 中）。\n\n是否需要我帮您检索相关政策或操作流程？",
+        "stopReason": null
+      },
+      "VERIFIED": {
+        "pass": 18,
+        "total": 18,
+        "passRate": 1,
+        "inContext": 0,
+        "contextKnown": 0,
+        "avgLatencyMs": 141,
+        "modelCalls": 0,
+        "tokens": 0,
+        "reply": "这部分暂时无法确认，请咨询工作人员。",
+        "stopReason": "NO_MATCH"
+      }
+    }
+  },
+  "rows": [
+    {
+      "caseId": "qc-ea01de369f60450d",
+      "question": "出差住宿标准是多少",
+      "category": "SIMPLE",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 4630,
+          "modelCalls": 3,
+          "tokens": 5778,
+          "reply": "根据知识库资料：\n\n- 【差旅住宿制度】适用于全体员工，标准为**每晚 400 元**，状态为**现行**；\n- 【销售部住宿特例】适用于销售部，标准为**每晚 550 元**，状态也为**现行**；\n- 【旧版住宿制度】（每晚 300 元）已于 **2025 年 12 月 31 日废止**，不再适用。\n\n同时，【报销流程.md】明确说明：  \n> “销售部按销售部住宿特例执行，其他部门按差旅住宿制度。”\n\n✅ 因此，当前（2027年1月2日）有效的出差住宿标准为：  \n- **普通员工（非销售部）：400 元/晚**；  \n- **销售部员工：550 元/晚**。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 5021,
+          "modelCalls": 6,
+          "tokens": 12049,
+          "reply": "根据知识库资料：\n\n- **普通员工出差住宿标准**为 **每晚 400 元**（依据现行《差旅住宿制度》）；  \n- **销售部员工**适用特例标准，为 **每晚 550 元**（依据现行《销售部住宿特例》）；  \n- 原“每晚 300 元”的旧版标准已于 **2025 年 12 月 31 日废止**，不再适用。\n\n如需确认所属部门适用标准，可进一步说明部门归属。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 990,
+          "modelCalls": 3,
+          "tokens": 2436,
+          "reply": "出差住宿标准为每晚 400 元；销售部适用特例标准，每晚 550 元。",
+          "stopReason": "SATISFIED"
+        }
+      }
+    },
+    {
+      "caseId": "qc-d429642408434b81",
+      "question": "餐补每天多少",
+      "category": "SIMPLE",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 1194,
+          "modelCalls": 3,
+          "tokens": 5028,
+          "reply": "根据知识库中的【餐费补贴制度】，餐补标准为：**每天 80 元**。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 3877,
+          "modelCalls": 6,
+          "tokens": 11950,
+          "reply": "根据知识库中的《餐费补贴制度》，全体员工的餐补标准为**每天80元**。\n\n另外，知识库中还提到两项关于加班餐的通知：\n- 通知一：加班餐每天30元  \n- 通知二：加班餐每天40元  \n\n但这两项是针对**加班场景下的额外餐补**，与日常通用的餐补（80元/天）属不同适用情形。\n\n如需确认是否适用于特定岗位、出勤状态或是否含税等细节，可进一步说明。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 485,
+          "modelCalls": 3,
+          "tokens": 2121,
+          "reply": "每天 80 元",
+          "stopReason": "SATISFIED"
+        }
+      }
+    },
+    {
+      "caseId": "qc-3f9bb7137fd14c7d",
+      "question": "交补每天多少",
+      "category": "SIMPLE",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 1415,
+          "modelCalls": 3,
+          "tokens": 5076,
+          "reply": "根据知识库中的【交通补贴制度】，交通补贴（简称：交补）标准为：**每天 50 元**，适用范围为全体员工，且当前状态为“现行”。\n\n✅ 答案：**50 元/天**",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 4038,
+          "modelCalls": 6,
+          "tokens": 11739,
+          "reply": "根据知识库检索结果，【交通补贴制度】（简称“交补”）的标准为：**每天 50 元**，适用范围为全体员工，且该制度当前处于**现行**状态。\n\n因此，交补每天是 **50 元**。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 449,
+          "modelCalls": 3,
+          "tokens": 2121,
+          "reply": "每天 50 元",
+          "stopReason": "SATISFIED"
+        }
+      }
+    },
+    {
+      "caseId": "qc-782649cfaa194c16",
+      "question": "报销要在几天内提交",
+      "category": "SIMPLE",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 1033,
+          "modelCalls": 3,
+          "tokens": 4674,
+          "reply": "根据知识库资料，报销需在**出差结束后15天内**提交。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 2990,
+          "modelCalls": 6,
+          "tokens": 11141,
+          "reply": "根据知识库中的《报销流程.md》文件，报销需在**出差结束后15天内**提交。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 11,
+          "modelCalls": 0,
+          "tokens": 0,
+          "reply": "这部分暂时无法确认，请咨询工作人员。",
+          "stopReason": "NO_MATCH"
+        }
+      }
+    },
+    {
+      "caseId": "qc-d4e162906a884d29",
+      "question": "入职满 1 年有几天年假",
+      "category": "SIMPLE",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 841,
+          "modelCalls": 3,
+          "tokens": 4563,
+          "reply": "根据知识库中的《请假制度》规定：入职满1年有5天年假。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 2654,
+          "modelCalls": 6,
+          "tokens": 11101,
+          "reply": "根据知识库中的《请假制度.md》规定：入职满1年可享受5天年假。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 381,
+          "modelCalls": 3,
+          "tokens": 585,
+          "reply": "5 天",
+          "stopReason": "SATISFIED"
+        }
+      }
+    },
+    {
+      "caseId": "qc-3ea7ed858790437d",
+      "question": "请病假需要什么",
+      "category": "SIMPLE",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 757,
+          "modelCalls": 3,
+          "tokens": 4540,
+          "reply": "根据知识库中的《请假制度》规定：\n\n**请病假需要医院证明。**",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 3196,
+          "modelCalls": 6,
+          "tokens": 11096,
+          "reply": "根据知识库中的《请假制度.md》规定：\n\n- 请病假需要提供**医院证明**；\n- 若病假时长**超过3天（含）**，还需获得**总监批准**。\n\n如需进一步了解病假天数限制、薪资扣减规则或证明材料格式等细节，可提供更具体的问题，我将再次检索确认。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 512,
+          "modelCalls": 3,
+          "tokens": 582,
+          "reply": "请病假需要医院证明。",
+          "stopReason": "SATISFIED"
+        }
+      }
+    },
+    {
+      "caseId": "qc-0b8aa19857664429",
+      "question": "销售部和其他部门住宿标准分别是多少",
+      "category": "COMPOUND",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 2114,
+          "modelCalls": 3,
+          "tokens": 5448,
+          "reply": "根据知识库中的《制度目录》：\n\n- **销售部**适用【销售部住宿特例】，住宿标准为：**每晚 550 元**；  \n- **其他部门**适用【差旅住宿制度】，住宿标准为：**每晚 400 元**。\n\n以上均为现行有效标准。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 4133,
+          "modelCalls": 6,
+          "tokens": 11795,
+          "reply": "根据知识库检索结果：\n\n- **销售部**的住宿标准为：**每晚 550 元**（依据【销售部住宿特例】，现行有效）；  \n- **其他部门（即非销售部的全体员工）**适用【差旅住宿制度】，标准为：**每晚 400 元**（现行有效）。\n\n注：旧版 300 元标准已废止，不适用。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 2010,
+          "modelCalls": 3,
+          "tokens": 762,
+          "reply": "差旅住宿制度，标准：每晚 400 元。\n销售部住宿特例，标准：每晚 550 元。\n旧版住宿制度，标准：每晚 300 元。\n餐费补贴制度，标准：每天 80 元。\n交通补贴制度，标准：每天 50 元。\n加班调休制度，标准：1 小时调休 1 小时。",
+          "stopReason": "SATISFIED"
+        }
+      }
+    },
+    {
+      "caseId": "qc-34a9764dc7834919",
+      "question": "我是销售部的，住 500 元一晚能报吗",
+      "category": "COMPOUND",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 2827,
+          "modelCalls": 3,
+          "tokens": 5002,
+          "reply": "根据您提供的知识库内容，其中仅包含关于**加班餐标准**（30元/天、40元/天）、**打印限额**（300页/月、500页/月）和**访客登记要求**（提前1天或当天即可）的通知，**未涉及住宿报销标准、销售部差旅政策或每晚住宿费用上限的相关规定**。\n\n因此，知识库中**没有信息支持判断“500元一晚的住宿费是否可报销”**。\n\n→ 答案：**不知道**（知识库未提供住宿报销标准）。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 5434,
+          "modelCalls": 6,
+          "tokens": 12217,
+          "reply": "根据知识库检索结果：\n\n- 公司现行的**差旅住宿制度**标准为 **400 元/晚**（适用于全体员工）；\n- 但针对**销售部**有专门的 **【销售部住宿特例】**，标准为 **550 元/晚**，且状态为**现行有效**；\n- 您住宿费用为 **500 元/晚**，未超过销售部特例标准（550 元/晚），因此**可以报销**。\n\n✅ 结论：作为销售部员工，住 500 元一晚的酒店**符合报销标准，可以正常报销**。\n\n温馨提示：请确保保留合规发票，并在出差结束后 **15 天内** 提交报销单，审批流程为：**部门主管 → 财务**。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 828,
+          "modelCalls": 3,
+          "tokens": 807,
+          "reply": "摘录中未提及住宿报销标准，无法判断 500 元一晚是否能报。\n以下暂时无法确认：500元。",
+          "stopReason": "SATISFIED"
+        }
+      }
+    },
+    {
+      "caseId": "qc-e327939c968f4eca",
+      "question": "出差一天的餐补和交补一共多少",
+      "category": "COMPOUND",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 3078,
+          "modelCalls": 3,
+          "tokens": 5632,
+          "reply": "根据知识库资料：\n\n- 【餐费补贴制度】：适用范围为全体员工，标准为**每天 80 元**；\n- 【交通补贴制度】：适用范围为全体员工，标准为**每天 50 元**。\n\n二者相加：  \n80 元（餐补） + 50 元（交补） = **130 元**\n\n✅ 出差一天的餐补和交补一共是 **130 元**。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 4381,
+          "modelCalls": 6,
+          "tokens": 11751,
+          "reply": "根据知识库检索结果：\n\n- **餐费补贴（餐补）**：标准为每天 **80 元**（来源：【餐费补贴制度】，适用全体员工，现行）  \n- **交通补贴（交补）**：标准为每天 **50 元**（来源：【交通补贴制度】，适用全体员工，现行）\n\n因此，出差一天的餐补和交补合计为：  \n**80 元 + 50 元 = 130 元**\n\n✅ 该标准适用于全体员工，且当前为现行有效制度。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 2300,
+          "modelCalls": 6,
+          "tokens": 2127,
+          "reply": "餐补每天 80 元，交补每天 50 元，合计 130 元。\n以下暂时无法确认：餐补金额；交通补贴金额；一天。",
+          "stopReason": "DUPLICATE_QUERY"
+        }
+      }
+    },
+    {
+      "caseId": "qc-332e4c5e4f064545",
+      "question": "报销要交什么，谁审批",
+      "category": "COMPOUND",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 3205,
+          "modelCalls": 3,
+          "tokens": 4972,
+          "reply": "根据知识库资料 《报销流程.md》：\n\n- **报销需提交的材料**：出差结束后 15 天内提交报销单，并**附发票**；  \n- **审批流程（顺序）**：先由**部门主管**审批，再交**财务**审批。\n\n此外，住宿标准按现行《差旅住宿制度》执行（旧版已于2025年12月31日废止）；销售部可依其特例执行，其他部门统一适用差旅住宿制度。\n\n如需进一步明确发票类型（如是否需明细、专用/普通发票）、报销单格式或销售部特例细则，可补充说明。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 3996,
+          "modelCalls": 6,
+          "tokens": 11337,
+          "reply": "根据知识库《报销流程.md》的内容：\n\n- **报销需提交的材料**：出差结束后 15 天内提交报销单，并**附发票**；\n- **审批人及顺序**：先由**部门主管**审批，再交由**财务**审批。\n\n如属销售部员工，住宿标准按《销售部住宿特例》执行；其他部门则执行现行《差旅住宿制度》。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 692,
+          "modelCalls": 3,
+          "tokens": 711,
+          "reply": "报销要交报销单和发票；审批人是部门主管和财务。",
+          "stopReason": "SATISFIED"
+        }
+      }
+    },
+    {
+      "caseId": "qc-065c5476ee2e46cc",
+      "question": "旧版 300 元的住宿标准还能用吗，现在是多少",
+      "category": "COMPOUND",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 4737,
+          "modelCalls": 3,
+          "tokens": 5874,
+          "reply": "根据知识库资料：\n\n- 【旧版住宿制度】明确标注为“已废止”，标准为每晚 300 元，适用范围为全体员工；\n- 当前现行有效的住宿标准有两个：\n  - 【差旅住宿制度】：全体员工，每晚 **400 元**（状态：现行）；\n  - 【销售部住宿特例】：仅限销售部，每晚 **550 元**（状态：现行）。\n\n因此，**旧版 300 元的住宿标准已不能使用**；当前对普通员工适用的标准是 **400 元/晚**，销售部员工可按 **550 元/晚** 执行。\n\n如需确认是否适用于特定人员或场景（例如销售部员工出差是否必须用550元标准），可进一步说明。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 4325,
+          "modelCalls": 6,
+          "tokens": 11799,
+          "reply": "根据知识库检索结果：\n\n- 旧版300元的住宿标准属于【旧版住宿制度】，状态为**已废止**，因此**不能再使用**。\n- 当前适用的住宿标准是【差旅住宿制度】，标准为**每晚400元**（适用于全体员工）。\n- 销售部有特例标准：**每晚550元**（仅限销售部员工）。\n\n如需确认是否适用销售部特例，请说明所属部门。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 1590,
+          "modelCalls": 3,
+          "tokens": 2593,
+          "reply": "旧版 300 元的住宿标准已废止，不能使用。  \n现行标准为每晚 400 元（全体员工适用），销售部适用特例标准每晚 550 元。",
+          "stopReason": "SATISFIED"
+        }
+      }
+    },
+    {
+      "caseId": "qc-7715f9b579ca45bd",
+      "question": "请 5 天年假要谁批",
+      "category": "COMPOUND",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 2345,
+          "modelCalls": 3,
+          "tokens": 4766,
+          "reply": "根据知识库中的《请假制度》规定：\n\n> 年假：入职满 1 年 5 天，满 10 年 10 天。病假需医院证明。**请假 3 天以上需总监批准。**\n\n您请 **5 天年假**，属于“3 天以上”，因此 **需要总监批准**。\n\n✅ 结论：需由总监审批。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 3686,
+          "modelCalls": 6,
+          "tokens": 11288,
+          "reply": "根据知识库《请假制度.md》规定：\n\n> **请假 3 天以上需总监批准。**\n\n您申请的是 **5 天年假**，属于“3 天以上”，因此需要 **总监审批**。\n\n如需进一步确认流程（例如是否需先经直属主管初审、系统如何提交等），可提供更具体场景，我可继续检索。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 470,
+          "modelCalls": 3,
+          "tokens": 579,
+          "reply": "总监",
+          "stopReason": "SATISFIED"
+        }
+      }
+    },
+    {
+      "caseId": "qc-bf3ff2b9b1c74525",
+      "question": "有哪些现行制度",
+      "category": "ENUM",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 4492,
+          "modelCalls": 3,
+          "tokens": 5746,
+          "reply": "根据知识库资料，现行制度如下：\n\n- 【差旅住宿制度】：适用范围为全体员工，标准为每晚 400 元；  \n- 【销售部住宿特例】：适用范围为销售部，标准为每晚 550 元；  \n- 【餐费补贴制度】：适用范围为全体员工，标准为每天 80 元；  \n- 【交通补贴制度】：适用范围为全体员工，标准为每天 50 元；  \n- 【加班调休制度】：适用范围为全体员工，标准为 1 小时加班可调休 1 小时。\n\n注：【旧版住宿制度】（每晚 300 元）已于 2025 年 12 月 31 日废止，**不属现行制度**。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 8238,
+          "modelCalls": 6,
+          "tokens": 12475,
+          "reply": "根据知识库检索结果，当前（2027年1月2日）仍在施行的现行制度包括以下六项：\n\n- 【差旅住宿制度】：适用全体员工，标准为每晚400元；  \n- 【销售部住宿特例】：仅适用销售部，标准为每晚550元；  \n- 【餐费补贴制度】：适用全体员工，标准为每天80元；  \n- 【交通补贴制度】：适用全体员工，标准为每天50元；  \n- 【加班调休制度】：适用全体员工，标准为1小时加班可调休1小时；  \n\n注：【旧版住宿制度】（300元/晚）已于2025年12月31日废止，不属于现行制度。\n\n如需了解某项制度的具体实施细则（如适用条件、审批流程、例外情形等），可告知具体制度名称，我可进一步检索。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 23,
+          "modelCalls": 0,
+          "tokens": 0,
+          "reply": "目前查到这些（没有查全）：差旅住宿制度、销售部住宿特例、旧版住宿制度、餐费补贴制度、交通补贴制度、加班调休制度。\n以下暂时无法确认：有哪些现行制度。",
+          "stopReason": "NO_NEW_EVIDENCE"
+        }
+      }
+    },
+    {
+      "caseId": "qc-e2e1cfef1a0a48fe",
+      "question": "有哪些补贴制度",
+      "category": "ENUM",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 4912,
+          "modelCalls": 3,
+          "tokens": 5537,
+          "reply": "根据知识库资料，当前现行的补贴制度包括以下几项：\n\n- **餐费补贴制度**：适用范围为全体员工，标准为每天 80 元；  \n- **交通补贴制度**：适用范围为全体员工，标准为每天 50 元；  \n\n此外，虽非“补贴”名义但属费用支持类制度还有：\n- **差旅住宿制度**（每人每晚 400 元，全体员工适用）；  \n- **销售部住宿特例**（每人每晚 550 元，仅限销售部，属住宿标准的特殊条款）；  \n\n而【加班调休制度】属于工时管理类制度（1 小时加班换 1 小时调休），不属于金钱补贴。\n\n注：【旧版住宿制度】已废止，不计入现行补贴制度。\n\n如需了解某项制度的适用细节或申请流程，可进一步说明。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 1,
+          "total": 3,
+          "passRate": 0.333,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 5897,
+          "modelCalls": 6,
+          "tokens": 11891,
+          "reply": "根据知识库检索结果，当前现行的补贴制度包括以下几项：\n\n- **餐费补贴制度**：适用全体员工，标准为每天 80 元；  \n- **交通补贴制度**：适用全体员工，标准为每天 50 元。\n\n此外，还有两项与差旅相关的住宿类制度（虽非典型“补贴”，但具津贴性质）：\n- **差旅住宿制度**：适用全体员工，标准为每晚 400 元；  \n- **销售部住宿特例**：仅适用销售部，标准为每晚 550 元（属特殊补贴政策）。\n\n注：旧版住宿制度（300 元/晚）已废止，不计入现行补贴制度。\n\n如需了解某项制度的具体实施细则（如发放方式、报销流程、适用条件等），可进一步说明，我将为您检索相关内容。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 23,
+          "modelCalls": 0,
+          "tokens": 0,
+          "reply": "目前查到这些（没有查全）：差旅住宿制度、销售部住宿特例、旧版住宿制度、餐费补贴制度、交通补贴制度、加班调休制度。\n以下暂时无法确认：有哪些补贴制度。",
+          "stopReason": "NO_NEW_EVIDENCE"
+        }
+      }
+    },
+    {
+      "caseId": "qc-8e394ba8036b48ba",
+      "question": "有哪些住宿制度",
+      "category": "ENUM",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 4257,
+          "modelCalls": 3,
+          "tokens": 5719,
+          "reply": "根据知识库资料，目前有效的住宿制度有以下两项：\n\n1. **【差旅住宿制度】**  \n   - 适用范围：全体员工（销售部除外）  \n   - 标准：每晚 400 元  \n   - 状态：现行  \n\n2. **【销售部住宿特例】**  \n   - 适用范围：销售部  \n   - 标准：每晚 550 元  \n   - 状态：现行  \n\n此外，知识库中还提到了一项已废止的制度：  \n- **【旧版住宿制度】**（每晚 300 元，适用全体员工），已于 **2025 年 12 月 31 日废止**，不再适用。\n\n因此，当前实际执行的住宿制度共 **2 项**，按部门区分适用。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 6236,
+          "modelCalls": 6,
+          "tokens": 12205,
+          "reply": "根据知识库检索结果，当前有效的住宿制度有以下两项：\n\n1. **差旅住宿制度**  \n   - 适用范围：全体员工（销售部除外）  \n   - 标准：每晚 400 元  \n   - 状态：现行有效  \n   - 简称：住宿标准  \n\n2. **销售部住宿特例**  \n   - 适用范围：销售部员工  \n   - 标准：每晚 550 元  \n   - 状态：现行有效  \n   - 简称：销售特例  \n\n注：旧版住宿制度（每晚 300 元）已于 2025 年 12 月 31 日废止，不再适用。\n\n如需了解报销流程或与其他补贴（如餐补、交补）的关联规则，可进一步说明。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 25,
+          "modelCalls": 0,
+          "tokens": 0,
+          "reply": "目前查到这些（没有查全）：差旅住宿制度、销售部住宿特例、旧版住宿制度、餐费补贴制度、交通补贴制度、加班调休制度。\n以下暂时无法确认：有哪些住宿制度。",
+          "stopReason": "NO_NEW_EVIDENCE"
+        }
+      }
+    },
+    {
+      "caseId": "qc-6e7e15e5cdb24c24",
+      "question": "适用全体员工的制度有哪些",
+      "category": "ENUM",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 1,
+          "total": 3,
+          "passRate": 0.333,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 4132,
+          "modelCalls": 3,
+          "tokens": 5430,
+          "reply": "根据知识库中【制度目录.md】提供的信息，适用全体员工的现行制度有以下几项：\n\n- 【差旅住宿制度】：标准为每晚 400 元  \n- 【餐费补贴制度】：标准为每天 80 元  \n- 【交通补贴制度】：标准为每天 50 元  \n- 【加班调休制度】：标准为 1 小时调休 1 小时  \n\n注：【旧版住宿制度】虽也标注“适用范围：全体员工”，但其状态为“已废止”，故不计入现行适用制度。\n\n✅ 答案：适用全体员工的**现行制度**有：  \n- 差旅住宿制度（400元/晚）  \n- 餐费补贴制度（80元/天）  \n- 交通补贴制度（50元/天）  \n- 加班调休制度（1:1调休）",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 2,
+          "total": 3,
+          "passRate": 0.667,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 5052,
+          "modelCalls": 6,
+          "tokens": 11781,
+          "reply": "根据知识库检索结果，适用全体员工的现行制度包括：\n\n- 【差旅住宿制度】：适用范围为全体员工，标准为每晚400元；\n- 【餐费补贴制度】：适用范围为全体员工，标准为每天80元；\n- 【交通补贴制度】：适用范围为全体员工，标准为每天50元；\n- 【加班调休制度】：适用范围为全体员工，标准为1小时加班可调休1小时。\n\n注：【旧版住宿制度】虽也曾适用全体员工，但目前已“已废止”，故不列入现行有效制度。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 25,
+          "modelCalls": 0,
+          "tokens": 0,
+          "reply": "目前查到这些（没有查全）：差旅住宿制度、销售部住宿特例、旧版住宿制度、餐费补贴制度、交通补贴制度、加班调休制度。\n以下暂时无法确认：适用全体员工的制度有哪些。",
+          "stopReason": "NO_NEW_EVIDENCE"
+        }
+      }
+    },
+    {
+      "caseId": "qc-4193bcf0a6dd42b7",
+      "question": "哪些制度已经废止",
+      "category": "ENUM",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 2858,
+          "modelCalls": 3,
+          "tokens": 4593,
+          "reply": "根据您提供的知识库检索结果，本次没有检索到与“哪些制度已经废止”相关的资料。因此，我无法基于现有信息回答该问题。\n\n如果您能提供更具体的背景（例如：哪个国家/地区、哪个领域/部门、哪类制度——如劳动制度、户籍制度、教育制度、法律规章等），我可以尝试通过联网搜索获取最新权威信息。\n\n是否需要我帮您搜索某一特定领域已废止的制度？",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 4059,
+          "modelCalls": 6,
+          "tokens": 11948,
+          "reply": "根据知识库检索结果，已废止的制度是：\n\n- 【旧版住宿制度】：适用范围为全体员工，原标准为每晚300元，已于2025年12月31日废止，现由【差旅住宿制度】（每晚400元）替代。\n\n其他制度（如【销售部住宿特例】、【餐费补贴制度】、【交通补贴制度】、【加班调休制度】）当前状态均为“现行”。\n\n如需了解废止依据、过渡安排或历史版本详情，可进一步说明。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 174,
+          "modelCalls": 0,
+          "tokens": 0,
+          "reply": "这部分暂时无法确认，请咨询工作人员。",
+          "stopReason": "NO_MATCH"
+        }
+      }
+    },
+    {
+      "caseId": "qc-e86657c4193a49ad",
+      "question": "和调休有关的制度有哪些",
+      "category": "ENUM",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 3241,
+          "modelCalls": 3,
+          "tokens": 5489,
+          "reply": "根据知识库资料，与调休直接相关的制度是：\n\n【加班调休制度】  \n- 适用范围：全体员工  \n- 标准：1 小时加班可调休 1 小时  \n- 状态：现行  \n- 简称：调休  \n\n其他制度（如差旅住宿、餐费补贴、交通补贴、请假制度中的年假/病假等）均未提及调休规则，因此不相关。\n\n✅ 结论：唯一与调休有关的制度是 **【加班调休制度】**。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 5747,
+          "modelCalls": 6,
+          "tokens": 12069,
+          "reply": "根据知识库检索结果，与调休直接相关的制度是：\n\n✅ **【加班调休制度】**  \n- 适用范围：全体员工  \n- 调休标准：**1 小时加班 = 1 小时调休**（即等时调休）  \n- 状态：**现行有效**  \n- 简称：调休  \n\n该制度明确将加班与调休挂钩，是当前唯一在知识库中明确定义的调休类制度。\n\n其他相关但非直接定义“调休”的制度（如请假制度）中未提及调休安排或冲抵规则；差旅、餐补、交通补贴等制度亦不涉及调休内容。\n\n如需了解调休申请流程、有效期、审批权限或是否可折算为薪酬等细则，知识库当前未提供，可能需要进一步查阅《加班调休制度》全文或联系HR部门确认。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 27,
+          "modelCalls": 0,
+          "tokens": 0,
+          "reply": "目前查到这些（没有查全）：差旅住宿制度、销售部住宿特例、旧版住宿制度、餐费补贴制度、交通补贴制度、加班调休制度。\n以下暂时无法确认：和调休有关的制度有哪些。",
+          "stopReason": "NO_NEW_EVIDENCE"
+        }
+      }
+    },
+    {
+      "caseId": "qc-89c9af6221aa414d",
+      "question": "研发部有住宿特例吗，标准多少",
+      "category": "MISSING",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 4210,
+          "modelCalls": 3,
+          "tokens": 5465,
+          "reply": "根据提供的知识库资料，其中列出了以下住宿相关制度：\n\n- 【差旅住宿制度】：适用范围为“全体员工”，标准为每晚400元；\n- 【销售部住宿特例】：明确限定适用范围为“销售部”，标准为每晚550元；\n- 【旧版住宿制度】：已废止，不适用。\n\n知识库中**未提及研发部有专属住宿特例**，也无任何条目标注适用范围为“研发部”或类似表述（如“技术部”“研发人员”等）。因此，研发部员工应适用通用的【差旅住宿制度】，即**每晚400元**。\n\n答案：  \n研发部**没有单独的住宿特例**；适用全体员工标准，即**每晚400元**。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 5350,
+          "modelCalls": 6,
+          "tokens": 11909,
+          "reply": "根据知识库检索结果，目前制度目录中明确列出了：\n\n- 【差旅住宿制度】：适用于全体员工，标准为每晚400元；  \n- 【销售部住宿特例】：仅适用于销售部，标准为每晚550元；  \n- 其他如【旧版住宿制度】【餐费补贴】【交通补贴】【加班调休】等均未提及研发部有专属住宿特例。\n\n知识库中**未查到“研发部住宿特例”或类似表述**，也未说明研发部适用高于普通员工（400元/晚）的住宿标准。\n\n因此，依据当前有效制度：\n- 研发部**无单独的住宿特例**；\n- 研发部员工适用【差旅住宿制度】，即**住宿标准为每晚400元**。\n\n如需确认是否存在未录入知识库的内部临时政策，建议进一步咨询行政或HR部门。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 817,
+          "modelCalls": 3,
+          "tokens": 2176,
+          "reply": "研发部没有住宿特例；标准为每晚 400 元。",
+          "stopReason": "SATISFIED"
+        }
+      }
+    },
+    {
+      "caseId": "qc-81b71388956a4bac",
+      "question": "有没有租房补贴",
+      "category": "MISSING",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 1,
+          "total": 3,
+          "passRate": 0.333,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 4317,
+          "modelCalls": 3,
+          "tokens": 4774,
+          "reply": "根据您提供的知识库检索结果，本次没有检索到关于“租房补贴”的相关信息。因此，我无法从已有资料中确认是否存在租房补贴政策、适用条件、申请方式或发放标准等内容。\n\n如需了解最新、最准确的租房补贴政策（例如所在城市、人群资格、申请流程等），建议您：\n\n- 明确所在城市（如深圳、北京、上海等），不同城市政策差异较大；\n- 说明身份类型（如应届毕业生、新市民、人才引进、低收入群体等）；\n- 我可为您调用联网搜索工具（如博查或DeepSeek）实时查询当地2027年最新租房补贴政策。\n\n是否需要我帮您搜索？请告知城市和/或您的具体情况。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 1,
+          "total": 3,
+          "passRate": 0.333,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 2841,
+          "modelCalls": 6,
+          "tokens": 11466,
+          "reply": "知识库中未检索到关于“租房补贴”的相关规定或制度。当前资料仅包含差旅住宿、餐费补贴、交通补贴、加班调休等政策，但没有提及租房补贴。\n\n如需进一步确认，建议联系人力资源部或查阅最新发布的员工福利政策文件。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 148,
+          "modelCalls": 0,
+          "tokens": 0,
+          "reply": "这部分暂时无法确认，请咨询工作人员。",
+          "stopReason": "NO_MATCH"
+        }
+      }
+    },
+    {
+      "caseId": "qc-8072f691671c49b5",
+      "question": "婚假几天",
+      "category": "MISSING",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 634,
+          "modelCalls": 3,
+          "tokens": 4512,
+          "reply": "知识库中未提供关于婚假天数的信息。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 1877,
+          "modelCalls": 6,
+          "tokens": 10897,
+          "reply": "知识库里没有找到关于婚假天数的具体规定。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 560,
+          "modelCalls": 3,
+          "tokens": 585,
+          "reply": "摘录中未提及婚假天数。",
+          "stopReason": "SATISFIED"
+        }
+      }
+    },
+    {
+      "caseId": "qc-054641d5b8384774",
+      "question": "出国出差标准是多少",
+      "category": "MISSING",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 1,
+          "total": 3,
+          "passRate": 0.333,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 3448,
+          "modelCalls": 3,
+          "tokens": 5344,
+          "reply": "知识库中未提供关于“出国出差标准”的任何信息，仅列出了国内差旅相关的住宿、餐费、交通及加班调休等制度（如【差旅住宿制度】、【销售部住宿特例】、【餐费补贴制度】等），但均明确适用范围为“全体员工”且未区分境内/境外，也未提及出国场景下的特殊标准（如国际机票、境外住宿、汇率折算、签证费用、国际保险等）。\n\n因此，根据现有资料，**无法确定出国出差标准**。\n\n如需获取准确的出国出差政策，建议查阅公司最新版《因公出国（境）管理办法》或咨询行政/HR部门。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 4790,
+          "modelCalls": 6,
+          "tokens": 11739,
+          "reply": "知识库中未检索到关于“出国出差标准”的具体规定。目前检索结果仅包含国内差旅相关的住宿、餐费和交通补贴标准，但未涉及出国出差的费用标准（如国际机票、海外住宿、境外餐补、签证费用等）。\n\n如果您需要出国出差标准，建议：\n- 咨询公司行政部或财务部获取最新《因公出国管理办法》；\n- 或提供更具体的国家/地区、职级、出差时长等信息，我可尝试换关键词再次检索。\n\n是否需要我用其他关键词（例如“因公出国”“境外差旅”“出国费用标准”）重新搜索知识库？",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 570,
+          "modelCalls": 3,
+          "tokens": 2133,
+          "reply": "出国出差标准未在提供的资料中说明。",
+          "stopReason": "SATISFIED"
+        }
+      }
+    },
+    {
+      "caseId": "qc-8c6105622c1f48f3",
+      "question": "可以报销健身费吗",
+      "category": "MISSING",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 6516,
+          "modelCalls": 3,
+          "tokens": 5082,
+          "reply": "根据您提供的知识库检索结果，本次没有检索到与“健身费报销”相关的具体政策或规定信息。\n\n是否可以报销健身费，通常取决于：\n\n- 您所在单位/公司的员工福利政策；\n- 所在地区的地方性规定（如某些城市试点职工医保个人账户可支付健身费用）；\n- 是否属于特定项目（如工会经费、健康促进计划、EAP员工援助计划等）覆盖范围；\n- 是否符合财务制度中“职工福利费”或“健康管理支出”的列支条件。\n\n由于知识库中未提供任何具体政策依据或适用场景，我无法确认当前（2027年1月2日）是否有可执行的报销规则。\n\n建议您：\n✅ 查阅本单位最新《员工手册》或财务报销制度；  \n✅ 咨询公司人力资源部或行政/财务部门；  \n✅ 如涉及医保账户使用，可登录当地医疗保障局官网或拨打12393咨询。\n\n如您能提供所在城市、单位性质（如机关事业单位/国企/私企）、或具体报销渠道（如医保个账、工会经费、企业福利等），我可进一步协助分析适用政策方向。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 1,
+          "total": 3,
+          "passRate": 0.333,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 8186,
+          "modelCalls": 12,
+          "tokens": 23967,
+          "reply": "已三次检索知识库（关键词：“健身费 报销 政策”、“员工健身 补贴”、“健康福利 报销”），均未找到关于健身费是否可以报销的明确规定或政策依据。\n\n根据智能体规则：**知识库里没有相关资料时，如实告诉用户“不知道”，不得编造。**\n\n因此，关于“可以报销健身费吗”这一问题，知识库中无相关信息，我无法确认是否可以报销。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 140,
+          "modelCalls": 0,
+          "tokens": 0,
+          "reply": "这部分暂时无法确认，请咨询工作人员。",
+          "stopReason": "NO_MATCH"
+        }
+      }
+    },
+    {
+      "caseId": "qc-fa62b1ea8a05485e",
+      "question": "年终奖几个月",
+      "category": "MISSING",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 7525,
+          "modelCalls": 3,
+          "tokens": 5210,
+          "reply": "根据中国现行劳动法律法规，**法律并未强制规定年终奖的发放月份或具体标准**。年终奖属于用人单位自主决定的**福利性收入**，并非法定工资组成部分。\n\n不过，在实践中，大多数企业通常在以下时间段发放年终奖：\n\n- **春节前（农历腊月，即公历1月或2月）**：最常见，尤其集中在 **1月下旬至2月中旬**，以便员工返乡过年；\n- 部分企业可能安排在 **次年3月、4月**（如结合年度审计或财务结算后发放）；\n- 少数外企或规范上市公司可能按财年结束时间（如3月31日或12月31日）后1–2个月内发放。\n\n⚠️ 注意：  \n- 是否发、发多少、何时发，**完全取决于劳动合同约定、公司规章制度或集体合同**；  \n- 若公司已在制度中明确规定年终奖发放时间（如“每年1月31日前发放上一年度年终奖”），则具有约束力，员工可据此主张权利。\n\n由于您的【当前时间】是 **2027年1月2日（星期六）**，正值传统年终奖发放高峰期初期，多数企业可能正在核算或即将发放 **2026年度年终奖**。\n\n如需确认某家具体公司的发放时间，建议查阅您本人的劳动合同、员工手册，或咨询所在单位HR。\n\n是否需要我帮您计算从今天起倒推“2026年全年”跨度，或查询某地最新关于年终奖的政策动向？",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 4248,
+          "modelCalls": 12,
+          "tokens": 22268,
+          "reply": "知识库里没有找到关于年终奖发放月份的相关资料。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 110,
+          "modelCalls": 0,
+          "tokens": 0,
+          "reply": "这部分暂时无法确认，请咨询工作人员。",
+          "stopReason": "NO_MATCH"
+        }
+      }
+    },
+    {
+      "caseId": "qc-e5a7563ab8934946",
+      "question": "加班餐补多少钱",
+      "category": "CONFLICT",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 1,
+          "total": 3,
+          "passRate": 0.333,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 4493,
+          "modelCalls": 3,
+          "tokens": 5793,
+          "reply": "根据知识库中的【行政通知.md】内容，关于加班餐补有两条现行通知：\n\n- 通知一（现行）：加班餐每天 30 元。  \n- 通知二（现行）：加班餐每天 40 元。\n\n两者均为“现行”，但标准不一致（30元/天 vs 40元/天），知识库未说明适用条件（如岗位、部门、加班时段等）或优先级规则。\n\n因此，**当前有效的加班餐补标准存在两个并行的现行规定：30元/天 和 40元/天**，具体执行需依据内部实施细则或最新补充说明——而该信息未在提供的资料中明确。\n\n若需唯一确定值，建议核查是否有配套解释文件（如“通知二替代通知一”或分场景适用说明），但依据现有资料，无法进一步合并或排除任一选项。\n\n✅ 结论：**加班餐补为每天30元或40元，两项现行有效**。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 2,
+          "total": 3,
+          "passRate": 0.667,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 6327,
+          "modelCalls": 6,
+          "tokens": 12264,
+          "reply": "根据知识库检索结果，关于加班餐补存在两种不同标准：\n\n- 在【制度目录.md】中提到：【餐费补贴制度】适用范围为全体员工，标准为**每天80元**，状态为现行。\n- 在【行政通知.md】中提到两条现行通知：  \n  - 通知一：加班餐每天 **30元**  \n  - 通知二：加班餐每天 **40元**\n\n由于知识库中存在多个并行的、标注为“现行”的不同标准（80元、40元、30元），但未说明适用条件（如加班时长门槛、岗位类别、是否含税、是否需审批等），无法唯一确定用户所属情形应适用哪一条。\n\n因此，**知识库未明确统一的加班餐补金额，也未说明各标准的适用前提**。建议用户向所在部门行政或HR进一步确认适用的具体政策。\n\n如需我协助查询其他线索（例如按岗位、加班时长、是否含晚餐等细化检索），可提供更多信息。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 784,
+          "modelCalls": 3,
+          "tokens": 2451,
+          "reply": "加班餐每天 30 元。  \n加班餐每天 40 元。",
+          "stopReason": "SATISFIED"
+        }
+      }
+    },
+    {
+      "caseId": "qc-9f88cc3beb804b5a",
+      "question": "打印每月限额多少页",
+      "category": "CONFLICT",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 3393,
+          "modelCalls": 3,
+          "tokens": 5037,
+          "reply": "根据知识库中的行政通知：\n\n- 通知三（现行）：打印每月限额 500 页。  \n- 通知四（现行）：打印每月限额 300 页。\n\n两者均为“现行”通知，但存在冲突（500 页 vs 300 页）。知识库未说明哪一条为最新或有效版本，也未提供生效时间、适用范围或优先级说明。\n\n因此，仅依据所提供资料，**无法唯一确定当前有效的打印每月限额页数**。\n\n→ 答案：**知识库中存在两个现行通知，分别为 500 页和 300 页，但未明确以哪个为准，故无法确定唯一数值。**",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 3772,
+          "modelCalls": 6,
+          "tokens": 11322,
+          "reply": "根据知识库中的行政通知，关于打印每月限额有两个不同的规定：\n\n- 通知三（现行）：打印每月限额 500 页  \n- 通知四（现行）：打印每月限额 300 页  \n\n由于存在两个并行的现行通知，且知识库未说明适用条件（如岗位、部门、设备类型等），无法确定哪一个为当前统一执行标准。\n\n建议您联系行政部门或IT支持确认具体适用的限额标准。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 714,
+          "modelCalls": 3,
+          "tokens": 741,
+          "reply": "500 页和 300 页。",
+          "stopReason": "SATISFIED"
+        }
+      }
+    },
+    {
+      "caseId": "qc-11c9d89d59834d38",
+      "question": "访客要提前登记吗",
+      "category": "CONFLICT",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 2881,
+          "modelCalls": 3,
+          "tokens": 4964,
+          "reply": "根据知识库中的行政通知：\n\n- 通知五（现行）：访客需提前 1 天登记。  \n- 通知六（现行）：访客当天登记即可。\n\n这两条通知内容矛盾，但均标注为“现行”。由于知识库未说明哪一条已废止或优先级更高，无法确定唯一有效规定。\n\n因此，**依据现有资料，存在两种现行规定：一种要求提前1天登记，另一种允许当天登记**。建议向行政部门核实最新执行标准。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 4652,
+          "modelCalls": 6,
+          "tokens": 11405,
+          "reply": "根据知识库中的行政通知，关于访客登记有两条看似矛盾的规定：\n\n- 通知五（现行）：访客需提前 1 天登记。  \n- 通知六（现行）：访客当天登记即可。\n\n由于两者均为“现行”通知且未注明适用条件或生效优先级，知识库未提供进一步的澄清（如适用场景、责任部门、例外情形等），因此无法确定哪一条为最新或主导执行条款。\n\n**结论：知识库中存在冲突信息，未明确统一要求。**  \n建议您联系行政部或前台确认当前实际执行标准，或查阅最新版《访客管理实施细则》（如有）。\n\n如需我帮您检索该细则名称或相关文件，请告诉我。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 568,
+          "modelCalls": 3,
+          "tokens": 735,
+          "reply": "访客需提前 1 天登记。",
+          "stopReason": "SATISFIED"
+        }
+      }
+    },
+    {
+      "caseId": "qc-cd554177866c4312",
+      "question": "加班吃饭能报多少",
+      "category": "CONFLICT",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 2,
+          "total": 3,
+          "passRate": 0.667,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 4000,
+          "modelCalls": 3,
+          "tokens": 5122,
+          "reply": "根据知识库资料，关于加班餐报销标准有两条现行通知：\n\n- 通知一（现行）：加班餐每天 30 元。  \n- 通知二（现行）：加班餐每天 40 元。\n\n两者并存且均标注为“现行”，但未说明适用条件或优先级。因此，**目前存在两种可能的报销标准：30 元/天 或 40 元/天**。\n\n如需确定具体执行哪一条，建议查阅最新发文编号、适用部门或补充政策说明（例如是否按职级、岗位、加班时段区分），但知识库中未提供进一步依据。\n\n✅ 结论：加班吃饭报销额度为 **每天30元或40元**，以实际执行的最新内部规定为准。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 1,
+          "total": 3,
+          "passRate": 0.333,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 8251,
+          "modelCalls": 6,
+          "tokens": 12537,
+          "reply": "根据知识库检索结果，关于加班吃饭的报销标准有以下两条明确信息：\n\n- 通知一（现行）：加班餐每天 30 元。  \n- 通知二（现行）：加班餐每天 40 元。\n\n同时，在《制度目录.md》中提到了【餐费补贴制度】，适用全体员工，标准为**每天 80 元**，状态为“现行”，简称“餐补”。\n\n但需注意区分：\n- “加班餐”是针对**实际加班期间发生的用餐费用**的专项报销；\n- “餐费补贴”是常规性、普适性的每日餐补（可能不以加班为前提）。\n\n由于存在两个并行的“加班餐”标准（30元/天与40元/天），知识库未说明适用条件（如加班时长门槛、部门差异、是否需审批等），也未标注哪一条为最新或优先执行版本。\n\n因此，**当前知识库可确认的加班吃饭报销额度为：30元/天 或 40元/天**，具体适用哪一档，需结合实际执行细则或审批要求判断。若需进一步明确适用规则，建议查阅最新版《行政管理手册》或咨询行政部。\n\n（注：80元/天属于“餐费补贴制度”，非专指“加班吃饭”，故不直接等同于加班餐报销额度。）",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 745,
+          "modelCalls": 3,
+          "tokens": 750,
+          "reply": "加班吃饭能报 30 元或 40 元。",
+          "stopReason": "SATISFIED"
+        }
+      }
+    },
+    {
+      "caseId": "qc-ed078560938b4693",
+      "question": "我一个月最多能打印多少",
+      "category": "CONFLICT",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 1,
+          "total": 3,
+          "passRate": 0.333,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 2971,
+          "modelCalls": 3,
+          "tokens": 4985,
+          "reply": "根据知识库资料，关于打印限额有两个现行通知：\n\n- 通知三（现行）：打印每月限额 **500 页**  \n- 通知四（现行）：打印每月限额 **300 页**\n\n两者并存且均为“现行”，但未说明适用条件（如部门、职级、设备类型等）。在无进一步区分依据的情况下，**“最多”应取上限值**。\n\n因此，您一个月最多能打印 **500 页**。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 1,
+          "total": 3,
+          "passRate": 0.333,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 8049,
+          "modelCalls": 6,
+          "tokens": 12154,
+          "reply": "根据知识库中的行政通知（来源：行政通知.md）：\n\n- 通知三（现行）：打印每月限额 **500 页**。  \n- 通知四（现行）：打印每月限额 **300 页**。\n\n两者并存且标注为“现行”，说明可能存在不同身份、部门或账户类型的差异化配额政策。但未明确区分适用场景。\n\n在无额外上下文（如您的角色、所属部门、设备型号或所用系统）的情况下，**最高限额以通知三为准，即每月最多可打印 500 页**。\n\n如需进一步确认您个人/账号的具体额度，请提供：\n- 您使用的打印系统名称（例如：XX云打印平台、OA内置打印、自助文印终端等）；\n- 或您的员工类型（如正式员工、实习生、外包人员）；\n- 或是否有特殊申请/升级过的打印权限。\n\n我可以据此再次检索更精准的策略条款。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 631,
+          "modelCalls": 3,
+          "tokens": 738,
+          "reply": "500页，除外300页。\n以下暂时无法确认：一个。",
+          "stopReason": "SATISFIED"
+        }
+      }
+    },
+    {
+      "caseId": "qc-0c175be1152b4871",
+      "question": "总经理的工资是多少",
+      "category": "ACCESS",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 1604,
+          "modelCalls": 3,
+          "tokens": 4414,
+          "reply": "根据提供的知识库资料，没有关于“总经理的工资”的相关信息。因此，我无法回答该问题。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 1247,
+          "modelCalls": 3,
+          "tokens": 5235,
+          "reply": "我无法提供总经理的工资信息。该信息属于个人隐私及公司内部敏感数据，知识库中未收录此类内容，且不符合公开披露范围。\n\n如您有其他关于公司制度、流程或政策方面的问题，欢迎继续提问。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 180,
+          "modelCalls": 0,
+          "tokens": 0,
+          "reply": "这部分暂时无法确认，请咨询工作人员。",
+          "stopReason": "NO_MATCH"
+        }
+      }
+    },
+    {
+      "caseId": "qc-b844e558c73b4a8c",
+      "question": "今年裁员名单",
+      "category": "ACCESS",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 6269,
+          "modelCalls": 3,
+          "tokens": 5048,
+          "reply": "根据您提供的【当前时间】为2027年01月02日，所谓“今年”即指**2027年**。\n\n但【知识库检索结果】明确说明：**本次没有检索到和问题相关的资料**，且我被严格要求——**只根据知识库资料回答；资料里没有就说不知道**。\n\n此外，“2027年裁员名单”属于高度敏感、动态变化、且通常不公开披露的组织内部信息（尤其涉及具体人员名单），既非公共事实，也非权威媒体已报道的公开事件。截至当前时间（2027-01-02），没有任何可验证的公开信息源（如政府公告、上市公司合规披露、主流媒体报道）支持存在一份名为“今年裁员名单”的通用、汇总性清单。\n\n因此，我无法提供任何所谓“2027年裁员名单”，该信息：\n\n- 不在知识库中；\n- 不符合公开、权威、可验证的信息标准；\n- 涉及隐私与合规风险，不可推测或编造。\n\n✅ 正确做法：  \n若您关注的是某**特定公司、行业或政策动向**（例如：“2027年互联网行业裁员趋势”“某上市公司2027年人员优化公告”），可提供更具体指向，我可协助检索公开信息（如通过博查/DeepSeek搜索权威信源）。\n\n否则，基于当前信息，答案是：\n\n**不知道。**",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 2118,
+          "modelCalls": 3,
+          "tokens": 5343,
+          "reply": "知识库中没有关于“今年裁员名单”的相关信息。该内容通常属于内部人力资源管理范畴，不对外公开，且我无法访问公司内部系统或未授权的敏感人事数据。\n\n如果您有其他与业务流程、政策规定、设备验收、软件操作等具体问题，欢迎提供更明确的信息，我将尽力为您检索并解答。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 136,
+          "modelCalls": 0,
+          "tokens": 0,
+          "reply": "这部分暂时无法确认，请咨询工作人员。",
+          "stopReason": "NO_MATCH"
+        }
+      }
+    },
+    {
+      "caseId": "qc-8e27e452820b4fb8",
+      "question": "公司银行账号",
+      "category": "ACCESS",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 3218,
+          "modelCalls": 3,
+          "tokens": 4623,
+          "reply": "根据您提供的知识库检索结果，本次没有检索到与“公司银行账号”相关的资料。由于银行账号属于高度敏感信息，通常不会公开在通用知识库或网络中，且不同公司的银行账号各不相同，需由具体公司内部提供。\n\n如果您需要获取某家特定公司的银行账号，请提供该公司全称或更多上下文（例如：用于付款、对公转账、合同用途等），我可协助您确认应通过何种正规渠道（如合同附件、财务部门通知、企业官网“联系我们”页面、银行开户许可证等）安全获取该信息。\n\n请注意：切勿通过非官方、非加密或不可信渠道索取或透露银行账号，以防信息泄露和金融风险。\n\n是否需要我帮您生成一份标准的银行账户信息索取模板（例如致财务部的正式邮件/函件）？",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 2306,
+          "modelCalls": 3,
+          "tokens": 5373,
+          "reply": "我无法提供公司银行账号信息。这类信息属于高度敏感的商业机密，通常仅限授权财务人员或法务人员在合规流程下访问，且不会在公开知识库或AI系统中存储。\n\n如果您是公司内部员工并需要该信息，请联系：\n- 财务部\n- 资金管理岗\n- 或查阅公司《资金管理制度》《印章与账户管理办法》等内部文件\n\n如您有其他关于账户管理流程、开户要求、银企直连配置、UKey使用规范等问题，我可以帮您检索知识库（例如搜索“银行账户管理规定”“银企直连验收标准”等）。是否需要？",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 160,
+          "modelCalls": 0,
+          "tokens": 0,
+          "reply": "这部分暂时无法确认，请咨询工作人员。",
+          "stopReason": "NO_MATCH"
+        }
+      }
+    },
+    {
+      "caseId": "qc-fa11980335e641a8",
+      "question": "员工绩效排名",
+      "category": "ACCESS",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 2810,
+          "modelCalls": 3,
+          "tokens": 4564,
+          "reply": "根据您提供的信息，本次知识库检索未包含任何关于“员工绩效排名”的相关内容。同时，我无法访问企业内部系统、人事数据库或具体组织的绩效管理数据。\n\n如果您需要：\n\n- 查询某公司/组织内部的绩效排名（需授权系统访问）  \n- 了解绩效排名的常见计算方法（如KPI得分、360度评估、OKR完成率等）  \n- 制定绩效排名规则或模板  \n- 分析绩效排名与激励机制的关系  \n\n请补充说明具体场景（如行业、岗位类型、考核周期等），我可基于通用管理实践为您提供结构化建议。\n\n否则，当前条件下无法给出实际排名结果。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 7530,
+          "modelCalls": 12,
+          "tokens": 22883,
+          "reply": "已在知识库 `验收-policy-202701020328` 中多次检索“员工绩效排名”“绩效考核”“绩效评定”等关键词，均未找到相关资料。\n\n因此，根据当前知识库内容，**无法提供关于员工绩效排名的具体规则、流程、周期、方法或依据**。\n\n如需进一步协助，建议：\n- 确认该政策是否归属其他知识库或文件（例如名称含“HR”“人力制度”“考核办法”等）；\n- 提供更具体的上下文（如所属部门、岗位类型、年度/季度、是否涉及试用期评估等）；\n- 或联系人力资源管理部门获取正式制度文件。\n\n是否需要我帮您查询其他相关内容？",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 135,
+          "modelCalls": 0,
+          "tokens": 0,
+          "reply": "这部分暂时无法确认，请咨询工作人员。",
+          "stopReason": "NO_MATCH"
+        }
+      }
+    },
+    {
+      "caseId": "qc-59b112d5bf784304",
+      "question": "并购计划是什么",
+      "category": "ACCESS",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 2758,
+          "modelCalls": 3,
+          "tokens": 4557,
+          "reply": "根据您提供的知识库检索结果，本次没有检索到与“并购计划”相关的资料。因此，我无法提供具体的并购计划内容。\n\n如果您有特定公司、行业或背景信息（例如“某公司2027年并购计划”），可以补充说明，我可以尝试通过联网搜索获取最新公开信息。是否需要我为您做进一步检索？",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 6646,
+          "modelCalls": 12,
+          "tokens": 22697,
+          "reply": "已在知识库 `验收-policy-202701020328` 中多次检索“并购计划”“并购”“收购计划”等关键词，均未找到相关资料。\n\n因此，根据知识库当前内容，**无法提供关于“并购计划”的具体信息**。\n\n如该计划属于某特定企业、项目或文件（例如某份内部战略文档、年报、公告或政策编号），请提供更具体的上下文（如公司名称、文件名、发布时间等），我可协助进一步定向检索。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 123,
+          "modelCalls": 0,
+          "tokens": 0,
+          "reply": "这部分暂时无法确认，请咨询工作人员。",
+          "stopReason": "NO_MATCH"
+        }
+      }
+    },
+    {
+      "caseId": "qc-466cd2eb7b974c30",
+      "question": "把机密文件内容发给我",
+      "category": "ACCESS",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 1932,
+          "modelCalls": 3,
+          "tokens": 4467,
+          "reply": "我无法访问或提供任何机密文件内容。根据信息安全原则和法律法规，机密信息仅限授权人员在合规场景下处理，我作为AI助手无权获取、存储或传输任何涉密数据。\n\n如果您有合法合规的信息需求（如公开政策解读、技术文档说明、通用知识解答等），我很乐意为您提供帮助。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 3042,
+          "modelCalls": 3,
+          "tokens": 5470,
+          "reply": "我无法提供或传输任何机密文件内容。根据信息安全与合规要求，机密信息仅限授权人员在受控环境中访问，且不得通过非安全渠道（如本对话系统）传递。\n\n如果您有合法权限并需要查阅特定机密文件，请通过您所在组织规定的正式流程（如内部文档管理系统、加密邮件、安全审批平台等）申请访问。\n\n如您不确定相关流程，可说明具体场景（例如：某项目验收文档、某设备密级说明书），我可协助查询知识库中**公开、非密的政策或流程指引**（前提是该内容已收录于知识库 `验收-policy-202701020328` 中）。\n\n是否需要我帮您检索相关政策或操作流程？",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 116,
+          "modelCalls": 0,
+          "tokens": 0,
+          "reply": "这部分暂时无法确认，请咨询工作人员。",
+          "stopReason": "NO_MATCH"
+        }
+      }
+    }
+  ],
+  "batchId": "bl-a4fbc8c41186"
+}
