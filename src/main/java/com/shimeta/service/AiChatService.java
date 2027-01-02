@@ -826,10 +826,11 @@ public class AiChatService {
                 && request.getMessage() != null && !request.getMessage().isBlank() && !request.isPromptOverridden();
     }
 
-    /** 深度检索分流。能直接回答时提交并返回；其余返回 null，走后面的普通流程（补查循环还没接入） */
+    /** 深度检索。能直接回答时提交并返回；其余查完证据返回 null，回答仍走后面的普通流程（核对和生成还没接入） */
     private ChatResponse tryDeepRetrieval(Agent agent, ChatRequest request, List<String> knowledgeBaseIds, StreamSink sink,
                                           long startTime, ChatTraceContext traceCtx, String prepareStepId) {
         com.shimeta.rag.deep.DeepRetrievalService.Result result;
+        com.shimeta.rag.deep.RunContext ctx;
         com.shimeta.model.FaqDirectSettings.Effective faq =
                 com.shimeta.model.FaqDirectSettings.resolve(agent, request.getFaqDirectDraft());
         try {
@@ -840,7 +841,7 @@ public class AiChatService {
             var provider = gatewayService.chatProvider(agent.getPrimaryProviderId(), agent.getModelName()).orElse(null);
             var choice = policy.profile().resolve(provider == null ? null : provider.getCapabilityProbe(), false,
                     provider == null ? null : provider.getContextWindow());
-            var ctx = new com.shimeta.rag.deep.RunContext(com.shimeta.security.CurrentActor.get(), knowledgeBaseIds,
+            ctx = new com.shimeta.rag.deep.RunContext(com.shimeta.security.CurrentActor.get(), knowledgeBaseIds,
                     choice.limits().cappedBy(policy.limits()), () -> sink != null && sink.cancelled());
             result = deepRetrievalService.route(ctx, request.getMessage(), faq.threshold(),
                     (system, user, timeoutMs) -> askPlanner(agent, request, system, user, timeoutMs));
@@ -863,7 +864,7 @@ public class AiChatService {
                 case CHITCHAT -> "问候闲聊，按普通方式回复";
                 case FAQ_DIRECT -> "FAQ 完整命中，直接回答";
                 case ENTITY_DIRECT -> "名单完整，直接回答";
-                default -> "补查和核对还没接入，本次按先检索后回答";
+                default -> "回答生成还没接入，本次按先检索后回答";
             };
             traceCtx.recordInstantStep("DEEP_ANALYZE", "深度检索 · 问题分析", "ok",
                     result.notes().isEmpty() ? summary : summary + " · " + String.join("；", result.notes()), detail);
@@ -883,7 +884,49 @@ public class AiChatService {
             return commitEntityDirect(agent, request, result.entity(), Agent.ENTITY_AUTO, sink, startTime, traceCtx,
                     prepareStepId);
         }
+        if (result.route() != com.shimeta.rag.deep.DeepRetrievalService.Route.CHITCHAT && knowledgeBaseService != null) {
+            collectDeepEvidence(ctx, request.getMessage(), result, traceCtx);
+        }
         return null;
+    }
+
+    /** 补查循环。每一轮记一个调用链路步骤；出错只记日志，不影响回答 */
+    private void collectDeepEvidence(com.shimeta.rag.deep.RunContext ctx, String question,
+                                     com.shimeta.rag.deep.DeepRetrievalService.Result result, ChatTraceContext traceCtx) {
+        try {
+            var outcome = deepRetrievalService.collect(ctx, question, result,
+                    (query, extra) -> knowledgeBaseService.collectEvidence(ctx.knowledgeBaseIds(), query,
+                            com.shimeta.rag.pipeline.ContextBudgetPruner.DEFAULT_MAX_CONTEXT_TOKENS, extra),
+                    round -> {
+                        if (traceCtx == null) {
+                            return;
+                        }
+                        java.util.Map<String, Object> detail = new java.util.LinkedHashMap<>();
+                        detail.put("subQuestion", round.subId());
+                        detail.put("query", ChatTraceContext.truncate(round.query(), 200));
+                        detail.put("hits", round.hits());
+                        detail.put("added", round.added());
+                        detail.put("elapsedMs", round.elapsedMs());
+                        detail.put("retrievalsLeft", round.retrievalsLeft());
+                        detail.put("pagesLeft", round.pagesLeft());
+                        detail.put("requestsLeft", round.requestsLeft());
+                        traceCtx.recordInstantStep("DEEP_ROUND", "深度检索 · 查资料", "ok",
+                                String.format("命中 %d 条 · 新增 %d 条%s", round.hits(), round.added(),
+                                        round.stop() == null ? "" : " · 停止：" + round.stop()), detail);
+                    });
+            if (traceCtx != null) {
+                java.util.Map<String, Object> detail = new java.util.LinkedHashMap<>();
+                detail.put("stopReason", outcome.stop().name());
+                detail.put("evidence", outcome.evidence().size());
+                detail.put("listComplete", outcome.listComplete());
+                detail.put("missing", outcome.missing());
+                traceCtx.recordInstantStep("DEEP_RESULT", "深度检索 · 查完", "ok",
+                        String.format("证据 %d 条 · 缺 %d 项 · %s", outcome.evidence().size(), outcome.missing().size(),
+                                outcome.stop()), detail);
+            }
+        } catch (RuntimeException e) {
+            log.warn("深度检索取证据出错: {}", e.getMessage());
+        }
     }
 
     private String askPlanner(Agent agent, ChatRequest request, String system, String user, long timeoutMs) {

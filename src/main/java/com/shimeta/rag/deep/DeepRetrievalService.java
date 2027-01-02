@@ -16,7 +16,7 @@ import java.util.List;
 
 /**
  * 深度检索入口：分析问题、分流。只给出候选，不写会话、不计量，由调用方提交。
- * 补查循环、核对、回答生成在后面的步骤接入。
+ * 核对和回答生成在后面的步骤接入。
  */
 @Service
 public class DeepRetrievalService {
@@ -110,8 +110,24 @@ public class DeepRetrievalService {
         }
     }
 
+    /**
+     * 不能直答的问题：按分流结果取证据。规划不合法时按原问题查一次。
+     */
+    public RetrievalLoop.Outcome collect(RunContext ctx, String question, Result route, BudgetedSource.Source source,
+                                         java.util.function.Consumer<RetrievalLoop.Round> rounds) {
+        RetrievalLoop loop = new RetrievalLoop(ctx, source, rounds);
+        if (route.route() == Route.CATALOG) {
+            return loop.catalog(question);
+        }
+        List<QueryPlan.SubQuestion> subs = route.plan() != null ? route.plan().subQuestions()
+                : List.of(new QueryPlan.SubQuestion("q1", question, List.of(), List.of()));
+        return loop.run(question, subs);
+    }
+
     private QueryPlan plan(RunContext ctx, String question, Planner planner, List<String> notes) {
-        if (ctx.halted() != null || !ctx.budget().tryAcquire(Budget.Kind.MODEL, 1)) {
+        // 最后一次模型请求留给回答
+        if (ctx.halted() != null || ctx.budget().remaining(Budget.Kind.MODEL) < 2
+                || !ctx.budget().tryAcquire(Budget.Kind.MODEL, 1)) {
             notes.add("没有调用规划模型（已取消、超时或次数用完），按原问题查一次");
             return null;
         }
