@@ -512,6 +512,13 @@ public class AgentQaEvalService {
         return runView(createRun(agent, mode, trim(req == null ? null : req.label()), cases, null, null, actor), null);
     }
 
+    private com.shimeta.feature.FeatureGate featureGate;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setFeatureGate(com.shimeta.feature.FeatureGate featureGate) {
+        this.featureGate = featureGate;
+    }
+
     public Map<String, Object> startBaseline(String agentId, BaselineRequest req, CurrentActor actor) {
         Agent agent = manageable(agentId, actor);
         if (aiChatService == null) {
@@ -531,13 +538,17 @@ public class AgentQaEvalService {
         }
         boolean tools = gatewayService == null || gatewayService.resolveAgentRoute(com.shimeta.model.AgentRouteChoice.of(agent))
                 .map(r -> LlmGatewayService.supportsTools(r.route().primary())).orElse(false);
-        List<String> modes = tools ? List.of(Agent.KNOWLEDGE_PRE_RETRIEVE, Agent.KNOWLEDGE_AGENTIC)
-                : List.of(Agent.KNOWLEDGE_PRE_RETRIEVE);
+        List<String> modes = new java.util.ArrayList<>(tools
+                ? List.of(Agent.KNOWLEDGE_PRE_RETRIEVE, Agent.KNOWLEDGE_AGENTIC)
+                : List.of(Agent.KNOWLEDGE_PRE_RETRIEVE));
+        if (featureGate != null && featureGate.enabled(com.shimeta.feature.FeatureGate.DEEP_RETRIEVAL)) {
+            modes.add(Agent.KNOWLEDGE_VERIFIED);
+        }
         String batch = "bl-" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 12);
         for (String km : modes) {
             for (int i = 1; i <= repeats; i++) {
                 String label = "基线 " + (group == null ? "全部题" : group) + " · "
-                        + (Agent.KNOWLEDGE_AGENTIC.equals(km) ? "模型自主检索" : "先检索后回答") + " · 第 " + i + " 次";
+                        + AgentQaBaseline.modeName(km) + " · 第 " + i + " 次";
                 createRun(agent, AgentQaRun.MODE_FULL, label, cases, batch, km, actor);
             }
         }
@@ -881,6 +892,12 @@ public class AgentQaEvalService {
                 ChatResponse resp = fullChat(agent, question, caseKbs, knowledgeMode);
                 r.setModelCalls(resp.getTrace() == null || resp.getTrace().getSteps() == null ? null
                         : (int) resp.getTrace().getSteps().stream().filter(s -> "LLM".equals(s.getStage())).count());
+                // 深度检索的模型调用不单独成链路步骤，用它自己记的次数
+                var deep = resp.getTrace() == null ? null : com.shimeta.rag.deep.DeepTrace.parse(json(resp.getTrace()));
+                if (deep != null) {
+                    r.setStopReason(deep.stopReason());
+                    r.setModelCalls(deep.modelRequests());
+                }
                 r.setLatencyMs(resp.getLatencyMs() != null ? resp.getLatencyMs() : System.currentTimeMillis() - t0);
                 String src = resp.getSource();
                 r.setPath("FAQ".equals(src) ? PATH_FAQ : "FAQ_MISS".equals(src) ? PATH_FAQ_MISS : PATH_MODEL);

@@ -20,7 +20,8 @@ public class RetrievalLoop {
 
     /** 一轮查询，写进调用链路 */
     public record Round(String subId, String query, int hits, int added, long elapsedMs,
-                        int retrievalsLeft, int pagesLeft, int requestsLeft, StopReason stop) {
+                        int retrievalsLeft, int pagesLeft, int requestsLeft, StopReason stop,
+                        List<Evidence> fresh) {
     }
 
     public record Gap(String entity, String field, String reason) {
@@ -127,6 +128,7 @@ public class RetrievalLoop {
         EvidencePage page = fetch.page();
         int added = 0;
         List<Evidence> seen = new ArrayList<>();
+        List<Evidence> fresh = new ArrayList<>();
         if (page != null) {
             for (Evidence e : page.items()) {
                 String key = e.source().kbId() + "|" + e.source().kind() + "|" + e.source().sourceId();
@@ -139,6 +141,7 @@ public class RetrievalLoop {
                             e.fields(), e.text(), e.truncated(), e.mediaIds());
                     evidence.put(key, known);
                     added++;
+                    fresh.add(known);
                 }
                 if (!own.contains(known)) {
                     seen.add(known);
@@ -148,7 +151,7 @@ public class RetrievalLoop {
         Budget budget = ctx.budget();
         rounds.accept(new Round(subId, spec.query(), page == null ? 0 : page.items().size(), added,
                 System.currentTimeMillis() - start, budget.remaining(Budget.Kind.RETRIEVAL),
-                budget.remaining(Budget.Kind.PAGE), budget.remaining(Budget.Kind.DATA_REQUEST), fetch.stop()));
+                budget.remaining(Budget.Kind.PAGE), budget.remaining(Budget.Kind.DATA_REQUEST), fetch.stop(), fresh));
         return new Step(seen, added, page == null ? null : page.nextCursor(), page != null && page.totalKnown(),
                 fetch.stop());
     }

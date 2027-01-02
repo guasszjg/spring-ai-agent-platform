@@ -44,6 +44,17 @@ public class AgentQaResult {
     private Boolean inContext;
 
     private Integer modelCalls;
+    /** 深度检索为什么停下；其他方式为 null */
+    @jakarta.persistence.Column(name = "stop_reason", length = 32)
+    private String stopReason;
+
+    public String getStopReason() {
+        return stopReason;
+    }
+
+    public void setStopReason(String stopReason) {
+        this.stopReason = stopReason;
+    }
 
     @Column(length = 16)
     private String path;

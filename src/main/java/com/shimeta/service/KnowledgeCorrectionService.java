@@ -114,6 +114,12 @@ public class KnowledgeCorrectionService {
         v.put("model", turn.assistant().getModel());
         v.put("createdAt", turn.assistant().getCreatedAt());
         v.put("evidence", evidenceMap(turn.evidence()));
+        var deep = com.shimeta.rag.deep.DeepTrace.parse(turn.assistant().getTraceJson());
+        if (deep != null) {
+            // 原文只给看得到那个知识库的人
+            v.put("deep", Map.of("stopReason", deep.stopReason(), "missing", deep.missing(), "conflicts", deep.conflicts(),
+                    "evidence", deep.evidence().stream().filter(e -> viewableIds.contains(e.kbId())).toList()));
+        }
         v.put("knowledgeBasesRecorded", turn.evidence().knowledgeBaseIds() != null);
         v.put("knowledgeBases", kbs);
         v.put("suggestions", suggestions(viewableIds, question));

@@ -27,6 +27,7 @@ final class AgentQaBaseline {
         long calls;
         long tokens;
         String reply;
+        String stopReason;
 
         void add(AgentQaResult r) {
             if (AgentQaResult.PASS.equals(r.getStatus()) || AgentQaResult.FAIL.equals(r.getStatus())
@@ -46,6 +47,9 @@ final class AgentQaBaseline {
             calls += r.getModelCalls() == null ? 0 : r.getModelCalls();
             tokens += (r.getPromptTokens() == null ? 0 : r.getPromptTokens())
                     + (r.getCompletionTokens() == null ? 0 : r.getCompletionTokens());
+            if (r.getStopReason() != null) {
+                stopReason = r.getStopReason();
+            }
             if (r.getReply() != null) {
                 reply = r.getReply();
             }
@@ -62,6 +66,7 @@ final class AgentQaBaseline {
             m.put("modelCalls", calls);
             m.put("tokens", tokens);
             m.put("reply", reply);
+            m.put("stopReason", stopReason);
             return m;
         }
     }
@@ -117,12 +122,15 @@ final class AgentQaBaseline {
     }
 
     static String modeName(String mode) {
+        if (Agent.KNOWLEDGE_VERIFIED.equals(mode)) {
+            return "深度检索";
+        }
         return Agent.KNOWLEDGE_AGENTIC.equals(mode) ? "模型自主检索" : "先检索后回答";
     }
 
     @SuppressWarnings("unchecked")
     static byte[] csv(Map<String, Object> report) {
-        StringBuilder sb = new StringBuilder("\uFEFF问题,类别,方式,通过,次数,资料里有答案,平均耗时(ms),模型调用,token,最后一次回答\n");
+        StringBuilder sb = new StringBuilder("\uFEFF问题,类别,方式,通过,次数,资料里有答案,平均耗时(ms),模型调用,token,停止原因,最后一次回答\n");
         for (Map<String, Object> row : (List<Map<String, Object>>) report.get("rows")) {
             ((Map<String, Map<String, Object>>) row.get("modes")).forEach((mode, t) -> sb
                     .append(cell(row.get("question"))).append(',').append(cell(row.get("category"))).append(',')
@@ -130,6 +138,7 @@ final class AgentQaBaseline {
                     .append(cell(t.get("contextKnown").equals(0) ? "" : t.get("inContext") + "/" + t.get("contextKnown"))).append(',')
                     .append(t.get("avgLatencyMs") == null ? "" : t.get("avgLatencyMs")).append(',')
                     .append(t.get("modelCalls")).append(',').append(t.get("tokens")).append(',')
+                    .append(cell(t.get("stopReason"))).append(',')
                     .append(cell(t.get("reply"))).append('\n'));
         }
         return sb.toString().getBytes(StandardCharsets.UTF_8);

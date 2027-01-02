@@ -1072,6 +1072,10 @@ public class AiChatService {
                         detail.put("query", ChatTraceContext.truncate(round.query(), 200));
                         detail.put("hits", round.hits());
                         detail.put("added", round.added());
+                        detail.put("newEvidence", round.fresh().stream().limit(8).map(e -> java.util.Map.of(
+                                "id", e.id(), "kbId", e.source().kbId(),
+                                "source", e.source().locator() == null ? e.source().kind() : e.source().locator(),
+                                "snippet", ChatTraceContext.truncate(e.text(), 200))).toList());
                         detail.put("elapsedMs", round.elapsedMs());
                         detail.put("retrievalsLeft", round.retrievalsLeft());
                         detail.put("pagesLeft", round.pagesLeft());

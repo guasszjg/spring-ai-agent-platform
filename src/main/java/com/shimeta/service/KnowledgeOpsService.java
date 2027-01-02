@@ -191,6 +191,7 @@ public class KnowledgeOpsService {
         v.put("retentionDays", retentionDays);
         v.put("summary", summary(scope));
         v.put("trend", trend(scope));
+        v.put("deep", deepStats(scope));
         Map<String, Long> counts = new LinkedHashMap<>();
         for (String type : LISTS.keySet()) {
             counts.put(type, countList(scope, LISTS.get(type)[0]));
@@ -396,6 +397,17 @@ public class KnowledgeOpsService {
         long total = countList(scope, def[0]);
         List<Map<String, Object>> rows = annotate(list(scope, def[0], def[1], sz, (p - 1) * sz));
         return new com.shimeta.model.PageResult<>(rows, (int) total, p, sz);
+    }
+
+    /** 深度检索的数从保存的链路里算，最多看最近 2000 轮 */
+    private Map<String, Object> deepStats(Scope s) {
+        List<Object> args = new ArrayList<>();
+        String where = baseWhere(s, args);
+        List<String> traces = jdbc.queryForList("SELECT m.trace_json FROM knowledge_ops_events e"
+                + " JOIN agent_conversation_messages m ON m.id = e.message_id WHERE " + where
+                + " AND m.trace_json LIKE '%DEEP_RESULT%' ORDER BY e.created_at DESC LIMIT 2000",
+                String.class, args.toArray());
+        return com.shimeta.rag.deep.DeepTrace.stats(traces);
     }
 
     private long countList(Scope s, String extra) {
