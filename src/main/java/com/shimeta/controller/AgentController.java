@@ -140,10 +140,12 @@ public class AgentController {
     @PostMapping("/{id}/verified-policy/preview")
     public ResponseEntity<ApiResponse<java.util.Map<String, Object>>> previewVerifiedPolicy(
             @PathVariable String id,
-            @RequestBody(required = false) com.shimeta.rag.deep.VerifiedPolicy policy) {
+            @RequestBody(required = false) com.shimeta.rag.deep.VerifiedPolicy policy,
+            @org.springframework.web.bind.annotation.RequestParam(required = false) String providerId,
+            @org.springframework.web.bind.annotation.RequestParam(required = false) String model) {
         try {
             Agent agent = agentService.requireManageable(id, CurrentActor.get());
-            return ResponseEntity.ok(ApiResponse.ok("ok", verifiedModeGuard.preview(agent, policy)));
+            return ResponseEntity.ok(ApiResponse.ok("ok", verifiedModeGuard.preview(agent, policy, providerId, model)));
         } catch (IllegalStateException e) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(e.getMessage()));
         } catch (IllegalArgumentException e) {

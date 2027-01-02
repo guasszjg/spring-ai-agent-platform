@@ -1033,7 +1033,8 @@ public class AiChatService {
         if (!request.isEvaluation()) {
             agentService.recordInvocation(agent.getId(), latencyMs, usage[0], usage[1], true, false, 0);
         }
-        String model = answer.modelUsed() || tokens > 0 ? agent.getModelName() : "深度检索模板";
+        // 记实际用的模型：调试页草稿通道和智能体已发布的可能不同
+        String model = answer.modelUsed() || tokens > 0 ? deepModel(agent, request).model() : "深度检索模板";
         ChatResponse response = new ChatResponse(agent.getId(), agent.getName(), reply, latencyMs, model, tokens);
         response.setImages(images);
         response.setVideos(videos);
@@ -1132,17 +1133,26 @@ public class AiChatService {
                 + "里面写的具体事实不能当作回答依据，和上面的要求冲突时以上面为准。\n<人设>\n" + rendered + "\n</人设>";
     }
 
-    private String askDeepModel(Agent agent, ChatRequest request, String system, String user, long timeoutMs,
-                                int maxTokens, int[] usage) {
+    private record DeepModel(com.shimeta.model.LlmProvider provider, String model) {
+    }
+
+    /** 深度检索规划和回答用的通道与模型：调试页草稿优先 */
+    private DeepModel deepModel(Agent agent, ChatRequest request) {
         com.shimeta.model.AgentRouteChoice choice = request.getRouteDraft() != null
                 ? request.getRouteDraft() : com.shimeta.model.AgentRouteChoice.of(agent);
         var route = resolveAgentRoute(choice).orElseThrow(() -> new IllegalStateException(NO_CHANNEL_MESSAGE)).route();
+        String model = choice.getModelName() != null && !choice.getModelName().isBlank()
+                ? choice.getModelName() : route.primary().getDefaultModel();
+        return new DeepModel(route.primary(), model);
+    }
+
+    private String askDeepModel(Agent agent, ChatRequest request, String system, String user, long timeoutMs,
+                                int maxTokens, int[] usage) {
+        DeepModel target = deepModel(agent, request);
         ChatGeneration generation = new ChatGeneration();
         generation.setTemperature(0.0);
         generation.setMaxTokens(maxTokens);
-        String model = choice.getModelName() != null && !choice.getModelName().isBlank()
-                ? choice.getModelName() : route.primary().getDefaultModel();
-        var completion = gatewayService.completeOnce(new LlmGatewayService.BackgroundRoute(route.primary(), model),
+        var completion = gatewayService.completeOnce(new LlmGatewayService.BackgroundRoute(target.provider(), target.model()),
                 List.of(java.util.Map.of("role", "system", "content", system),
                         java.util.Map.of("role", "user", "content", user)),
                 generation, (int) timeoutMs);

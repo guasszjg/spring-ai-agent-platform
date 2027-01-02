@@ -38,9 +38,16 @@ public class VerifiedModeGuard {
 
     /** 实际生效的档位和上限、收紧原因、不能用的原因 */
     public Map<String, Object> preview(Agent agent, VerifiedPolicy draft) {
+        return preview(agent, draft, null, null);
+    }
+
+    /** @param draftProviderId 调试页正在试用的通道；为空时看智能体已保存的 */
+    public Map<String, Object> preview(Agent agent, VerifiedPolicy draft, String draftProviderId, String draftModel) {
         VerifiedPolicy policy = (draft != null ? draft
                 : agent.getVerifiedPolicy() != null ? agent.getVerifiedPolicy() : VerifiedPolicy.defaults()).normalized();
-        LlmProvider p = provider(agent.getPrimaryProviderId(), agent.getModelName());
+        LlmProvider p = draftProviderId == null || draftProviderId.isBlank()
+                ? provider(agent.getPrimaryProviderId(), draftModel == null ? agent.getModelName() : draftModel)
+                : provider(draftProviderId, draftModel);
         Profile.Choice choice = policy.profile().resolve(p == null ? null : p.getCapabilityProbe(), stale(p),
                 p == null ? null : p.getContextWindow());
         Limits effective = choice.limits().cappedBy(policy.limits());
