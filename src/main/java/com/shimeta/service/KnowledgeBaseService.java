@@ -982,6 +982,15 @@ public class KnowledgeBaseService {
         return policy == null || policy.usableAt(java.time.LocalDateTime.now());
     }
 
+    /** 深度检索采用的证据带的图。知识库权限在取证据前已经查过 */
+    public List<com.shimeta.model.ChatAttachment> evidenceFigures(List<String> figureIds) {
+        if (figureService == null || figureIds.isEmpty()) {
+            return List.of();
+        }
+        return figureService.attachmentsForIds(figureIds, "DIRECT", java.util.Set.of(),
+                com.shimeta.service.figure.KnowledgeFigureService.MAX_ANSWER_FIGURES);
+    }
+
     /** 证据来源的权威等级 */
     public int sourceAuthority(SourceRef source) {
         if (sourcePolicyRepository == null || source.documentId() == null) {

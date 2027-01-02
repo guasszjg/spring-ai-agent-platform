@@ -77,6 +77,9 @@ public class OpenChatService {
         if ("FAQ".equals(resp.getSource())) {
             return "faq";
         }
+        if ("DEEP".equals(resp.getSource())) {
+            return "deep";
+        }
         return "FAQ_MISS".equals(resp.getSource()) ? "faq_miss" : "model";
     }
 

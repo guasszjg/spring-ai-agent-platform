@@ -826,11 +826,14 @@ public class AiChatService {
                 && request.getMessage() != null && !request.getMessage().isBlank() && !request.isPromptOverridden();
     }
 
-    /** 深度检索。能直接回答时提交并返回；其余查完证据返回 null，回答仍走后面的普通流程（生成还没接入） */
+    /** 深度检索。直接回答或按核对过的证据回答并提交；返回 null 表示走后面的普通流程（闲聊、来源故障、分析出错） */
     private ChatResponse tryDeepRetrieval(Agent agent, ChatRequest request, List<String> knowledgeBaseIds, StreamSink sink,
                                           long startTime, ChatTraceContext traceCtx, String prepareStepId) {
         com.shimeta.rag.deep.DeepRetrievalService.Result result;
         com.shimeta.rag.deep.RunContext ctx;
+        com.shimeta.rag.deep.VerifiedPolicy activePolicy;
+        // 规划和回答两次调用的 token：输入、输出
+        int[] usage = new int[2];
         com.shimeta.model.FaqDirectSettings.Effective faq =
                 com.shimeta.model.FaqDirectSettings.resolve(agent, request.getFaqDirectDraft());
         try {
@@ -838,13 +841,14 @@ public class AiChatService {
                     : agent.getVerifiedPolicy() != null ? agent.getVerifiedPolicy()
                     : com.shimeta.rag.deep.VerifiedPolicy.defaults();
             policy = policy.normalized();
+            activePolicy = policy;
             var provider = gatewayService.chatProvider(agent.getPrimaryProviderId(), agent.getModelName()).orElse(null);
             var choice = policy.profile().resolve(provider == null ? null : provider.getCapabilityProbe(), false,
                     provider == null ? null : provider.getContextWindow());
             ctx = new com.shimeta.rag.deep.RunContext(com.shimeta.security.CurrentActor.get(), knowledgeBaseIds,
                     choice.limits().cappedBy(policy.limits()), () -> sink != null && sink.cancelled());
             result = deepRetrievalService.route(ctx, request.getMessage(), faq.threshold(),
-                    (system, user, timeoutMs) -> askPlanner(agent, request, system, user, timeoutMs));
+                    (system, user, timeoutMs) -> askDeepModel(agent, request, system, user, timeoutMs, 512, usage));
         } catch (RuntimeException e) {
             log.warn("深度检索分析出错，按普通流程回答: {}", e.getMessage());
             return null;
@@ -864,7 +868,7 @@ public class AiChatService {
                 case CHITCHAT -> "问候闲聊，按普通方式回复";
                 case FAQ_DIRECT -> "FAQ 完整命中，直接回答";
                 case ENTITY_DIRECT -> "名单完整，直接回答";
-                default -> "回答生成还没接入，本次按先检索后回答";
+                default -> "需要查资料";
             };
             traceCtx.recordInstantStep("DEEP_ANALYZE", "深度检索 · 问题分析", "ok",
                     result.notes().isEmpty() ? summary : summary + " · " + String.join("；", result.notes()), detail);
@@ -884,14 +888,113 @@ public class AiChatService {
             return commitEntityDirect(agent, request, result.entity(), Agent.ENTITY_AUTO, sink, startTime, traceCtx,
                     prepareStepId);
         }
-        if (result.route() != com.shimeta.rag.deep.DeepRetrievalService.Route.CHITCHAT && knowledgeBaseService != null) {
-            collectDeepEvidence(ctx, request.getMessage(), result, traceCtx);
+        if (result.route() == com.shimeta.rag.deep.DeepRetrievalService.Route.CHITCHAT || knowledgeBaseService == null) {
+            return null;
         }
-        return null;
+        DeepFindings found = collectDeepEvidence(ctx, request.getMessage(), result, traceCtx);
+        if (found == null) {
+            return null;
+        }
+        return answerFromEvidence(agent, request, ctx, result, found, activePolicy, usage, sink, startTime, traceCtx,
+                prepareStepId);
+    }
+
+    private record DeepFindings(com.shimeta.rag.deep.RetrievalLoop.Outcome outcome,
+                                com.shimeta.rag.deep.EvidenceVerifier.Review review) {
+    }
+
+    /** 生成回答并提交：推送、计量一次、写入会话。附件只带用到的证据的 */
+    private ChatResponse answerFromEvidence(Agent agent, ChatRequest request, com.shimeta.rag.deep.RunContext ctx,
+                                            com.shimeta.rag.deep.DeepRetrievalService.Result result, DeepFindings found,
+                                            com.shimeta.rag.deep.VerifiedPolicy policy, int[] usage, StreamSink sink,
+                                            long startTime, ChatTraceContext traceCtx, String prepareStepId) {
+        List<String> known = List.of();
+        if (entityService != null) {
+            var all = entityService.answer(ctx.knowledgeBaseIds(), request.getMessage());
+            known = all == null ? List.of() : all.knownNames();
+        }
+        com.shimeta.rag.deep.AnswerComposer.Answer answer;
+        try {
+            answer = com.shimeta.rag.deep.AnswerComposer.compose(request.getMessage(), result, found.outcome(),
+                    found.review(), policy, known, (system, user) -> {
+                        if (ctx.halted() != null || !ctx.budget().tryAcquire(com.shimeta.rag.deep.Budget.Kind.MODEL, 1)) {
+                            throw new IllegalStateException("时间或模型次数用完");
+                        }
+                        return askDeepModel(agent, request, system, user, ctx.limits().timeoutMs(), 1024, usage);
+                    });
+        } catch (RuntimeException e) {
+            if (!request.isEvaluation()) {
+                agentService.recordInvocation(agent.getId(), System.currentTimeMillis() - startTime, usage[0], usage[1],
+                        false, false, 0);
+            }
+            throw modelFailure(e);
+        }
+        if (answer == null) {
+            return null;
+        }
+        List<String> images = new java.util.ArrayList<>();
+        List<String> videos = new java.util.ArrayList<>();
+        java.util.LinkedHashSet<String> figureIds = new java.util.LinkedHashSet<>();
+        for (var evidence : answer.used()) {
+            for (String media : evidence.mediaIds()) {
+                if (com.shimeta.rag.deep.SourceRef.FAQ.equals(evidence.source().kind())) {
+                    List<String> target = "video".equalsIgnoreCase(KnowledgeBaseService.faqMediaKind(media)) ? videos : images;
+                    if (!target.contains(media)) {
+                        target.add(media);
+                    }
+                } else {
+                    figureIds.add(media);
+                }
+            }
+        }
+        List<com.shimeta.model.ChatAttachment> figures = knowledgeBaseService.evidenceFigures(List.copyOf(figureIds));
+        if (traceCtx != null) {
+            traceCtx.recordInstantStep("DEEP_ANSWER", "深度检索 · 生成回答", "ok",
+                    answer.note() + " · 用到 " + answer.used().size() + " 条证据", java.util.Map.of(
+                            "evidenceIds", answer.used().stream().map(com.shimeta.rag.deep.Evidence::id).toList(),
+                            "modelRequests", ctx.budget().used(com.shimeta.rag.deep.Budget.Kind.MODEL),
+                            "retrievals", ctx.budget().used(com.shimeta.rag.deep.Budget.Kind.RETRIEVAL),
+                            "promptTokens", usage[0], "completionTokens", usage[1]));
+            if (prepareStepId != null) {
+                traceCtx.finishStep(prepareStepId, "按深度检索的证据回答", java.util.Map.of());
+            }
+        }
+        String reply = answer.text();
+        if (sink != null && !sink.cancelled()) {
+            sink.onDelta(reply);
+        }
+        long latencyMs = System.currentTimeMillis() - startTime;
+        int tokens = usage[0] + usage[1];
+        if (!request.isEvaluation()) {
+            agentService.recordInvocation(agent.getId(), latencyMs, usage[0], usage[1], true, false, 0);
+        }
+        String model = answer.modelUsed() || tokens > 0 ? agent.getModelName() : "深度检索模板";
+        ChatResponse response = new ChatResponse(agent.getId(), agent.getName(), reply, latencyMs, model, tokens);
+        response.setImages(images);
+        response.setVideos(videos);
+        response.setAttachments(figures);
+        response.setPromptTokens(usage[0]);
+        response.setCachedPromptTokens(0);
+        response.setCompletionTokens(usage[1]);
+        response.setDegraded(false);
+        response.setSource("DEEP");
+        if (traceCtx != null) {
+            ChatTrace chatTrace = traceCtx.snapshotOk(model, null, null, null, usage[0], 0, usage[1]);
+            response.setTrace(chatTrace);
+            traceCtx.setSerializedTrace(serializeTrace(chatTrace));
+        }
+        if (request.isEvaluation()) {
+            return response;
+        }
+        AgentConversation conversation = conversationService.appendTurn(agent.getId(), request.getConversationId(),
+                request.getAccount(), request.getMessage(), reply, model, latencyMs, tokens,
+                request.getNewConversationId());
+        response.setConversationId(conversation.getId());
+        return response;
     }
 
     /** 补查循环。每一轮记一个调用链路步骤；出错只记日志，不影响回答 */
-    private void collectDeepEvidence(com.shimeta.rag.deep.RunContext ctx, String question,
+    private DeepFindings collectDeepEvidence(com.shimeta.rag.deep.RunContext ctx, String question,
                                      com.shimeta.rag.deep.DeepRetrievalService.Result result, ChatTraceContext traceCtx) {
         try {
             List<com.shimeta.service.entity.EntityQuery.Candidate> named = new java.util.ArrayList<>();
@@ -938,24 +1041,30 @@ public class AiChatService {
                         String.format("证据 %d 条 · 丢弃 %d 条 · 缺 %d 项 · 冲突 %d 项 · %s", outcome.evidence().size(),
                                 verifier.dropped().size(), missing.size(), review.conflicts().size(), stop), detail);
             }
+            return new DeepFindings(outcome, review);
         } catch (RuntimeException e) {
             log.warn("深度检索取证据出错: {}", e.getMessage());
+            return null;
         }
     }
 
-    private String askPlanner(Agent agent, ChatRequest request, String system, String user, long timeoutMs) {
+    private String askDeepModel(Agent agent, ChatRequest request, String system, String user, long timeoutMs,
+                                int maxTokens, int[] usage) {
         com.shimeta.model.AgentRouteChoice choice = request.getRouteDraft() != null
                 ? request.getRouteDraft() : com.shimeta.model.AgentRouteChoice.of(agent);
         var route = resolveAgentRoute(choice).orElseThrow(() -> new IllegalStateException(NO_CHANNEL_MESSAGE)).route();
         ChatGeneration generation = new ChatGeneration();
         generation.setTemperature(0.0);
-        generation.setMaxTokens(512);
+        generation.setMaxTokens(maxTokens);
         String model = choice.getModelName() != null && !choice.getModelName().isBlank()
                 ? choice.getModelName() : route.primary().getDefaultModel();
-        return gatewayService.completeOnce(new LlmGatewayService.BackgroundRoute(route.primary(), model),
+        var completion = gatewayService.completeOnce(new LlmGatewayService.BackgroundRoute(route.primary(), model),
                 List.of(java.util.Map.of("role", "system", "content", system),
                         java.util.Map.of("role", "user", "content", user)),
-                generation, (int) timeoutMs).content();
+                generation, (int) timeoutMs);
+        usage[0] += Math.max(0, completion.promptTokens());
+        usage[1] += Math.max(0, completion.completionTokens());
+        return completion.content();
     }
 
     /** 工作流的大模型节点：用智能体的模型通道生成，不带工具、不自动检索；资料放不下时截短 */
