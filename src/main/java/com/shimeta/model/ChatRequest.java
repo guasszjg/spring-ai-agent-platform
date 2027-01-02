@@ -228,6 +228,7 @@ public class ChatRequest {
     private List<String> knowledgeBaseIdsDraft;
     private String knowledgeModeDraft;
     private List<String> skillIdsDraft;
+    private com.shimeta.rag.deep.VerifiedPolicy verifiedPolicyDraft;
     private List<PromptVariable> promptVariablesDraft;
     private Integer memoryTurnsDraft;
     private Boolean memoryCompressionDraft;
@@ -276,6 +277,14 @@ public class ChatRequest {
 
     public void setKnowledgeModeDraft(String knowledgeModeDraft) {
         this.knowledgeModeDraft = knowledgeModeDraft;
+    }
+
+    public com.shimeta.rag.deep.VerifiedPolicy getVerifiedPolicyDraft() {
+        return verifiedPolicyDraft;
+    }
+
+    public void setVerifiedPolicyDraft(com.shimeta.rag.deep.VerifiedPolicy verifiedPolicyDraft) {
+        this.verifiedPolicyDraft = verifiedPolicyDraft;
     }
 
     public List<String> getSkillIdsDraft() {

@@ -246,7 +246,7 @@ public class AssistantExtendedWriteTools {
                                 Map.entry("memoryTurns", prop("integer", "上下文记忆轮数 0~10，可选")),
                                 Map.entry("memoryCompression", prop("boolean", "是否开启超长对话自动记忆压缩（仅 memoryTurns > 0 时生效，默认 false），可选")),
                                 Map.entry("thinkingMode", enumProp("思考模式：OFF 关闭、AUTO 跟随默认、ON 开启", "OFF", "AUTO", "ON")),
-                                Map.entry("knowledgeMode", enumProp("知识库模式：PRE_RETRIEVE 先检索后回答、AGENTIC 模型自主检索", "PRE_RETRIEVE", "AGENTIC")),
+                                Map.entry("knowledgeMode", enumProp("知识库模式：PRE_RETRIEVE 先检索后回答、AGENTIC 模型自主检索、VERIFIED 深度检索（专业版）", "PRE_RETRIEVE", "AGENTIC", "VERIFIED")),
                                 Map.entry("addSkills", Map.of("type", "array", "items", Map.of("type", "string"), "description", "要关联的技能名称或 ID 列表")),
                                 Map.entry("removeSkills", Map.of("type", "array", "items", Map.of("type", "string"), "description", "要取消关联的技能名称或 ID 列表")),
                                 Map.entry("addTools", Map.of("type", "array", "items", Map.of("type", "string"), "description", "要启用的平台工具编码或名称列表")),

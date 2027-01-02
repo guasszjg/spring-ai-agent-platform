@@ -83,6 +83,24 @@ public class AiChatService {
         this.chatClient = (chatModel != null) ? ChatClient.builder(chatModel).build() : null;
     }
 
+    private com.shimeta.feature.FeatureGate featureGate;
+
+    @Autowired(required = false)
+    public void setFeatureGate(com.shimeta.feature.FeatureGate featureGate) {
+        this.featureGate = featureGate;
+    }
+
+    /** 调用链路里写清实际怎么检索 */
+    private String knowledgeModeLabel(String mode) {
+        if (Agent.KNOWLEDGE_AGENTIC.equals(mode)) {
+            return "模型自主检索";
+        }
+        if (!Agent.KNOWLEDGE_VERIFIED.equals(mode)) {
+            return "先检索后回答";
+        }
+        boolean on = featureGate != null && featureGate.enabled(com.shimeta.feature.FeatureGate.DEEP_RETRIEVAL);
+        return on ? "深度检索（执行流程还没接入，本次按先检索后回答）" : "深度检索（专业版功能未开通，本次按先检索后回答）";
+    }
     /**
      * 流式输出的接收方：模型生成的文字通过 onDelta 边生成边推送；cancelled 返回 true 时停止生成（调用方断开、输出被拦截）。
      * 走不了流式的通道（自定义 HTTP、兜底回复）不会调用 onDelta，由调用方在拿到完整回复后自行输出。
@@ -311,6 +329,7 @@ public class AiChatService {
         List<String> knowledgeBaseIds;
         List<String> effectiveSkillIds;
         boolean effectiveAgenticKnowledge;
+        String effectiveKnowledgeMode;
         List<com.shimeta.model.PromptVariable> effectivePromptVariables;
         try {
             agent = agentService.getById(request.getAgentId())
@@ -361,9 +380,11 @@ public class AiChatService {
                 effectiveSkillIds = agent.getSkillIds();
             }
 
-            effectiveAgenticKnowledge = request.getKnowledgeModeDraft() != null && !request.getKnowledgeModeDraft().isBlank()
-                    ? Agent.KNOWLEDGE_AGENTIC.equals(Agent.normalizeKnowledgeMode(request.getKnowledgeModeDraft()))
-                    : agent.isAgenticKnowledge();
+            effectiveKnowledgeMode = Agent.normalizeKnowledgeMode(
+                    request.getKnowledgeModeDraft() != null && !request.getKnowledgeModeDraft().isBlank()
+                            ? request.getKnowledgeModeDraft() : agent.getKnowledgeMode());
+            // 深度检索的执行流程在后面的步骤接入；在那之前（以及开关关掉时）走先检索后回答
+            effectiveAgenticKnowledge = Agent.KNOWLEDGE_AGENTIC.equals(effectiveKnowledgeMode);
 
             effectivePromptVariables = request.getPromptVariablesDraft() != null
                     ? com.shimeta.model.PromptVariable.normalizeList(request.getPromptVariablesDraft())
@@ -518,7 +539,7 @@ public class AiChatService {
             }
             prepDetail.put("historyMessages", historyCount);
             prepDetail.put("knowledgeBaseCount", kbCount);
-            prepDetail.put("knowledgeMode", effectiveAgenticKnowledge ? "模型自主检索" : "先检索后回答");
+            prepDetail.put("knowledgeMode", knowledgeModeLabel(effectiveKnowledgeMode));
             prepDetail.put("toolCount", toolCount);
             prepDetail.put("skillCount", skillCount);
             prepDetail.put("draftRoute", draftRoute);

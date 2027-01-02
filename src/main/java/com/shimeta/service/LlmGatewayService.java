@@ -451,6 +451,17 @@ public class LlmGatewayService {
                 fallback != null ? decryptKey(fallback) : null));
     }
 
+    /** 智能体对话实际用的主通道：自选的优先，否则按平台默认路由 */
+    public Optional<LlmProvider> chatProvider(String primaryProviderId, String modelName) {
+        if (primaryProviderId != null && !primaryProviderId.isBlank()) {
+            Optional<LlmProvider> own = providerRepository.findById(primaryProviderId);
+            if (own.isPresent()) {
+                return own;
+            }
+        }
+        return resolveRoute(modelName).map(ResolvedRoute::primary);
+    }
+
     // ==================== 智能体自选通道 ====================
 
     /**

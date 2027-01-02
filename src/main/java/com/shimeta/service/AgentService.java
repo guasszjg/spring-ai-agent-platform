@@ -183,6 +183,53 @@ public class AgentService {
         this.skillService = skillService;
     }
 
+    private VerifiedModeGuard verifiedModeGuard;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setVerifiedModeGuard(VerifiedModeGuard verifiedModeGuard) {
+        this.verifiedModeGuard = verifiedModeGuard;
+    }
+
+    private void requireVerified(String primaryProviderId, String modelName) {
+        if (verifiedModeGuard == null) {
+            throw new IllegalArgumentException("不能使用深度检索：深度检索是专业版功能");
+        }
+        verifiedModeGuard.require(primaryProviderId, modelName);
+    }
+
+    /** 改之前先查：修订号对得上；新选深度检索、或深度检索下改了设置和模型时要能用。没动这些的保存不拦 */
+    private void checkVerified(Agent existing, Agent update) {
+        var policy = update.getVerifiedPolicy() == null ? null : update.getVerifiedPolicy().normalized();
+        boolean policyChanged = policy != null && !policy.equals(existing.getVerifiedPolicy());
+        if (policyChanged && !Objects.equals(revision(existing), revision(update))) {
+            throw new VerifiedPolicyConflictException();
+        }
+        String before = Agent.normalizeKnowledgeMode(existing.getKnowledgeMode());
+        String after = update.getKnowledgeMode() == null ? before : Agent.normalizeKnowledgeMode(update.getKnowledgeMode());
+        if (!Agent.KNOWLEDGE_VERIFIED.equals(after)) {
+            return;
+        }
+        String primary = update.getPrimaryProviderId() == null ? existing.getPrimaryProviderId() : blankToNull(update.getPrimaryProviderId());
+        String model = update.getModelName() == null ? existing.getModelName() : update.getModelName();
+        if (!Agent.KNOWLEDGE_VERIFIED.equals(before) || policyChanged
+                || !Objects.equals(primary, existing.getPrimaryProviderId()) || !Objects.equals(model, existing.getModelName())) {
+            requireVerified(primary, model);
+        }
+    }
+
+    private static long revision(Agent agent) {
+        return agent.getVerifiedPolicyRevision() == null ? 0 : agent.getVerifiedPolicyRevision();
+    }
+
+    public Agent requireManageable(String id, CurrentActor actor) {
+        Agent agent = agentRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("智能体不存在: " + id));
+        if (!resourceAuthService.canManageAgent(actor, agent)) {
+            throw new IllegalStateException("权限不足：无法修改其他开发者的个人智能体");
+        }
+        return agent;
+    }
+
     public Agent create(Agent agent) {
         return create(agent, CurrentActor.get());
     }
@@ -225,6 +272,13 @@ public class AgentService {
         }
         agent.setThinkingMode(Agent.normalizeThinkingMode(agent.getThinkingMode()));
         agent.setKnowledgeMode(Agent.normalizeKnowledgeMode(agent.getKnowledgeMode()));
+        if (agent.getVerifiedPolicy() != null) {
+            agent.setVerifiedPolicy(agent.getVerifiedPolicy().normalized());
+        }
+        agent.setVerifiedPolicyRevision(0L);
+        if (Agent.KNOWLEDGE_VERIFIED.equals(agent.getKnowledgeMode())) {
+            requireVerified(blankToNull(agent.getPrimaryProviderId()), agent.getModelName());
+        }
         agent.setPrimaryProviderId(blankToNull(agent.getPrimaryProviderId()));
         agent.setFallbackProviderId(blankToNull(agent.getFallbackProviderId()));
         if (gatewayService != null && (agent.getPrimaryProviderId() != null || agent.getFallbackProviderId() != null)) {
@@ -273,6 +327,15 @@ public class AgentService {
         }
         List<String> skillIds = skillService != null && agentUpdate.getSkillIds() != null
                 ? skillService.validateBindings(actor, agentUpdate.getSkillIds(), existing.getSkillIds()) : null;
+
+        checkVerified(existing, agentUpdate);
+        if (agentUpdate.getVerifiedPolicy() != null) {
+            var policy = agentUpdate.getVerifiedPolicy().normalized();
+            if (!policy.equals(existing.getVerifiedPolicy())) {
+                existing.setVerifiedPolicy(policy);
+                existing.setVerifiedPolicyRevision(revision(existing) + 1);
+            }
+        }
 
         if (agentUpdate.getName() != null) existing.setName(agentUpdate.getName());
         if (agentUpdate.getAvatar() != null) existing.setAvatar(agentUpdate.getAvatar());
@@ -471,6 +534,11 @@ public class AgentService {
         clone.setVisionDailyLimit(source.getVisionDailyLimit());
         clone.setThinkingMode(Agent.normalizeThinkingMode(source.getThinkingMode()));
         clone.setKnowledgeMode(Agent.normalizeKnowledgeMode(source.getKnowledgeMode()));
+        clone.setVerifiedPolicy(source.getVerifiedPolicy());
+        clone.setVerifiedPolicyRevision(0L);
+        if (Agent.KNOWLEDGE_VERIFIED.equals(clone.getKnowledgeMode())) {
+            requireVerified(source.getPrimaryProviderId(), source.getModelName());
+        }
         clone.setPrimaryProviderId(source.getPrimaryProviderId());
         clone.setFallbackProviderId(source.getFallbackProviderId());
         clone.setStatus(source.getStatus() != null ? source.getStatus() : AgentStatus.RUNNING);

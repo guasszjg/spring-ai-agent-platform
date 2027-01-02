@@ -378,4 +378,46 @@ class AgentServiceTest {
 
         verify(versions).recordChange("a-1", "旧提示词", "新提示词", AgentPromptVersionService.SOURCE_EDIT, "补充退货规则", dev);
     }
+
+    private Agent verifiedAgent() {
+        Agent existing = new Agent();
+        existing.setId("v1");
+        existing.setName("旧名");
+        existing.setKnowledgeMode("VERIFIED");
+        existing.setVerifiedPolicy(com.shimeta.rag.deep.VerifiedPolicy.defaults());
+        existing.setVerifiedPolicyRevision(2L);
+        when(agentRepository.findById("v1")).thenReturn(java.util.Optional.of(existing));
+        when(resourceAuthService.canManageAgent(any(), any())).thenReturn(true);
+        return existing;
+    }
+
+    @Test
+    void verifiedAgentCanStillBeSavedWhenFeatureIsOff() {
+        Agent existing = verifiedAgent();
+        when(agentRepository.save(any(Agent.class))).thenAnswer(i -> i.getArgument(0));
+        Agent update = new Agent();
+        update.setName("新名");
+        update.setKnowledgeMode("VERIFIED");
+
+        agentService.update("v1", update, null);
+
+        org.junit.jupiter.api.Assertions.assertEquals("新名", existing.getName());
+        org.junit.jupiter.api.Assertions.assertEquals(2L, existing.getVerifiedPolicyRevision());
+    }
+
+    @Test
+    void stalePolicyRevisionConflictsAndNewVerifiedIsRefusedWithoutFeature() {
+        Agent existing = verifiedAgent();
+        Agent stale = new Agent();
+        stale.setVerifiedPolicy(new com.shimeta.rag.deep.VerifiedPolicy(1, null, "别的回复", false, null));
+        stale.setVerifiedPolicyRevision(1L);
+        org.junit.jupiter.api.Assertions.assertThrows(VerifiedPolicyConflictException.class, () -> agentService.update("v1", stale, null));
+
+        existing.setKnowledgeMode("PRE_RETRIEVE");
+        Agent choose = new Agent();
+        choose.setName("新名");
+        choose.setKnowledgeMode("VERIFIED");
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> agentService.update("v1", choose, null));
+        org.junit.jupiter.api.Assertions.assertEquals("旧名", existing.getName());
+    }
 }

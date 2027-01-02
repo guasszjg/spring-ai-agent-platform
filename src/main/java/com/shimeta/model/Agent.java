@@ -121,6 +121,12 @@ public class Agent {
      */
     @Column(name = "knowledge_mode", length = 16)
     private String knowledgeMode;
+    @Convert(converter = com.shimeta.config.VerifiedPolicyJsonConverter.class)
+    @Column(name = "verified_policy", columnDefinition = "TEXT")
+    private com.shimeta.rag.deep.VerifiedPolicy verifiedPolicy;
+    /** 深度检索设置的修订号：保存时对不上返回 409 */
+    @Column(name = "verified_policy_revision")
+    private Long verifiedPolicyRevision;
     /**
      * 智能体自选的主通道（模型网关通道 ID），配合 modelName 指定模型；为空时跟随平台默认路由。
      * 更新请求里传空字符串表示改回跟随平台默认，不传则不改动
@@ -484,6 +490,8 @@ public class Agent {
 
     public static final String KNOWLEDGE_PRE_RETRIEVE = "PRE_RETRIEVE";
     public static final String KNOWLEDGE_AGENTIC = "AGENTIC";
+    /** 深度检索（专业版） */
+    public static final String KNOWLEDGE_VERIFIED = "VERIFIED";
 
     public String getPrimaryProviderId() {
         return primaryProviderId;
@@ -501,6 +509,22 @@ public class Agent {
         this.fallbackProviderId = fallbackProviderId;
     }
 
+    public com.shimeta.rag.deep.VerifiedPolicy getVerifiedPolicy() {
+        return verifiedPolicy;
+    }
+
+    public void setVerifiedPolicy(com.shimeta.rag.deep.VerifiedPolicy verifiedPolicy) {
+        this.verifiedPolicy = verifiedPolicy;
+    }
+
+    public Long getVerifiedPolicyRevision() {
+        return verifiedPolicyRevision;
+    }
+
+    public void setVerifiedPolicyRevision(Long verifiedPolicyRevision) {
+        this.verifiedPolicyRevision = verifiedPolicyRevision;
+    }
+
     public String getKnowledgeMode() {
         return knowledgeMode;
     }
@@ -515,8 +539,8 @@ public class Agent {
             return KNOWLEDGE_PRE_RETRIEVE;
         }
         String upper = mode.trim().toUpperCase(java.util.Locale.ROOT);
-        if (!KNOWLEDGE_PRE_RETRIEVE.equals(upper) && !KNOWLEDGE_AGENTIC.equals(upper)) {
-            throw new IllegalArgumentException("知识库使用方式只能是 PRE_RETRIEVE（先检索后回答）或 AGENTIC（模型自主检索）");
+        if (!KNOWLEDGE_PRE_RETRIEVE.equals(upper) && !KNOWLEDGE_AGENTIC.equals(upper) && !KNOWLEDGE_VERIFIED.equals(upper)) {
+            throw new IllegalArgumentException("知识库使用方式只能是 PRE_RETRIEVE（先检索后回答）或 AGENTIC（模型自主检索）或 VERIFIED（深度检索）");
         }
         return upper;
     }

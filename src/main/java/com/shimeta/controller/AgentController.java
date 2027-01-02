@@ -118,12 +118,36 @@ public class AgentController {
         try {
             Agent updated = agentService.update(id, agent, CurrentActor.get());
             return ResponseEntity.ok(ApiResponse.ok("智能体配置已成功更新", updated));
+        } catch (com.shimeta.service.VerifiedPolicyConflictException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(ApiResponse.error(e.getMessage()));
         } catch (IllegalStateException e) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(e.getMessage()));
         } catch (IllegalArgumentException e) {
             String message = e.getMessage();
             HttpStatus status = message != null && message.startsWith("智能体不存在") ? HttpStatus.NOT_FOUND : HttpStatus.BAD_REQUEST;
             return ResponseEntity.status(status).body(ApiResponse.error(message));
+        }
+    }
+
+    private com.shimeta.service.VerifiedModeGuard verifiedModeGuard;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setVerifiedModeGuard(com.shimeta.service.VerifiedModeGuard verifiedModeGuard) {
+        this.verifiedModeGuard = verifiedModeGuard;
+    }
+
+    /** 深度检索实际生效的档位和上限。只有能改这个智能体的人能看 */
+    @PostMapping("/{id}/verified-policy/preview")
+    public ResponseEntity<ApiResponse<java.util.Map<String, Object>>> previewVerifiedPolicy(
+            @PathVariable String id,
+            @RequestBody(required = false) com.shimeta.rag.deep.VerifiedPolicy policy) {
+        try {
+            Agent agent = agentService.requireManageable(id, CurrentActor.get());
+            return ResponseEntity.ok(ApiResponse.ok("ok", verifiedModeGuard.preview(agent, policy)));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(e.getMessage()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
         }
     }
 
