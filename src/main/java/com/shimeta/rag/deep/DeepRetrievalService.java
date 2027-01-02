@@ -120,7 +120,7 @@ public class DeepRetrievalService {
         if (route.route() == Route.CATALOG) {
             return loop.catalog(question);
         }
-        return loop.run(question, subQuestions(question, route));
+        return loop.run(question, subQuestions(question, route), route.analysis().conditions());
     }
 
     public static List<QueryPlan.SubQuestion> subQuestions(String question, Result route) {

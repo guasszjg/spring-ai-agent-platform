@@ -43,14 +43,24 @@ class RetrievalLoopTest {
     void secondRoundUsesNamesFromFirstAndReportsUnknownShop() {
         var out = loop(Limits.DEEP, SHOPS).run(QUESTION, PLAN);
 
-        assertEquals("q1", rounds.get(0).subId());
-        assertTrue(queries.get(1).contains("甲店") && queries.get(1).contains("乙店"));
+        // 拆过题的先按原问题查一次
+        assertEquals(QUESTION, queries.get(0));
+        assertEquals("q1", rounds.get(1).subId());
+        assertTrue(queries.get(2).contains("甲店") && queries.get(2).contains("乙店"));
         // 只缺乙店时只追着乙店查
-        assertFalse(queries.get(2).contains("甲店"));
+        assertFalse(queries.get(3).contains("甲店"));
         assertEquals(List.of(new RetrievalLoop.Gap("乙店", "积分资格", "资料未说明")), out.missing());
         assertEquals(StopReason.NO_NEW_EVIDENCE, out.stop());
         assertEquals(3, out.evidence().size());
         assertEquals("e3", out.evidence().get(2).id());
+    }
+
+    @Test
+    void conditionMissingFromEvidenceIsSearchedOnItsOwn() {
+        var single = List.of(new QueryPlan.SubQuestion("q1", "普通商户积几分，电影票也一样吗", List.of(), List.of()));
+        loop(Limits.STANDARD, q -> page(null, false, item(q.query(), null, Map.of())))
+                .run("普通商户积几分，电影票也一样吗", single, List.of("电影票"));
+        assertEquals(List.of("普通商户积几分，电影票也一样吗", "电影票"), queries);
     }
 
     @Test

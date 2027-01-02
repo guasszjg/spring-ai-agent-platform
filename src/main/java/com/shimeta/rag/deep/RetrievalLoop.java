@@ -52,6 +52,19 @@ public class RetrievalLoop {
 
     /** @param subs 子问题；只有一个且就是原问题时等于一次检索 */
     public Outcome run(String original, List<QueryPlan.SubQuestion> subs) {
+        return run(original, subs, List.of());
+    }
+
+    /**
+     * @param conditions 问题里要另外确认的条件；查完子问题后资料里还没有的，单独再查一次
+     */
+    public Outcome run(String original, List<QueryPlan.SubQuestion> subs, List<String> conditions) {
+        // 拆过题的，先按原问题查一次：子问题的问法可能偏，不能比普通检索拿到的资料还少
+        boolean planned = subs.size() > 1 || !subs.get(0).question().equals(original);
+        if (planned && ctx.budget().remaining(Budget.Kind.RETRIEVAL) > subs.size()
+                && fingerprints.add(fingerprint(original, null))) {
+            fetch("q0", new QuerySpec(original), new ArrayList<>());
+        }
         Map<String, List<String>> found = new LinkedHashMap<>();
         List<Gap> missing = new ArrayList<>();
         StopReason halt = null;
@@ -92,6 +105,12 @@ public class RetrievalLoop {
             }
             found.put(sub.id(), own.stream().map(Evidence::entityName).filter(n -> n != null).distinct().toList());
             missing.addAll(gaps);
+        }
+        for (String condition : QueryAnalyzer.uncovered(conditions, evidence.values().stream().map(Evidence::text).toList())) {
+            if (halt == null && ctx.budget().remaining(Budget.Kind.RETRIEVAL) > 0
+                    && fingerprints.add(fingerprint(condition, null))) {
+                fetch("condition", new QuerySpec(condition), new ArrayList<>());
+            }
         }
         return outcome(missing, halt, weak, false);
     }

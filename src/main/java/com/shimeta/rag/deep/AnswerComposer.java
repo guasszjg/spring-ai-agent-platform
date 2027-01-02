@@ -20,7 +20,7 @@ import java.util.stream.Collectors;
 public final class AnswerComposer {
 
     private static final Logger log = LoggerFactory.getLogger(AnswerComposer.class);
-    public static final String ANSWER_PROMPT = "prompts/deep-retrieval/answer-v2.txt";
+    public static final String ANSWER_PROMPT = "prompts/deep-retrieval/answer-v3.txt";
 
     public interface Model {
         String ask(String system, String user);
@@ -53,7 +53,7 @@ public final class AnswerComposer {
         String template = template(route, outcome, review);
         boolean planned = route.plan() != null && route.plan().subQuestions().stream().anyMatch(s -> !s.mustAnswer().isEmpty());
         boolean useTemplate = !template.isEmpty() && (route.route() == DeepRetrievalService.Route.CATALOG
-                || planned && review.facts().stream().allMatch(f -> f.entity() != null));
+                || planned && review.facts().stream().allMatch(f -> f.entity() != null) && allAsked(route, review));
         String body;
         boolean modelUsed = false;
         String note = "按模板回答";
@@ -99,6 +99,14 @@ public final class AnswerComposer {
             return new Answer(policy.missingReply(), List.of(), modelUsed, "没有能确认的内容");
         }
         return new Answer(text.toString(), used, modelUsed, note);
+    }
+
+    /** 要问的每一项都整理出了事实，模板才答得全 */
+    private static boolean allAsked(DeepRetrievalService.Result route, EvidenceVerifier.Review review) {
+        return route.plan().subQuestions().stream().flatMap(s -> s.mustAnswer().stream())
+                .filter(term -> !"名称".equals(term))
+                .allMatch(term -> review.facts().stream()
+                        .anyMatch(f -> f.field().contains(term) || term.contains(f.field())));
     }
 
     /** 名单：查到的名称；资格：每个对象一行。没有可以这样列的内容时为空串 */
