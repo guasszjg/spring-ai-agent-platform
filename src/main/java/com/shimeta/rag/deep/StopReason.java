@@ -1,0 +1,8 @@
+package com.shimeta.rag.deep;
+
+/** 深度检索为什么停下（开发实施 5.3） */
+public enum StopReason {
+    SATISFIED, NO_NEW_EVIDENCE, DUPLICATE_QUERY,
+    RETRIEVAL_LIMIT, PAGE_LIMIT, REQUEST_LIMIT, MODEL_LIMIT,
+    TIMEOUT, CONFLICT, NO_MATCH, SOURCE_FAILURE, CANCELLED, ACCESS_DENIED
+}

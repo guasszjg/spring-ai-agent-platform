@@ -998,6 +998,12 @@ public class KnowledgeBaseService {
      * 检索失败直接抛出：不能把「没查成」当成「没有资料」。
      */
     public EvidencePage collectEvidence(List<String> kbIds, QuerySpec q, int maxTokens) {
+        return collectEvidence(kbIds, q, maxTokens, () -> true);
+    }
+
+    /** @param extraRequest 缓存结果不能用、要多查一次时先问它（深度检索用它扣预算） */
+    public EvidencePage collectEvidence(List<String> kbIds, QuerySpec q, int maxTokens,
+                                        java.util.function.BooleanSupplier extraRequest) {
         EvidenceCollection evidence = new EvidenceCollection();
         for (String kbId : new java.util.LinkedHashSet<>(searchableNames(kbIds).keySet())) {
             KnowledgeBase kb = knowledgeBaseRepository.findById(kbId).orElseThrow();
@@ -1019,7 +1025,10 @@ public class KnowledgeBaseService {
             KnowledgeBaseProvider provider = resolveProvider(kb.getProvider());
             List<RetrievedChunk> chunks = provider.retrieve(kb.getExternalDatasetId(), retrievalRequest(kb, q.query(), true));
             if (staleCacheHit(chunks, q.query(), named)) {
-                chunks = provider.retrieve(kb.getExternalDatasetId(), retrievalRequest(kb, q.query(), false));
+                // 预算不够重查时，这个库的缓存结果也不能用
+                chunks = extraRequest.getAsBoolean()
+                        ? provider.retrieve(kb.getExternalDatasetId(), retrievalRequest(kb, q.query(), false))
+                        : List.of();
             }
             for (RetrievedChunk c : chunks) {
                 addEvidence(evidence, kbId, revision, c, entityIds);
