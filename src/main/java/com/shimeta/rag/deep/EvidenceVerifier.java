@@ -153,8 +153,8 @@ public class EvidenceVerifier {
                 facts.add(new Fact(entity, k[1], value, polarity(value), ids));
             }
         });
-        String all = QueryAnalyzer.compact(String.join("\n", evidence.stream().map(Evidence::text).toList()));
-        List<RetrievalLoop.Gap> missing = conditions.stream().filter(c -> !all.contains(c))
+        List<RetrievalLoop.Gap> missing = QueryAnalyzer
+                .uncovered(conditions, evidence.stream().map(Evidence::text).toList()).stream()
                 .map(c -> new RetrievalLoop.Gap(null, c, "资料里没有这个条件")).toList();
         return new Review(facts, conflicts, missing);
     }

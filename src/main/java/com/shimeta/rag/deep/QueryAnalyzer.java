@@ -74,9 +74,28 @@ public final class QueryAnalyzer {
     /** 问题里有、给定资料文字里没有的条件 */
     public static List<String> uncovered(List<String> conditions, List<String> texts) {
         StringBuilder all = new StringBuilder();
-        texts.stream().filter(t -> t != null).forEach(t -> all.append(compact(t)).append('\n'));
+        texts.stream().filter(t -> t != null).forEach(t -> all.append(canonical(t)).append('\n'));
         String covered = all.toString();
-        return conditions.stream().filter(c -> !covered.contains(c)).toList();
+        return conditions.stream().filter(c -> !covered.contains(canonical(c))).toList();
+    }
+
+    private static final Pattern FLOOR = Pattern.compile("(?:(?<![a-z0-9])l(\\d{1,2})(?![a-z0-9])|(?<![a-z0-9])(\\d{1,2})f(?![a-z0-9])|(\\d{1,2})[楼层])");
+    private static final String DIGITS = "零一二三四五六七八九";
+
+    /** 比较条件用：同一层的不同写法（三楼、3层、L3、3F）归成一种 */
+    static String canonical(String s) {
+        String t = compact(s);
+        StringBuilder sb = new StringBuilder(t.length());
+        for (int i = 0; i < t.length(); i++) {
+            char c = t.charAt(i);
+            int n = c == '两' ? 2 : DIGITS.indexOf(c);
+            // 只换紧挨着「楼、层」的单个中文数字，「十三层」这类不动
+            boolean floor = n > 0 && i + 1 < t.length() && "楼层".indexOf(t.charAt(i + 1)) >= 0
+                    && (i == 0 || t.charAt(i - 1) != '十');
+            sb.append(floor ? String.valueOf(n) : String.valueOf(c));
+        }
+        return FLOOR.matcher(sb).replaceAll(m -> (m.group(1) != null ? m.group(1)
+                : m.group(2) != null ? m.group(2) : m.group(3)) + "f");
     }
 
     static String compact(String s) {
