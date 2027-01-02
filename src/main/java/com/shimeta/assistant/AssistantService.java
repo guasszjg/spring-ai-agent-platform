@@ -215,7 +215,7 @@ public class AssistantService {
         ToolContext toolContext = ToolContext.of(actor, conversation.getId());
         Turn turn = new Turn(contentGuardService.createStreamingGuard(policy), sink);
         if (agentModeDowngraded) {
-            turn.notice = AGENT_MODE_DISABLED_NOTICE;
+            turn.notice = com.shimeta.i18n.BackendMessageTranslator.translateIfEnglish(AGENT_MODE_DISABLED_NOTICE);
         }
         Integer routeWindow = route.map(r -> effectiveContextWindow(r.route().primary())).orElse(null);
 
@@ -229,7 +229,7 @@ public class AssistantService {
 
         if (route.isEmpty()) {
             turn.degraded = true;
-            turn.emit(NO_CHANNEL_REPLY);
+            turn.emit(com.shimeta.i18n.BackendMessageTranslator.translateIfEnglish(NO_CHANNEL_REPLY));
         } else {
             runWithFailover(route.get(), messages, agentMode, includeWrite, selection, toolContext, turn, sink);
         }

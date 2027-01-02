@@ -178,11 +178,17 @@ public class AuthService {
         }
     }
 
+    private static final java.util.Set<String> SUPPORTED_LOCALES = java.util.Set.of("zh-CN", "en-US");
+
     private Map<String, Object> sanitizePreferences(Map<String, Object> preferences) {
         Map<String, Object> safe = preferences != null ? new LinkedHashMap<>(preferences) : new LinkedHashMap<>();
         Object layout = safe.get("kbViewLayout");
         if (layout != null && !KB_LAYOUTS.contains(String.valueOf(layout))) {
             safe.remove("kbViewLayout");
+        }
+        Object loc = safe.get("locale");
+        if (loc != null && !SUPPORTED_LOCALES.contains(String.valueOf(loc))) {
+            safe.remove("locale");
         }
         return safe;
     }

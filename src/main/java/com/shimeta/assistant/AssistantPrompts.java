@@ -28,14 +28,28 @@ public final class AssistantPrompts {
     private AssistantPrompts() {
     }
 
+    private static final String ENGLISH_RESPONSE_DIRECTIVE = """
+
+            [Language Requirement]
+            The user's interface language is currently set to English.
+            You MUST write your entire response in clear, concise, natural English (overriding any Chinese-language rule above).
+            When referencing platform menus or UI sections from the overview above, use natural English names (e.g., Overview, Agents, Workflows, Workflow Templates, Templates, Tools, Skill Library, Built-in Knowledge Base, Model Gateway, Users & Roles, Open API & Security, Audit Logs, Alert Rules).
+            """;
+
     public static String chatMode() {
         return chatMode(null);
     }
 
     public static String chatMode(CurrentActor actor) {
+        return chatMode(actor, com.shimeta.i18n.I18nLocaleContext.currentLocale());
+    }
+
+    public static String chatMode(CurrentActor actor, Locale locale) {
+        boolean en = locale != null && "en".equalsIgnoreCase(locale.getLanguage());
         String overview = AssistantCapabilities.defaultInstance().buildPlatformOverview(actor);
-        return "你是 AgentMatrix 企业级智能体平台内置的 AI 助手，帮助用户使用和管理这个平台。\n"
-                + overview + CHAT_RULES + "\n当前时间：" + now();
+        String base = "你是 AgentMatrix 企业级智能体平台内置的 AI 助手，帮助用户使用和管理这个平台。\n"
+                + overview + CHAT_RULES + "\n当前时间：" + now(locale);
+        return en ? base + ENGLISH_RESPONSE_DIRECTIVE : base;
     }
 
     /** 执行模式：查询平台数据、诊断问题，并以待确认操作卡片的方式创建或修改资源（只读观察员不能写）。 */
@@ -44,6 +58,11 @@ public final class AssistantPrompts {
     }
 
     public static String agentMode(CurrentActor actor, boolean includeWrite) {
+        return agentMode(actor, includeWrite, com.shimeta.i18n.I18nLocaleContext.currentLocale());
+    }
+
+    public static String agentMode(CurrentActor actor, boolean includeWrite, Locale locale) {
+        boolean en = locale != null && "en".equalsIgnoreCase(locale.getLanguage());
         String name = actor.getNickname() != null && !actor.getNickname().isBlank() ? actor.getNickname() : actor.getUsername();
         String role = actor.getRole() != null ? actor.getRole().getName() : "开发者";
         String writeRules = actor.isViewer()
@@ -69,7 +88,7 @@ public final class AssistantPrompts {
                 - 模板、技能、自定义工具、MCP、网关和平台管理页面可用 prepare_console_action 预填真实表单。先查询目标 ID，再交给用户保存或测试。概览、对话日志和助手评测也可直接联动页面。
                   工具返回已准备时，只能提示用户核对页面。多步任务继续用待确认卡片串联。
                 """);
-        return """
+        String prompt = """
                 你是 AgentMatrix 企业级智能体平台内置的 AI 助手。
 
                 【身份与边界】
@@ -102,10 +121,15 @@ public final class AssistantPrompts {
                 【当前上下文】
                 - 时间：%s
                 """.formatted(name, role, writeRules.stripTrailing(),
-                AssistantCapabilities.defaultInstance().buildPlatformOverview(actor), now());
+                AssistantCapabilities.defaultInstance().buildPlatformOverview(actor), now(locale));
+        return en ? prompt + ENGLISH_RESPONSE_DIRECTIVE : prompt;
     }
 
-    private static String now() {
+    private static String now(Locale locale) {
+        if (locale != null && "en".equalsIgnoreCase(locale.getLanguage())) {
+            return ZonedDateTime.now(ZoneId.of("Asia/Shanghai"))
+                    .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm (EEEE)", Locale.ENGLISH));
+        }
         return ZonedDateTime.now(ZoneId.of("Asia/Shanghai"))
                 .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm（EEEE）", Locale.CHINESE));
     }

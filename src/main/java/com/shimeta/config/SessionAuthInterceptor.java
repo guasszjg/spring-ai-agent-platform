@@ -167,9 +167,11 @@ public class SessionAuthInterceptor implements AsyncHandlerInterceptor {
     }
 
     private void writeError(HttpServletResponse response, int status, String message) throws Exception {
+        String localized = com.shimeta.i18n.BackendMessageTranslator.translateIfEnglish(message);
+        String escaped = localized == null ? "" : localized.replace("\\", "\\\\").replace("\"", "\\\"");
         response.setStatus(status);
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         response.setContentType("application/json");
-        response.getWriter().write(String.format("{\"success\":false,\"message\":\"%s\",\"data\":null}", message));
+        response.getWriter().write(String.format("{\"success\":false,\"message\":\"%s\",\"data\":null}", escaped));
     }
 }
