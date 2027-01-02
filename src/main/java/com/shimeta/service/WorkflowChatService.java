@@ -392,6 +392,12 @@ public class WorkflowChatService {
             }
 
             @Override
+            public WorkflowExecutor.DeepResult deepRetrieve(com.shimeta.workflow.WorkflowDefinition.Node node, String query,
+                                                            long remainingMs) {
+                return real.deepRetrieve(node, query, remainingMs);
+            }
+
+            @Override
             public WorkflowExecutor.ToolResult tool(String function, Map<String, Object> arguments) {
                 return new WorkflowExecutor.ToolResult("（模拟结果，没有真的调用 " + function + "）", false);
             }
@@ -519,6 +525,14 @@ public class WorkflowChatService {
             @Override
             public WorkflowExecutor.Generation generate(WorkflowExecutor.LlmCall call) {
                 return chat.generateForWorkflow(agent, request, call, sink);
+            }
+
+            @Override
+            public WorkflowExecutor.DeepResult deepRetrieve(com.shimeta.workflow.WorkflowDefinition.Node node, String query,
+                                                            long remainingMs) {
+                Object profile = node.config().get("profile");
+                return chat.deepForWorkflow(agent, request, nodeKnowledge(node, actor),
+                        profile == null ? null : String.valueOf(profile), query, remainingMs, actor, sink);
             }
 
             @Override

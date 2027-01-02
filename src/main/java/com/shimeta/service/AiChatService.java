@@ -899,6 +899,75 @@ public class AiChatService {
                 prepareStepId);
     }
 
+    /** 证据带的附件：FAQ 的图片视频按地址，文档的图按 ID 签名；都去重 */
+    private com.shimeta.workflow.WorkflowExecutor.Retrieved mediaOf(List<com.shimeta.rag.deep.Evidence> used) {
+        List<String> images = new java.util.ArrayList<>();
+        List<String> videos = new java.util.ArrayList<>();
+        java.util.LinkedHashSet<String> figureIds = new java.util.LinkedHashSet<>();
+        for (var evidence : used) {
+            for (String media : evidence.mediaIds()) {
+                if (com.shimeta.rag.deep.SourceRef.FAQ.equals(evidence.source().kind())) {
+                    List<String> target = "video".equalsIgnoreCase(KnowledgeBaseService.faqMediaKind(media)) ? videos : images;
+                    if (!target.contains(media)) {
+                        target.add(media);
+                    }
+                } else {
+                    figureIds.add(media);
+                }
+            }
+        }
+        return new com.shimeta.workflow.WorkflowExecutor.Retrieved(null, images, videos,
+                knowledgeBaseService.evidenceFigures(List.copyOf(figureIds)));
+    }
+
+    /** 工作流的深度检索节点：取证据和事实，不调回答模型 */
+    com.shimeta.workflow.WorkflowExecutor.DeepResult deepForWorkflow(Agent agent, ChatRequest request, List<String> kbIds,
+            String profileName, String question, long remainingMs, com.shimeta.security.CurrentActor actor, StreamSink sink) {
+        if (featureGate == null || !featureGate.enabled(com.shimeta.feature.FeatureGate.DEEP_RETRIEVAL)) {
+            return com.shimeta.workflow.WorkflowExecutor.DeepResult.error("深度检索是专业版功能，还没有开通");
+        }
+        if (deepRetrievalService == null || knowledgeBaseService == null || remainingMs <= 0) {
+            return com.shimeta.workflow.WorkflowExecutor.DeepResult.error("深度检索现在不可用或流程时间已用完");
+        }
+        var profile = profileName == null || profileName.isBlank()
+                ? com.shimeta.rag.deep.Profile.AUTO : com.shimeta.rag.deep.Profile.valueOf(profileName);
+        var provider = gatewayService.chatProvider(agent.getPrimaryProviderId(), agent.getModelName()).orElse(null);
+        var chosen = profile.resolve(provider == null ? null : provider.getCapabilityProbe(), false,
+                provider == null ? null : provider.getContextWindow()).limits();
+        var limits = new com.shimeta.rag.deep.Limits(chosen.retrievals(), chosen.pages(), chosen.dataRequests(),
+                chosen.modelRequests(), Math.min(chosen.timeoutMs(), remainingMs), chosen.maxRecords());
+        var ctx = new com.shimeta.rag.deep.RunContext(actor, kbIds, limits, () -> sink != null && sink.cancelled());
+        int[] usage = new int[2];
+        var result = deepRetrievalService.route(ctx, question,
+                com.shimeta.model.FaqDirectSettings.resolve(agent, null).threshold(),
+                (system, user, timeoutMs) -> askDeepModel(agent, request, system, user, timeoutMs, 512, usage));
+        if (result.faq() != null) {
+            var m = result.faq();
+            return new com.shimeta.workflow.WorkflowExecutor.DeepResult("complete", "FAQ 完整命中",
+                    m.faq().getAnswer().strip(), List.of(), List.of(), "COMPLETE", "SATISFIED", null,
+                    new com.shimeta.workflow.WorkflowExecutor.Retrieved(null, m.images(), m.videos()), 0, 0);
+        }
+        if (result.entity() != null) {
+            var direct = com.shimeta.service.entity.EntityQuery.direct(result.entity());
+            return new com.shimeta.workflow.WorkflowExecutor.DeepResult("complete", "名单完整",
+                    direct.text(), List.of(), List.of(), "COMPLETE", "SATISFIED", true, null, 0, 0);
+        }
+        DeepFindings found = collectDeepEvidence(ctx, question, result, ChatTraceContext.current());
+        if (found == null) {
+            return com.shimeta.workflow.WorkflowExecutor.DeepResult.error("查资料出错");
+        }
+        var node = com.shimeta.rag.deep.NodeResult.of(result, found.outcome(), found.review());
+        if ("error".equals(node.port())) {
+            return com.shimeta.workflow.WorkflowExecutor.DeepResult.error("知识库检索失败：" + node.stopReason());
+        }
+        return new com.shimeta.workflow.WorkflowExecutor.DeepResult(node.port(),
+                "证据 " + found.outcome().evidence().size() + " 条 · " + node.stopReason(), node.text(), node.facts(),
+                node.missing(), node.coverage(), node.stopReason(),
+                result.route() == com.shimeta.rag.deep.DeepRetrievalService.Route.CATALOG
+                        ? found.outcome().listComplete() : null,
+                mediaOf(node.used()), usage[0], usage[1]);
+    }
+
     private record DeepFindings(com.shimeta.rag.deep.RetrievalLoop.Outcome outcome,
                                 com.shimeta.rag.deep.EvidenceVerifier.Review review) {
     }
@@ -932,22 +1001,10 @@ public class AiChatService {
         if (answer == null) {
             return null;
         }
-        List<String> images = new java.util.ArrayList<>();
-        List<String> videos = new java.util.ArrayList<>();
-        java.util.LinkedHashSet<String> figureIds = new java.util.LinkedHashSet<>();
-        for (var evidence : answer.used()) {
-            for (String media : evidence.mediaIds()) {
-                if (com.shimeta.rag.deep.SourceRef.FAQ.equals(evidence.source().kind())) {
-                    List<String> target = "video".equalsIgnoreCase(KnowledgeBaseService.faqMediaKind(media)) ? videos : images;
-                    if (!target.contains(media)) {
-                        target.add(media);
-                    }
-                } else {
-                    figureIds.add(media);
-                }
-            }
-        }
-        List<com.shimeta.model.ChatAttachment> figures = knowledgeBaseService.evidenceFigures(List.copyOf(figureIds));
+        var media = mediaOf(answer.used());
+        List<String> images = media.images();
+        List<String> videos = media.videos();
+        List<com.shimeta.model.ChatAttachment> figures = media.figures();
         if (traceCtx != null) {
             traceCtx.recordInstantStep("DEEP_ANSWER", "深度检索 · 生成回答", "ok",
                     answer.note() + " · 用到 " + answer.used().size() + " 条证据", java.util.Map.of(

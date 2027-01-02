@@ -155,7 +155,8 @@ public class WorkflowValidator {
                     if (e.getValue().equals(id)) {
                         Set<String> one = new HashSet<>(defined.get(p));
                         one.add(p + ":" + e.getKey());
-                        if (WorkflowDefinition.OPTIONS.equals(nodes.get(p).type())) {
+                        if (WorkflowDefinition.OPTIONS.equals(nodes.get(p).type())
+                                || WorkflowDefinition.DEEP_RETRIEVE.equals(nodes.get(p).type()) && !"error".equals(e.getKey())) {
                             // 不管选了哪项，选的内容都有
                             one.add(p + ":*");
                         }
@@ -215,6 +216,9 @@ public class WorkflowValidator {
         }
         if (WorkflowDefinition.RETRIEVE.equals(n.type())) {
             return List.of("found", "empty", "error");
+        }
+        if (WorkflowDefinition.DEEP_RETRIEVE.equals(n.type())) {
+            return List.of("complete", "partial", "empty", "error");
         }
         if (WorkflowDefinition.LLM.equals(n.type()) || WorkflowDefinition.TRANSFORM.equals(n.type())) {
             return List.of("next", "error");
@@ -432,6 +436,16 @@ public class WorkflowValidator {
                     }
                 }
             }
+            case WorkflowDefinition.DEEP_RETRIEVE -> {
+                Object profile = n.config().get("profile");
+                if (profile != null && !"".equals(profile)
+                        && !Set.of("AUTO", "STANDARD", "DEEP").contains(String.valueOf(profile))) {
+                    issues.add(new Issue(n.id(), "profile", "BAD_PROFILE", "档位只能是自动、标准或深度"));
+                }
+                if (n.config().get("query") instanceof String q && q.length() > 1000) {
+                    issues.add(new Issue(n.id(), "query", "TOO_LONG", "问题最多 1000 字"));
+                }
+            }
             case WorkflowDefinition.FAQ, WorkflowDefinition.RETRIEVE, WorkflowDefinition.ENTITY,
                  WorkflowDefinition.REWRITE, WorkflowDefinition.END -> {
             }
@@ -514,6 +528,8 @@ public class WorkflowValidator {
         return switch (type) {
             case WorkflowDefinition.FAQ -> new String[]{"answer", "hit"};
             case WorkflowDefinition.RETRIEVE -> new String[]{"text", "found"};
+            // 除了错误出口，其余出口都有结果
+            case WorkflowDefinition.DEEP_RETRIEVE -> new String[]{"text", "*"};
             case WorkflowDefinition.LLM, WorkflowDefinition.TEMPLATE, WorkflowDefinition.REWRITE -> new String[]{"text", "next"};
             case WorkflowDefinition.ENTITY -> new String[]{"answer", "hit"};
             case WorkflowDefinition.OPTIONS -> new String[]{"choice", "*"};
@@ -550,7 +566,7 @@ public class WorkflowValidator {
             checkReference(n, "list", String.valueOf(ref.get("from")), String.valueOf(ref.get("field")),
                     available, nodes, issues);
         }
-        for (String key : List.of("text", "prompt", "value", "images", "url", "body", "fallback", "message")) {
+        for (String key : List.of("text", "prompt", "value", "images", "url", "body", "fallback", "message", "query")) {
             if (n.config().get(key) instanceof String s && !(WorkflowDefinition.REPLY.equals(n.type()) && from(n) != null)) {
                 templates.add(new String[]{key, s});
             }
@@ -580,7 +596,9 @@ public class WorkflowValidator {
         }
         if (WorkflowDefinition.LLM.equals(n.type()) && n.config().get("evidence") instanceof String id && !id.isBlank()) {
             Node source = nodes.get(id);
-            if (source == null || !WorkflowDefinition.RETRIEVE.equals(source.type()) || !available.contains(id + ":found")) {
+            boolean retrieve = source != null && WorkflowDefinition.RETRIEVE.equals(source.type()) && available.contains(id + ":found");
+            boolean deep = source != null && WorkflowDefinition.DEEP_RETRIEVE.equals(source.type()) && available.contains(id + ":*");
+            if (!retrieve && !deep) {
                 issues.add(new Issue(n.id(), "evidence", "BAD_REFERENCE", "资料要来自上游检索节点的「查到了」出口"));
             }
         }
@@ -608,7 +626,10 @@ public class WorkflowValidator {
                 WorkflowDefinition.HTTP, WorkflowDefinition.LOOP, WorkflowDefinition.TRANSFORM,
                 WorkflowDefinition.FORM).contains(source.type())
                 && field.startsWith("data.");
-        if (out == null || !(out[0].equals(field) || structured) || !available.contains(from + ":" + out[1])) {
+        boolean deep = source != null && WorkflowDefinition.DEEP_RETRIEVE.equals(source.type())
+                && (Set.of("coverage", "stopReason", "listComplete", "facts", "missing").contains(field)
+                || field.startsWith("facts.") || field.startsWith("missing."));
+        if (out == null || !(out[0].equals(field) || structured || deep) || !available.contains(from + ":" + out[1])) {
             issues.add(new Issue(n.id(), key, "BAD_REFERENCE", "引用的变量在这条路上不一定有：" + from + "." + field));
         }
     }

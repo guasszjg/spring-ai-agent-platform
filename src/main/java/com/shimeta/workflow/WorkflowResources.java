@@ -113,6 +113,13 @@ public class WorkflowResources {
     }
 
     /** 发布和校验时的资源问题 */
+    private com.shimeta.feature.FeatureGate featureGate;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setFeatureGate(com.shimeta.feature.FeatureGate featureGate) {
+        this.featureGate = featureGate;
+    }
+
     public List<WorkflowValidator.Issue> issues(WorkflowDefinition def, CurrentActor actor) {
         List<WorkflowValidator.Issue> issues = new ArrayList<>();
         if (def == null) {
@@ -130,8 +137,13 @@ public class WorkflowResources {
                     && agentOptions(actor).stream().noneMatch(o -> o.id().equals(target))) {
                 issues.add(new WorkflowValidator.Issue(n.id(), "agentId", "BAD_AGENT", "选的智能体不存在或无权使用"));
             }
+            // 没开专业版：草稿能存，发布时拦下
+            if (WorkflowDefinition.DEEP_RETRIEVE.equals(n.type())
+                    && (featureGate == null || !featureGate.enabled(com.shimeta.feature.FeatureGate.DEEP_RETRIEVAL))) {
+                issues.add(new WorkflowValidator.Issue(n.id(), "type", "PRO_FEATURE", "深度检索是专业版功能，还没有开通"));
+            }
             if (WorkflowDefinition.FAQ.equals(n.type()) || WorkflowDefinition.RETRIEVE.equals(n.type())
-                    || WorkflowDefinition.ENTITY.equals(n.type())) {
+                    || WorkflowDefinition.DEEP_RETRIEVE.equals(n.type()) || WorkflowDefinition.ENTITY.equals(n.type())) {
                 List<String> ids = knowledgeBaseIds(n);
                 if (ids.isEmpty()) {
                     issues.add(new WorkflowValidator.Issue(n.id(), "knowledgeBaseIds", "NO_KB", "请选择知识库"));

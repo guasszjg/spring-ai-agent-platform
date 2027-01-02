@@ -24,6 +24,8 @@ public class WorkflowExecutor {
     static final int MAX_MESSAGE = 4000;
     static final int MAX_LLM_CALLS = 4;
     static final long DEADLINE_MS = 60_000;
+    /** 流程里有深度检索节点时放宽 */
+    static final long DEEP_DEADLINE_MS = 90_000;
 
     /** 走过的一步：port 为离开时用的出口，结束节点为空 */
     public record Step(String nodeId, String type, String port, String detail, long ms) {
@@ -44,6 +46,17 @@ public class WorkflowExecutor {
                             List<com.shimeta.model.ChatAttachment> figures) {
         public Retrieved(String text, List<String> images, List<String> videos) {
             this(text, images, videos, List.of());
+        }
+    }
+
+    /**
+     * 深度检索节点的结果。port 为 complete / partial / empty / error；detail 写进运行记录
+     */
+    public record DeepResult(String port, String detail, String text, List<Map<String, Object>> facts,
+                             List<Map<String, Object>> missing, String coverage, String stopReason, Boolean listComplete,
+                             Retrieved media, int promptTokens, int completionTokens) {
+        public static DeepResult error(String reason) {
+            return new DeepResult("error", reason, null, List.of(), List.of(), "ERROR", null, null, null, 0, 0);
         }
     }
 
@@ -90,6 +103,11 @@ public class WorkflowExecutor {
         }
 
         Generation generate(LlmCall call);
+
+        /** @param remainingMs 这一轮流程还剩的时间，节点不能超过它 */
+        default DeepResult deepRetrieve(Node node, String query, long remainingMs) {
+            return DeepResult.error("这里不能用深度检索");
+        }
 
         /** 发 HTTP 请求。variables 是当前可引用的值，密钥由实现方自己取 */
         default ToolResult http(Node node, Map<String, Object> variables) {
@@ -300,7 +318,8 @@ public class WorkflowExecutor {
         int promptTokens = 0;
         int completionTokens = 0;
         int llmCalls = 0;
-        long deadline = System.currentTimeMillis() + DEADLINE_MS;
+        long deadline = System.currentTimeMillis() + (def.nodes().stream()
+                .anyMatch(n -> WorkflowDefinition.DEEP_RETRIEVE.equals(n.type())) ? DEEP_DEADLINE_MS : DEADLINE_MS);
         // 试运行打开了调用链分析时才不为空
         ChatTraceContext context = ChatTraceContext.current();
         ChatTraceContext trace = context != null && context.tracesWorkflowNodes() ? context : null;
@@ -343,6 +362,43 @@ public class WorkflowExecutor {
                     } catch (RuntimeException e) {
                         port = "error";
                         detail = "FAQ 匹配失败：" + e.getMessage();
+                    }
+                }
+                case WorkflowDefinition.DEEP_RETRIEVE -> {
+                    try {
+                        String ask = current.config().get("query") instanceof String t && !t.isBlank()
+                                ? render(t, variables) : query;
+                        DeepResult r = services.deepRetrieve(current, ask == null || ask.isBlank() ? query : ask,
+                                deadline - System.currentTimeMillis());
+                        port = r.port();
+                        detail = r.detail();
+                        promptTokens += r.promptTokens();
+                        completionTokens += r.completionTokens();
+                        if (!"error".equals(port)) {
+                            String prefix = current.id() + ".";
+                            variables.put(prefix + "text", r.text());
+                            variables.put(prefix + "coverage", r.coverage());
+                            variables.put(prefix + "stopReason", r.stopReason());
+                            if (r.listComplete() != null) {
+                                variables.put(prefix + "listComplete", r.listComplete());
+                            }
+                            objects.put(prefix + "facts", r.facts());
+                            objects.put(prefix + "missing", r.missing());
+                            flatten(prefix + "facts", r.facts(), variables, 0);
+                            flatten(prefix + "missing", r.missing(), variables, 0);
+                            if (r.media() != null) {
+                                images.addAll(r.media().images());
+                                videos.addAll(r.media().videos());
+                                r.media().figures().forEach(f -> {
+                                    if (figures.size() < MAX_FIGURES) {
+                                        figures.putIfAbsent(f.figureId(), f);
+                                    }
+                                });
+                            }
+                        }
+                    } catch (RuntimeException e) {
+                        port = "error";
+                        detail = "深度检索失败：" + e.getMessage();
                     }
                 }
                 case WorkflowDefinition.RETRIEVE -> {
@@ -1064,6 +1120,7 @@ public class WorkflowExecutor {
 
     static boolean needsServices(String type) {
         return WorkflowDefinition.FAQ.equals(type) || WorkflowDefinition.RETRIEVE.equals(type)
+                || WorkflowDefinition.DEEP_RETRIEVE.equals(type)
                 || WorkflowDefinition.LLM.equals(type) || WorkflowDefinition.CLASSIFY.equals(type)
                 || WorkflowDefinition.TOOL.equals(type) || WorkflowDefinition.EXTRACT.equals(type)
                 || WorkflowDefinition.ENTITY.equals(type) || WorkflowDefinition.REWRITE.equals(type)

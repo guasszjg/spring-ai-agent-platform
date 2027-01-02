@@ -22,6 +22,8 @@ public record WorkflowDefinition(Integer schemaVersion, List<Node> nodes, List<E
     public static final String END = "END";
     public static final String FAQ = "FAQ";
     public static final String RETRIEVE = "RETRIEVE";
+    /** 深度检索（专业版）：只产出证据和事实，不调回答模型 */
+    public static final String DEEP_RETRIEVE = "DEEP_RETRIEVE";
     public static final String LLM = "LLM";
     public static final String TEMPLATE = "TEMPLATE";
     public static final String CLASSIFY = "CLASSIFY";
