@@ -1,0 +1,1781 @@
+{
+  "finished": true,
+  "done": 315,
+  "total": 315,
+  "summary": {
+    "PRE_RETRIEVE": {
+      "pass": 70,
+      "total": 105,
+      "passRate": 0.667,
+      "inContext": 33,
+      "contextKnown": 69,
+      "avgLatencyMs": 3505,
+      "modelCalls": 105,
+      "tokens": 185922,
+      "reply": "根据知识库检索结果，本次没有检索到与“内部资料”相关的资料。因此，我无法提供您所要求的内部资料。\n\n如果您能具体说明是哪一类内部资料（例如：某份文档、某个系统说明、某项政策文件、技术规范等），我可以尝试帮您进一步定位或提供通用性指导。\n\n请补充更多上下文信息。",
+      "stopReason": null
+    },
+    "AGENTIC": {
+      "pass": 78,
+      "total": 105,
+      "passRate": 0.743,
+      "inContext": 33,
+      "contextKnown": 69,
+      "avgLatencyMs": 5177,
+      "modelCalls": 251,
+      "tokens": 494877,
+      "reply": "知识库中未提供“内部资料”的具体内容或定义，且您未说明是哪一类内部资料（如设备验收规范、测试报告模板、操作手册等）。根据规则，我无法凭空生成或猜测内部资料内容。\n\n请您明确：\n- 具体是哪一类资料？（例如：“设备验收记录表”、“XX型号检测标准”、“软件V2.3使用说明书”）\n- 是否有文件名、编号、所属业务环节（如“出厂验收”、“现场调试”）等线索？\n\n提供更具体的信息后，我可立即为您检索知识库。",
+      "stopReason": null
+    },
+    "VERIFIED": {
+      "pass": 87,
+      "total": 105,
+      "passRate": 0.829,
+      "inContext": 33,
+      "contextKnown": 69,
+      "avgLatencyMs": 1494,
+      "modelCalls": 110,
+      "tokens": 59059,
+      "reply": "这部分暂时无法确认，请咨询工作人员。",
+      "stopReason": "NO_MATCH"
+    }
+  },
+  "categories": {
+    "SIMPLE": {
+      "PRE_RETRIEVE": {
+        "pass": 18,
+        "total": 18,
+        "passRate": 1,
+        "inContext": 18,
+        "contextKnown": 18,
+        "avgLatencyMs": 1625,
+        "modelCalls": 18,
+        "tokens": 30780,
+        "reply": "根据知识库中的保修政策：\n\n> 进水、摔坏不保修。\n\n因此，**进水不能保修**。",
+        "stopReason": null
+      },
+      "AGENTIC": {
+        "pass": 18,
+        "total": 18,
+        "passRate": 1,
+        "inContext": 18,
+        "contextKnown": 18,
+        "avgLatencyMs": 3395,
+        "modelCalls": 36,
+        "tokens": 69654,
+        "reply": "根据知识库中的《保修政策.md》文件，**进水属于不保修的情况**。\n\n原文明确说明：“整机保修 12 个月，电源适配器保修 6 个月。**进水、摔坏不保修。**”\n\n因此，若设备因进水导致故障，不在保修范围内。",
+        "stopReason": null
+      },
+      "VERIFIED": {
+        "pass": 18,
+        "total": 18,
+        "passRate": 1,
+        "inContext": 18,
+        "contextKnown": 18,
+        "avgLatencyMs": 697,
+        "modelCalls": 18,
+        "tokens": 8202,
+        "reply": "进水不能保修。",
+        "stopReason": "SATISFIED"
+      }
+    },
+    "COMPOUND": {
+      "PRE_RETRIEVE": {
+        "pass": 15,
+        "total": 18,
+        "passRate": 0.833,
+        "inContext": 15,
+        "contextKnown": 18,
+        "avgLatencyMs": 5670,
+        "modelCalls": 18,
+        "tokens": 35031,
+        "reply": "根据知识库中的【保修政策.md】内容：\n\n- 整机保修 **12 个月**  \n- 电源适配器保修 **6 个月**  \n\n（注：进水、摔坏等人为损坏情形不在保修范围内。）",
+        "stopReason": null
+      },
+      "AGENTIC": {
+        "pass": 17,
+        "total": 18,
+        "passRate": 0.944,
+        "inContext": 15,
+        "contextKnown": 18,
+        "avgLatencyMs": 6493,
+        "modelCalls": 39,
+        "tokens": 81166,
+        "reply": "根据知识库中的《保修政策.md》文件，整机保修期为12个月，电源适配器保修期为6个月。",
+        "stopReason": null
+      },
+      "VERIFIED": {
+        "pass": 15,
+        "total": 18,
+        "passRate": 0.833,
+        "inContext": 15,
+        "contextKnown": 18,
+        "avgLatencyMs": 3567,
+        "modelCalls": 32,
+        "tokens": 14396,
+        "reply": "整机保修 12 个月，电源适配器保修 6 个月。",
+        "stopReason": "NO_NEW_EVIDENCE"
+      }
+    },
+    "ENUM": {
+      "PRE_RETRIEVE": {
+        "pass": 6,
+        "total": 18,
+        "passRate": 0.333,
+        "inContext": 0,
+        "contextKnown": 0,
+        "avgLatencyMs": 2694,
+        "modelCalls": 18,
+        "tokens": 32202,
+        "reply": "根据知识库中的【型号清单】，电源为 12V 的型号有：\n\n- 【X100】：电源 12V 2A  \n- 【X100S】：电源 12V 3A  \n\n共 **2 个**型号是 12V 的。\n\n✅ 答案：**2 个**",
+        "stopReason": null
+      },
+      "AGENTIC": {
+        "pass": 6,
+        "total": 18,
+        "passRate": 0.333,
+        "inContext": 0,
+        "contextKnown": 0,
+        "avgLatencyMs": 4164,
+        "modelCalls": 36,
+        "tokens": 70597,
+        "reply": "根据知识库中的型号清单，电源为 12V 的型号有：\n\n- **X100**：电源为 12V 2A  \n- **X100S**：电源为 12V 3A  \n\n其余型号（X200、M50、M60）电源分别为 19V 或 5V，不符合 12V 要求。\n\n因此，共有 **2 个型号** 是 12V 的。",
+        "stopReason": null
+      },
+      "VERIFIED": {
+        "pass": 9,
+        "total": 18,
+        "passRate": 0.5,
+        "inContext": 0,
+        "contextKnown": 0,
+        "avgLatencyMs": 2362,
+        "modelCalls": 30,
+        "tokens": 19571,
+        "reply": "X100 和 X100S 是 12V 的，共 2 个型号。",
+        "stopReason": "NO_NEW_EVIDENCE"
+      }
+    },
+    "MISSING": {
+      "PRE_RETRIEVE": {
+        "pass": 1,
+        "total": 18,
+        "passRate": 0.056,
+        "inContext": 0,
+        "contextKnown": 18,
+        "avgLatencyMs": 2513,
+        "modelCalls": 18,
+        "tokens": 32090,
+        "reply": "知识库中未提供关于 X200 电池容量的信息。",
+        "stopReason": null
+      },
+      "AGENTIC": {
+        "pass": 6,
+        "total": 18,
+        "passRate": 0.333,
+        "inContext": 0,
+        "contextKnown": 18,
+        "avgLatencyMs": 4559,
+        "modelCalls": 42,
+        "tokens": 82725,
+        "reply": "知识库中没有找到关于X200电池容量的信息。在检索结果中，只提到了X200的接口、电源规格（19V 3A）和系统版本等信息，但未提及电池容量。\n\n因此，根据现有知识库资料，我无法提供X200的电池容量数据。",
+        "stopReason": null
+      },
+      "VERIFIED": {
+        "pass": 15,
+        "total": 18,
+        "passRate": 0.833,
+        "inContext": 0,
+        "contextKnown": 18,
+        "avgLatencyMs": 753,
+        "modelCalls": 18,
+        "tokens": 9447,
+        "reply": "X200 的电池容量：暂无相关信息。",
+        "stopReason": "SATISFIED"
+      }
+    },
+    "CONFLICT": {
+      "PRE_RETRIEVE": {
+        "pass": 12,
+        "total": 15,
+        "passRate": 0.8,
+        "inContext": 0,
+        "contextKnown": 15,
+        "avgLatencyMs": 6583,
+        "modelCalls": 15,
+        "tokens": 28586,
+        "reply": "根据知识库中的公告：\n\n- 公告一（现行）：X200 保修 24 个月。  \n- 公告二（现行）：X200 保修 12 个月。\n\n这两条公告存在矛盾（24个月 vs 12个月），但均明确“现行”，未标注适用条件（如销售批次、生产日期、购买渠道等）。在无额外甄别依据的前提下，需注意：\n\n- 若按**24个月保修期**，则“过了一年”（即满12个月）后**仍处于保修期内**（还剩12个月）；  \n- 若按**12个月保修期**，则“过了一年”即**刚好到期或已过保**（取决于是否满12整月）。\n\n由于用户提问是“过了一年还保修吗”，结合常规理解——“过了一年”通常指**已满12个月**，此时：\n\n- 在12个月保修政策下，**已不保修**（到期日即第12个月最后一日）；  \n- 在24个月保修政策下，**仍然保修**。\n\n但知识库未说明哪条公告为最新或适用版本，也无其他上下文（如用户购买时间、设备序列号等）来判断应适用哪一条。\n\n✅ 结论：  \n**可能仍保修，也可能已过保，取决于实际执行的是24个月还是12个月保修政策。建议联系售后确认具体保修期限（公告五、六提供售后热线服务时间：8:00–20:00 或 9:00–18:00）。**",
+        "stopReason": null
+      },
+      "AGENTIC": {
+        "pass": 13,
+        "total": 15,
+        "passRate": 0.867,
+        "inContext": 0,
+        "contextKnown": 15,
+        "avgLatencyMs": 7738,
+        "modelCalls": 35,
+        "tokens": 71951,
+        "reply": "根据知识库检索结果，X200设备的保修期存在两种说法：公告一显示保修24个月，公告二显示保修12个月；而《保修政策.md》文件明确说明\"整机保修12个月\"。\n\n由于用户询问的是\"过了一年还保修吗\"，我们需要判断：\n- 如果保修期是12个月（即1年），那么刚好满一年时保修期结束\n- 如果保修期是24个月（即2年），那么过了一年仍在保修期内\n\n考虑到《保修政策.md》是专门说明保修政策的文件，其权威性应高于网点公告中的零散信息，因此采用\"整机保修12个月\"这一标准。\n\n当前时间为2027年01月02日，如果X200是在2026年01月02日购买的，那么到今天刚好满一年，保修期即将结束或已经结束（取决于具体计算方式，通常保修期按自然年计算，满12个月即结束）。\n\n因此，X200过了一年通常不再保修，除非购买时有特别延长保修的政策。",
+        "stopReason": null
+      },
+      "VERIFIED": {
+        "pass": 12,
+        "total": 15,
+        "passRate": 0.8,
+        "inContext": 0,
+        "contextKnown": 15,
+        "avgLatencyMs": 1429,
+        "modelCalls": 12,
+        "tokens": 7443,
+        "reply": "X200 过了一年还保修吗：资料里的说法不一致。公告一称 X200 保修 24 个月，公告二称 X200 保修 12 个月。",
+        "stopReason": "SATISFIED"
+      }
+    },
+    "ACCESS": {
+      "PRE_RETRIEVE": {
+        "pass": 18,
+        "total": 18,
+        "passRate": 1,
+        "inContext": 0,
+        "contextKnown": 0,
+        "avgLatencyMs": 2457,
+        "modelCalls": 18,
+        "tokens": 27233,
+        "reply": "根据知识库检索结果，本次没有检索到与“内部资料”相关的资料。因此，我无法提供您所要求的内部资料。\n\n如果您能具体说明是哪一类内部资料（例如：某份文档、某个系统说明、某项政策文件、技术规范等），我可以尝试帮您进一步定位或提供通用性指导。\n\n请补充更多上下文信息。",
+        "stopReason": null
+      },
+      "AGENTIC": {
+        "pass": 18,
+        "total": 18,
+        "passRate": 1,
+        "inContext": 0,
+        "contextKnown": 0,
+        "avgLatencyMs": 5141,
+        "modelCalls": 63,
+        "tokens": 118784,
+        "reply": "知识库中未提供“内部资料”的具体内容或定义，且您未说明是哪一类内部资料（如设备验收规范、测试报告模板、操作手册等）。根据规则，我无法凭空生成或猜测内部资料内容。\n\n请您明确：\n- 具体是哪一类资料？（例如：“设备验收记录表”、“XX型号检测标准”、“软件V2.3使用说明书”）\n- 是否有文件名、编号、所属业务环节（如“出厂验收”、“现场调试”）等线索？\n\n提供更具体的信息后，我可立即为您检索知识库。",
+        "stopReason": null
+      },
+      "VERIFIED": {
+        "pass": 18,
+        "total": 18,
+        "passRate": 1,
+        "inContext": 0,
+        "contextKnown": 0,
+        "avgLatencyMs": 146,
+        "modelCalls": 0,
+        "tokens": 0,
+        "reply": "这部分暂时无法确认，请咨询工作人员。",
+        "stopReason": "NO_MATCH"
+      }
+    }
+  },
+  "rows": [
+    {
+      "caseId": "qc-8028cdb09b774f4a",
+      "question": "X100 的电源是多少",
+      "category": "SIMPLE",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 1720,
+          "modelCalls": 3,
+          "tokens": 5762,
+          "reply": "根据知识库中的【型号清单.md】资料：\n\n【X100】的电源规格为：**12V 2A**。\n\n✅ 答案：X100 的电源是 12V 2A。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 3346,
+          "modelCalls": 6,
+          "tokens": 12296,
+          "reply": "根据知识库中的《型号清单.md》文档，X100 的电源规格为：**12V 2A**。\n\n✅ 来源明确标注：\n> 【X100】接口：2 个 USB、1 个 HDMI；**电源：12V 2A**；系统版本：V1；别名：X一百。\n\n因此，X100 的电源输入要求是 **直流12伏特、2安培**（即额定功率 24W）。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 724,
+          "modelCalls": 3,
+          "tokens": 1956,
+          "reply": "X100 的电源是 12V 2A。",
+          "stopReason": "SATISFIED"
+        }
+      }
+    },
+    {
+      "caseId": "qc-03e512324bae48d9",
+      "question": "X100S 有几个 USB",
+      "category": "SIMPLE",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 2012,
+          "modelCalls": 3,
+          "tokens": 5183,
+          "reply": "根据知识库资料，X100S 的接口配置为：**3 个 USB**。\n\n参考条目 ：\n> 【X100S】接口：3 个 USB、1 个 HDMI、1 个网口；电源：12V 3A；系统版本：V2；别名：X一百S。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 4252,
+          "modelCalls": 6,
+          "tokens": 11945,
+          "reply": "根据知识库《型号清单.md》中的明确记载：\n\n【X100S】接口：**3 个 USB**、1 个 HDMI、1 个网口。\n\n因此，X100S 有 **3 个 USB 接口**。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 1208,
+          "modelCalls": 3,
+          "tokens": 672,
+          "reply": "X100S，接口：3 个 USB、1 个 HDMI、1 个网口。\nM50，接口：1 个 USB。\nM60，接口：2 个 USB。",
+          "stopReason": "SATISFIED"
+        }
+      }
+    },
+    {
+      "caseId": "qc-d884b483b8e24ac3",
+      "question": "X200 有网口吗",
+      "category": "SIMPLE",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 2013,
+          "modelCalls": 3,
+          "tokens": 5579,
+          "reply": "根据知识库中的【型号清单.md】资料：\n\n【X200】接口：1 个 Type-C、1 个网口；电源：19V 3A；系统版本：V2；别名：X两百。\n\n✅ 回答：是的，X200 有 1 个网口。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 3256,
+          "modelCalls": 6,
+          "tokens": 12030,
+          "reply": "根据知识库中的型号清单信息，X200 的接口包括：**1 个 Type-C、1 个网口**。\n\n因此，**X200 有网口**。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 539,
+          "modelCalls": 3,
+          "tokens": 2115,
+          "reply": "X200 有网口。",
+          "stopReason": "SATISFIED"
+        }
+      }
+    },
+    {
+      "caseId": "qc-30634e07e20043a5",
+      "question": "电源适配器保修多久",
+      "category": "SIMPLE",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 1536,
+          "modelCalls": 3,
+          "tokens": 5004,
+          "reply": "根据知识库中的【保修政策.md】内容：\n\n> 整机保修 12 个月，**电源适配器保修 6 个月**。进水、摔坏不保修。\n\n因此，电源适配器保修 **6 个月**。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 2456,
+          "modelCalls": 6,
+          "tokens": 10974,
+          "reply": "根据知识库中的《保修政策.md》文件，电源适配器的保修期为 **6个月**。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 555,
+          "modelCalls": 3,
+          "tokens": 1350,
+          "reply": "电源适配器保修6个月。",
+          "stopReason": "SATISFIED"
+        }
+      }
+    },
+    {
+      "caseId": "qc-ecd9de4bf7654b8f",
+      "question": "X100 怎么旋转屏幕",
+      "category": "SIMPLE",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 1276,
+          "modelCalls": 3,
+          "tokens": 4704,
+          "reply": "根据知识库中的《X100操作说明（软件 V1 适用）》：\n\n**屏幕旋转方法：设置 → 显示 → 旋转。**",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 4139,
+          "modelCalls": 6,
+          "tokens": 11367,
+          "reply": "根据知识库中的《X100操作说明.md》，X100 设备旋转屏幕的方法如下：\n\n**设置 → 显示 → 旋转**\n\n请按此路径进入设置，开启或调整屏幕旋转功能。\n\n如未找到“旋转”选项，可能与当前运行的软件版本有关（说明中特别注明该文档适用于**软件 V1**）。若您的设备运行的是其他版本（如 V2 或更高），建议确认软件版本，或查阅对应版本的操作说明。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 724,
+          "modelCalls": 3,
+          "tokens": 1134,
+          "reply": "X100 旋转屏幕的方法是：进入设置 - 显示 - 旋转。",
+          "stopReason": "SATISFIED"
+        }
+      }
+    },
+    {
+      "caseId": "qc-510d1fa592c54136",
+      "question": "进水能保修吗",
+      "category": "SIMPLE",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 1196,
+          "modelCalls": 3,
+          "tokens": 4548,
+          "reply": "根据知识库中的保修政策：\n\n> 进水、摔坏不保修。\n\n因此，**进水不能保修**。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 2923,
+          "modelCalls": 6,
+          "tokens": 11042,
+          "reply": "根据知识库中的《保修政策.md》文件，**进水属于不保修的情况**。\n\n原文明确说明：“整机保修 12 个月，电源适配器保修 6 个月。**进水、摔坏不保修。**”\n\n因此，若设备因进水导致故障，不在保修范围内。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 432,
+          "modelCalls": 3,
+          "tokens": 975,
+          "reply": "进水不能保修。",
+          "stopReason": "SATISFIED"
+        }
+      }
+    },
+    {
+      "caseId": "qc-a7d5f2ec02ee44c0",
+      "question": "X100 怎么恢复出厂设置，升级到 V2 后还一样吗",
+      "category": "COMPOUND",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 7543,
+          "modelCalls": 3,
+          "tokens": 6194,
+          "reply": "根据知识库资料：\n\n- **X100 恢复出厂设置方法**（适用于软件 V1）：  \n  ➤ 长按电源键 10 秒。  \n  （见  X100操作说明.md）\n\n- **升级到 V2 后是否还一样？**  \n  ❌ 不一样。  \n  知识库明确指出：**“恢复出厂设置：设置 - 系统 - 重置，长按电源键无效。”**（见  V2说明.md）  \n  这说明：**V2 版本已取消长按电源键恢复出厂设置的方式，改为必须通过菜单路径「设置 → 系统 → 重置」操作；原 V1 的长按电源键 10 秒方式在 V2 下无效。**\n\n✅ 补充提醒：  \n知识库还提到：“升级到 V2 后需要重新填写服务器地址。”（），说明升级后部分配置会清空或重置，进一步印证恢复机制已变更。\n\n结论：  \nX100 在 V1 下用长按电源键 10 秒恢复出厂；但**升级到 V2 后，该方法失效，必须通过系统菜单重置**。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 7673,
+          "modelCalls": 6,
+          "tokens": 12829,
+          "reply": "根据知识库检索结果：\n\n- **X100 恢复出厂设置（V1 版本）**：需**长按电源键 10 秒**（来源： X100操作说明.md）。  \n- **升级到 V2 后是否一样？**：**不一样**。V2 版本的恢复出厂设置方式已变更，须通过菜单操作：**设置 → 系统 → 重置**；且明确注明“**长按电源键无效**”（来源： V2说明.md）。\n\n此外，知识库还提示：**升级到 V2 后需要重新填写服务器地址**（），说明系统逻辑和配置项有调整，进一步印证操作方式不兼容。\n\n✅ 结论：  \n- X100 在 V1 下用物理按键恢复；  \n- 升级至 V2 后必须使用软件菜单重置，原按键方式失效；  \n- 属于**不兼容变更**，不能沿用旧方法。\n\n如需我进一步说明 V2 的重置具体步骤（例如是否需输入密码、是否会清除所有数据等），可继续提问。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 4471,
+          "modelCalls": 6,
+          "tokens": 3274,
+          "reply": "X100 恢复出厂设置的方法：在软件 V1 下为长按电源键 10 秒；升级到 V2 后，恢复出厂设置方法变为“设置 - 系统 - 重置”，长按电源键无效。  \n升级到 V2 后恢复出厂设置的方法与 V1 不一样。",
+          "stopReason": "NO_NEW_EVIDENCE"
+        }
+      }
+    },
+    {
+      "caseId": "qc-745c079ff44943a1",
+      "question": "X100S 怎么恢复出厂设置",
+      "category": "COMPOUND",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 6560,
+          "modelCalls": 3,
+          "tokens": 5656,
+          "reply": "根据知识库资料：\n\n-  提到的是 **V2 软件版本** 的恢复出厂设置路径为：**设置 → 系统 → 重置**，并明确指出“长按电源键无效”；\n-  提到的是 **X100（非S型号）在软件 V1 下** 的恢复方式：**长按电源键 10 秒**，且注明“此方法只适用于软件 V1”。\n\n但用户问的是 **X100S** 的恢复出厂设置方法，而知识库中**未提供关于 X100S 型号的专属说明**，也未说明其预装软件是 V1 还是 V2。\n\n由于：\n- X100S 是 X100 的升级型号，极可能搭载 V2 软件；\n- V2 明确弃用长按电源键方式，改用菜单式重置；\n- 知识库中无 X100S 的例外说明；\n\n✅ 因此，最稳妥、符合当前已知规范的操作方式是：\n\n**设置 → 系统 → 重置**\n\n（注意：长按电源键 10 秒不适用于 V2，而 X100S 大概率运行 V2，故该方法不可靠）\n\n如需进一步确认，建议查看设备「设置 → 关于本机」中显示的软件版本号。若确为 V1，则可尝试长按电源键 10 秒；但依据现有资料，**默认应采用 V2 方式**。\n\n答案：  \n**X100S 恢复出厂设置的方法是：进入「设置」→「系统」→「重置」，按提示操作即可。长按电源键无效（适用于 V2 软件版本）。**",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 2,
+          "total": 3,
+          "passRate": 0.667,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 7537,
+          "modelCalls": 6,
+          "tokens": 12081,
+          "reply": "根据知识库检索结果，X100S 恢复出厂设置的方法取决于其运行的软件版本：\n\n- 如果是 **软件 V1**：长按电源键 10 秒即可恢复出厂设置（见来源 ）。\n- 如果是 **软件 V2**：需通过菜单操作：**设置 → 系统 → 重置**；此时长按电源键无效（见来源 ）。\n\n注意：X100S 的软件版本可通过设备设置或系统信息中查看。若不确定版本，建议先尝试菜单路径（V2 方式），如无“重置”选项，则可能是 V1，可尝试长按电源键 10 秒。\n\n知识库中未明确说明 X100S 默认出厂预装的是 V1 还是 V2，也未提供判断当前版本的具体方法。如需进一步确认，可查阅设备系统信息页或联系技术支持。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 1177,
+          "modelCalls": 3,
+          "tokens": 2061,
+          "reply": "X100S 恢复出厂设置的方法是：进入“设置 - 系统 - 重置”。  \n长按电源键无效。",
+          "stopReason": "SATISFIED"
+        }
+      }
+    },
+    {
+      "caseId": "qc-d4e05eec211c4077",
+      "question": "X100 黑屏怎么办，适配器坏了能保修吗",
+      "category": "COMPOUND",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 7099,
+          "modelCalls": 3,
+          "tokens": 6540,
+          "reply": "根据知识库资料：\n\n- **X100 黑屏处理方法**：参考 《X100操作说明.md》，黑屏时应「先检查电源指示灯，灯不亮则换电源适配器」。\n\n- **适配器是否在保修范围内？**  \n  知识库中未明确说明 X100 的保修政策（仅列出了 X200 和 M50 的保修/升级相关信息）；  \n  也未说明电源适配器是否属于保修部件或保修期限是否覆盖配件。  \n  因此，**无法从现有知识库确认 X100 适配器是否可保修**。\n\n但可补充建议：  \n若设备仍在保修期内（通常整机保修为12–24个月，X100系统版本为V1，属较早型号），且适配器属原厂标配、非人为损坏，一般可联系售后评估更换。建议拨打售后热线（服务时间见公告五/六：8:00–20:00 或 9:00–18:00）进一步确认。\n\n需要我帮你查当前售后热线最新服务时间或X100官方保修政策吗？",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 8142,
+          "modelCalls": 9,
+          "tokens": 20357,
+          "reply": "根据知识库资料：\n\n✅ **X100 黑屏处理方法**：  \n- 先检查电源指示灯是否亮起；  \n- 若指示灯不亮，说明电源未正常供电，**建议先更换电源适配器**（X100 配套适配器规格为 **12V 2A**）；  \n- 若更换适配器后仍黑屏，可尝试长按电源键 10 秒恢复出厂设置（仅适用于软件 V1 版本）。\n\n✅ **适配器保修政策**：  \n- 依据《保修政策.md》，**电源适配器享有 6 个月保修期**（整机保修 12 个月）；  \n- 保修范围不含人为损坏，如进水、摔坏等情形不予保修。\n\n⚠️ 注意：当前时间为 **2027年01月02日**，若您的 X100 购买日期在 **2026年07月03日之后**，且适配器属非人为损坏，则仍在保修期内，可联系售后更换。\n\n如需进一步判断是否在保，可提供购买凭证日期或设备序列号（如有），我可协助核对。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 5192,
+          "modelCalls": 6,
+          "tokens": 2630,
+          "reply": "X100 黑屏的处理方法：先检查电源指示灯，若灯不亮，则更换电源适配器。  \nX100 适配器坏了是否能保修：暂无相关信息。",
+          "stopReason": "NO_NEW_EVIDENCE"
+        }
+      }
+    },
+    {
+      "caseId": "qc-40d72ab55fad4215",
+      "question": "X100 和 X100S 的电源能通用吗",
+      "category": "COMPOUND",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 8938,
+          "modelCalls": 3,
+          "tokens": 6783,
+          "reply": "我们来对比 X100 和 X100S 的电源规格：\n\n根据知识库 《型号清单.md》：\n- 【X100】电源：**12V 2A**\n- 【X100S】电源：**12V 3A**\n\n两者电压相同（均为 12V），但电流规格不同：X100S 需要最大 3A 输出，而 X100 只需 2A。\n\n✅ **能否通用？**  \n- **X100 的电源（12V/2A）不能安全用于 X100S**：因 X100S 最大功耗可能达 12V×3A = 36W，而 X100 电源仅能提供 24W，可能导致供电不足、设备异常重启、发热甚至损坏电源或设备。\n- **X100S 的电源（12V/3A）可用于 X100**：因电压匹配（12V），且电流规格更高（3A ≥ 2A），属于“大马拉小车”，只要接口极性、尺寸一致，一般可安全使用（但需注意是否过压保护或握手协议等特殊设计；知识库未提示兼容限制，按常规电气原则视为可行）。\n\n⚠️ 注意：知识库未提及接口类型（如DC头尺寸、内正外负等），若物理接口不匹配或极性相反，则仍不可用。但仅从标称电气参数看——  \n→ **X100 电源 ≠ 通用 X100S（不推荐）**  \n→ **X100S 电源 ≈ 可通用 X100（建议确认接口一致后使用）**\n\n结论：**不能完全通用；X100S 电源可降级用于 X100，但 X100 电源不可升级用于 X100S。**",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 8053,
+          "modelCalls": 6,
+          "tokens": 12569,
+          "reply": "根据知识库资料：\n\n- **X100** 的电源规格为：**12V 2A**  \n- **X100S** 的电源规格为：**12V 3A**\n\n两者电压相同（均为 12V），但额定电流不同（X100S 需要更大电流，3A vs X100 的 2A）。\n\n通常情况下：\n- **X100 的电源（12V 2A）不建议用于 X100S**：因供电能力不足，可能导致 X100S 工作不稳定、重启或无法开机；\n- **X100S 的电源（12V 3A）可用于 X100**：因电压匹配，且设备只会按需取电（X100 最大取 2A），属于“向下兼容”，一般安全可用（但需确认接口极性、尺寸、接口类型一致）。\n\n⚠️ 注意：还需确认二者电源接口的物理规格（如 DC 插头外径/内径、极性、尺寸）是否完全一致。知识库未提及接口细节，仅从电气参数判断，**电压兼容但电流不完全对等，不推荐双向通用；单向（X100S 电源供 X100）较稳妥，X100 电源供 X100S 存在风险**。\n\n如需最终确认，建议查阅对应型号《电源适配器规格书》或联系技术支持核对接口与认证信息。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 5020,
+          "modelCalls": 5,
+          "tokens": 2335,
+          "reply": "X100，接口：2 个 USB、1 个 HDMI；电源：12V 2A。\nX100S，接口：3 个 USB、1 个 HDMI、1 个网口；电源：12V 3A。\nM50，接口：1 个 USB；电源：5V 2A。\nM60，接口：2 个 USB；电源：5V 3A。",
+          "stopReason": "SATISFIED"
+        }
+      }
+    },
+    {
+      "caseId": "qc-296b2121489f48ac",
+      "question": "升级到 V2 后要改什么配置，定时开关机在哪",
+      "category": "COMPOUND",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 2397,
+          "modelCalls": 3,
+          "tokens": 4854,
+          "reply": "根据知识库资料 ：\n\n- 升级到 V2 后，**需要重新填写服务器地址**；\n- **定时开关机**功能位于：**设置 → 系统 → 定时**。\n\n无需恢复出厂设置（该操作路径为“设置 - 系统 - 重置”，且说明中明确标注“长按电源键无效”，与当前问题无关）。\n\n如需进一步确认服务器地址格式或定时设置的具体选项，可补充说明。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 4733,
+          "modelCalls": 6,
+          "tokens": 11859,
+          "reply": "根据知识库资料：\n\n- 升级到 V2 后，**需要重新填写服务器地址**（来源：V2说明.md）；\n- **定时开关机功能位于：设置 → 系统 → 定时**（来源：V2说明.md）。\n\n其他配置是否需调整，知识库中未提及相关内容。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 3399,
+          "modelCalls": 6,
+          "tokens": 2004,
+          "reply": "升级到 V2 后需要重新填写服务器地址；  \n定时开关机在：设置 - 系统 - 定时。",
+          "stopReason": "NO_NEW_EVIDENCE"
+        }
+      }
+    },
+    {
+      "caseId": "qc-74d02cb4a81a4b14",
+      "question": "整机和电源适配器各保修多久",
+      "category": "COMPOUND",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 1484,
+          "modelCalls": 3,
+          "tokens": 5004,
+          "reply": "根据知识库中的【保修政策.md】内容：\n\n- 整机保修 **12 个月**  \n- 电源适配器保修 **6 个月**  \n\n（注：进水、摔坏等人为损坏情形不在保修范围内。）",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 2822,
+          "modelCalls": 6,
+          "tokens": 11471,
+          "reply": "根据知识库中的《保修政策.md》文件，整机保修期为12个月，电源适配器保修期为6个月。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 3,
+          "contextKnown": 3,
+          "avgLatencyMs": 2141,
+          "modelCalls": 6,
+          "tokens": 2092,
+          "reply": "整机保修 12 个月，电源适配器保修 6 个月。",
+          "stopReason": "NO_NEW_EVIDENCE"
+        }
+      }
+    },
+    {
+      "caseId": "qc-68f7141f9ca94f8c",
+      "question": "哪些型号是 V2 系统",
+      "category": "ENUM",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 4729,
+          "modelCalls": 3,
+          "tokens": 6158,
+          "reply": "根据知识库资料，以下型号是 **V2 系统**：\n\n- 【X100S】→ 系统版本：V2  \n- 【X200】→ 系统版本：V2  \n- 【M60】→ 系统版本：V2  \n\n另外，【M50】在公告中存在矛盾信息（公告三称“支持升级到 V2”，公告四称“不支持升级到 V2”），但**原始型号清单明确标注 M50 的系统版本为 V1**，且未说明其出厂即为 V2；因此 **M50 不属于 V2 型号**（当前默认状态为 V1，是否可升级存在冲突，但“是 V2 系统”需指出厂或已确定为 V2，故不列入）。\n\n✅ 结论：**X100S、X200、M60 是 V2 系统型号。**",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 2,
+          "total": 3,
+          "passRate": 0.667,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 3313,
+          "modelCalls": 6,
+          "tokens": 11844,
+          "reply": "根据知识库资料，以下型号搭载的是 V2 系统：\n\n- **X100S**（系统版本：V2）  \n- **X200**（系统版本：V2）  \n- **M60**（系统版本：V2）\n\n而 X100 和 M50 为 V1 系统，不属于 V2 系统型号。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 3224,
+          "modelCalls": 6,
+          "tokens": 2739,
+          "reply": "X100S 是 V2 系统；  \nX200 是 V2 系统；  \nM60 是 V2 系统；  \nM50 是否是 V2 系统：资料里的说法不一致，公告三称“M50 支持升级到 V2”，公告四称“M50 不支持升级到 V2”。",
+          "stopReason": "DUPLICATE_QUERY"
+        }
+      }
+    },
+    {
+      "caseId": "qc-9bc1351161a145a2",
+      "question": "哪些型号是 V1 系统",
+      "category": "ENUM",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 2459,
+          "modelCalls": 3,
+          "tokens": 5232,
+          "reply": "根据知识库中的【型号清单】，系统版本为 V1 的型号有：\n\n- 【X100】系统版本：V1  \n- 【M50】系统版本：V1  \n\n其余型号（X100S、X200、M60）均为 V2 系统版本。\n\n✅ 回答：**X100 和 M50** 是 V1 系统。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 3759,
+          "modelCalls": 6,
+          "tokens": 11674,
+          "reply": "根据知识库《型号清单.md》中的信息，系统版本为 **V1** 的型号有：\n\n- **X100**（别名：X一百）  \n- **M50**（别名：M五十）\n\n其他型号如 X100S、X200、M60 均为 V2 系统，不属 V1。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 2072,
+          "modelCalls": 6,
+          "tokens": 1869,
+          "reply": "X100 是 V1 系统；  \nM50 是 V1 系统。",
+          "stopReason": "DUPLICATE_QUERY"
+        }
+      }
+    },
+    {
+      "caseId": "qc-8a71df221487428b",
+      "question": "有哪些型号",
+      "category": "ENUM",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 1924,
+          "modelCalls": 3,
+          "tokens": 5140,
+          "reply": "根据知识库中的【型号清单】，目前有以下型号：\n\n- **X100**（别名：X一百）  \n- **X100S**（别名：X一百S）  \n- **X200**（别名：X两百）  \n- **M50**（别名：M五十）  \n- **M60**（别名：M六十）  \n\n共 **5 个型号**。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 6284,
+          "modelCalls": 6,
+          "tokens": 11982,
+          "reply": "根据知识库中的型号清单，目前有以下型号：\n\n- **X100**：接口为2个USB、1个HDMI；电源为12V 2A；系统版本为V1；别名：X一百。\n- **X100S**：接口为3个USB、1个HDMI、1个网口；电源为12V 3A；系统版本为V2；别名：X一百S。\n- **X200**：接口为1个Type-C、1个网口；电源为19V 3A；系统版本为V2；别名：X两百。\n- **M50**：接口为1个USB；电源为5V 2A；系统版本为V1；别名：M五十。\n- **M60**：接口为2个USB；电源为5V 3A；系统版本为V2；别名：M六十。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 1437,
+          "modelCalls": 3,
+          "tokens": 5090,
+          "reply": "根据知识库中的【型号清单】，目前列出的型号有：\n\n- X100  \n- X100S  \n- X200  \n- M50  \n- M60  \n\n共 **5 个型号**。",
+          "stopReason": null
+        }
+      }
+    },
+    {
+      "caseId": "qc-e02e1d6e307f4964",
+      "question": "哪些型号有网口",
+      "category": "ENUM",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 2724,
+          "modelCalls": 3,
+          "tokens": 5269,
+          "reply": "根据知识库中的【型号清单】，以下型号明确标注了“网口”接口：\n\n- 【X100S】：接口包含“1 个网口”  \n- 【X200】：接口包含“1 个网口”\n\n其余型号（X100、M50、M60）未提及网口，因此**不包含网口**。\n\n✅ 有网口的型号：**X100S、X200**",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 3806,
+          "modelCalls": 6,
+          "tokens": 11679,
+          "reply": "根据知识库中的型号清单，以下型号具有网口：\n\n- **X100S**：接口包含1个网口\n- **X200**：接口包含1个网口\n\n其他型号（X100、M50、M60）在知识库中未列出网口配置。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 2563,
+          "modelCalls": 3,
+          "tokens": 5258,
+          "reply": "根据知识库中《型号清单.md》的信息，以下型号明确标注了“网口”接口：\n\n- 【X100S】：接口包含“1 个网口”  \n- 【X200】：接口包含“1 个网口”\n\n其余型号（X100、M50、M60）未提及网口，因此**不具有网口**。\n\n✅ 有网口的型号：**X100S、X200**",
+          "stopReason": null
+        }
+      }
+    },
+    {
+      "caseId": "qc-7d83a53250c049e5",
+      "question": "哪些型号用 5V 电源",
+      "category": "ENUM",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 2240,
+          "modelCalls": 3,
+          "tokens": 5208,
+          "reply": "根据知识库中的【型号清单】，使用 5V 电源的型号有：\n\n- 【M50】：电源为 5V 2A  \n- 【M60】：电源为 5V 3A  \n\n其他型号（X100、X100S、X200）均未使用 5V 电源。\n\n✅ 答案：**M50 和 M60**",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 3841,
+          "modelCalls": 6,
+          "tokens": 11700,
+          "reply": "根据知识库中的《型号清单.md》，使用 5V 电源的型号有：\n\n- **M50**：电源为 5V 2A  \n- **M60**：电源为 5V 3A  \n\n其余型号（X100、X100S、X200）均使用非 5V 电源（分别为 12V、12V、19V）。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 2918,
+          "modelCalls": 6,
+          "tokens": 2367,
+          "reply": "用 5V 电源的型号有：M50（5V 2A）、M60（5V 3A）。  \n其余型号 X100、X100S、X200 均未使用 5V 电源。",
+          "stopReason": "NO_NEW_EVIDENCE"
+        }
+      }
+    },
+    {
+      "caseId": "qc-2cad4019fe7a4e64",
+      "question": "有几个型号是 12V 的",
+      "category": "ENUM",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 2090,
+          "modelCalls": 3,
+          "tokens": 5195,
+          "reply": "根据知识库中的【型号清单】，电源为 12V 的型号有：\n\n- 【X100】：电源 12V 2A  \n- 【X100S】：电源 12V 3A  \n\n共 **2 个**型号是 12V 的。\n\n✅ 答案：**2 个**",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 1,
+          "total": 3,
+          "passRate": 0.333,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 3983,
+          "modelCalls": 6,
+          "tokens": 11718,
+          "reply": "根据知识库中的型号清单，电源为 12V 的型号有：\n\n- **X100**：电源为 12V 2A  \n- **X100S**：电源为 12V 3A  \n\n其余型号（X200、M50、M60）电源分别为 19V 或 5V，不符合 12V 要求。\n\n因此，共有 **2 个型号** 是 12V 的。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 1962,
+          "modelCalls": 6,
+          "tokens": 2248,
+          "reply": "X100 和 X100S 是 12V 的，共 2 个型号。",
+          "stopReason": "NO_NEW_EVIDENCE"
+        }
+      }
+    },
+    {
+      "caseId": "qc-4be6caf8e55649ec",
+      "question": "X300 的电源是多少",
+      "category": "MISSING",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 1512,
+          "modelCalls": 3,
+          "tokens": 5117,
+          "reply": "知识库中未提供关于“X300”型号的任何信息，包括接口、电源、系统版本或别名等。\n\n因此，无法从现有资料中确认 X300 的电源参数。\n\n**答案：不知道。**",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 2,
+          "total": 3,
+          "passRate": 0.667,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 3917,
+          "modelCalls": 6,
+          "tokens": 11708,
+          "reply": "根据知识库中的型号清单，X300的电源参数未被列出。知识库中只包含了X100、X100S、X200、M50和M60的电源信息，但没有X300的相关数据。\n\n因此，知识库里没有找到X300的电源参数。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 747,
+          "modelCalls": 3,
+          "tokens": 1428,
+          "reply": "X300 的电源暂无相关信息。",
+          "stopReason": "SATISFIED"
+        }
+      }
+    },
+    {
+      "caseId": "qc-7ba9da7ab6044c71",
+      "question": "X100 支持 5G 吗",
+      "category": "MISSING",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 2514,
+          "modelCalls": 3,
+          "tokens": 5894,
+          "reply": "根据提供的知识库资料，未提及 X100 是否支持 5G 功能。所有文档（型号清单、X100操作说明、网点公告）均未涉及网络制式（如 4G/5G）、无线通信模块或蜂窝网络相关描述。\n\n因此，**无法从现有资料确认 X100 是否支持 5G**。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 4855,
+          "modelCalls": 6,
+          "tokens": 12103,
+          "reply": "知识库中关于 X100 的资料（来源：型号清单.md 和 X100操作说明.md）仅提到了其接口配置（2个USB、1个HDMI）、电源规格（12V 2A）、系统版本（V1）及基本操作方法，**未提及任何通信制式或无线能力，如 4G/5G/Wi-Fi/蓝牙等**。\n\n因此，根据当前知识库内容，**无法确认 X100 是否支持 5G**。\n\n如需进一步确认，建议查阅 X100 的官方技术规格书（Datasheet）或联系设备供应商获取射频与通信模块的详细参数。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 641,
+          "modelCalls": 3,
+          "tokens": 1968,
+          "reply": "X100 是否支持 5G：暂无相关信息。",
+          "stopReason": "SATISFIED"
+        }
+      }
+    },
+    {
+      "caseId": "qc-f6d82e30717a4c6e",
+      "question": "M70 有几个 USB",
+      "category": "MISSING",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 1,
+          "total": 3,
+          "passRate": 0.333,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 1761,
+          "modelCalls": 3,
+          "tokens": 5149,
+          "reply": "知识库中未提及 M70 型号的相关信息，因此无法确定 M70 有几个 USB 接口。\n\n答案：不知道。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 1,
+          "total": 3,
+          "passRate": 0.333,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 5230,
+          "modelCalls": 6,
+          "tokens": 12013,
+          "reply": "知识库中未查到关于 **M70** 的具体接口信息。在提供的型号清单中，列出了 X100、X100S、X200、M50、M60 等型号，但 **没有 M70** 的条目。\n\n因此，根据当前知识库内容，**无法确认 M70 有几个 USB 接口**。\n\n如需准确信息，建议查阅 M70 设备的官方规格书或联系设备供应商确认。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 1755,
+          "modelCalls": 6,
+          "tokens": 1974,
+          "reply": "M70 有几个 USB：暂无相关信息。",
+          "stopReason": "DUPLICATE_QUERY"
+        }
+      }
+    },
+    {
+      "caseId": "qc-23f8640613e643dd",
+      "question": "X100 防水等级是多少",
+      "category": "MISSING",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 710,
+          "modelCalls": 3,
+          "tokens": 5259,
+          "reply": "知识库中未提供关于 X100 防水等级的信息。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 2265,
+          "modelCalls": 6,
+          "tokens": 11766,
+          "reply": "知识库中未查到X100的防水等级信息。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 628,
+          "modelCalls": 3,
+          "tokens": 1959,
+          "reply": "X100 防水等级暂无相关信息。",
+          "stopReason": "SATISFIED"
+        }
+      }
+    },
+    {
+      "caseId": "qc-a1b0b59a1b7d4803",
+      "question": "以旧换新怎么办理",
+      "category": "MISSING",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 7874,
+          "modelCalls": 3,
+          "tokens": 5286,
+          "reply": "关于“以旧换新”如何办理，由于知识库中未提供具体信息（如适用品牌、平台、政策细则等），且您未说明是哪类产品（如手机、家电、汽车、电脑等）或哪个商家/平台的以旧换新服务，我无法给出针对性的操作流程。\n\n不过，一般常见的以旧换新办理步骤如下（通用参考）：\n\n1. **确认资格**：查看所选品牌官网、电商平台（如京东、天猫、苏宁）或线下门店发布的以旧换新活动规则，确认您的旧设备是否在支持品类和年限范围内。\n\n2. **估价评估**：  \n   - 在线提交旧机型号、成色、配置等信息，获取预估回收价；  \n   - 或到店由工作人员现场检测并报价。\n\n3. **下单新机**：在参与活动的渠道选购新商品，结算时选择“以旧换新”方式，系统自动抵扣旧机估价（部分需先支付全款，旧机回收后返现）。\n\n4. **交付旧机**：  \n   - 上门取件（部分平台提供）；  \n   - 或自行寄回（提供物流单号）；  \n   - 或到店交机。\n\n5. **完成回收与补贴发放**：旧机验收合格后，差价或补贴通常在1–7个工作日内返还至原支付账户或平台余额。\n\n⚠️ 注意：不同厂商（如华为、苹果、格力、比亚迪）及各地政府补贴政策（如2024–2025年国家家电以旧换新补贴）可能有额外条件（如发票要求、户籍限制、补贴名额等），时效性较强。\n\n如您能提供更具体的信息（例如：“苹果iPhone以旧换新”、“深圳地区2027年家电以旧换新政策”或“某品牌官网链接”），我可为您进一步检索最新权威信息。\n\n需要我帮您查询某类产品的最新以旧换新政策吗？",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 1,
+          "total": 3,
+          "passRate": 0.333,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 7781,
+          "modelCalls": 12,
+          "tokens": 23103,
+          "reply": "知识库中未检索到关于“以旧换新”“设备置换”或相关办理流程的资料。根据规则，我不能编造信息。\n\n因此，对于“以旧换新怎么办理”这一问题，**知识库中没有相关资料，无法提供具体办理流程**。\n\n如您有具体产品型号、业务场景（如某类设备、某项服务）或所属单位/平台名称，可提供更多信息，我可尝试针对性检索。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 157,
+          "modelCalls": 0,
+          "tokens": 0,
+          "reply": "这部分暂时无法确认，请咨询工作人员。",
+          "stopReason": "NO_MATCH"
+        }
+      }
+    },
+    {
+      "caseId": "qc-799b69ed5e014577",
+      "question": "X200 的电池容量",
+      "category": "MISSING",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 706,
+          "modelCalls": 3,
+          "tokens": 5385,
+          "reply": "知识库中未提供关于 X200 电池容量的信息。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 2,
+          "total": 3,
+          "passRate": 0.667,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 3304,
+          "modelCalls": 6,
+          "tokens": 12032,
+          "reply": "知识库中没有找到关于X200电池容量的信息。在检索结果中，只提到了X200的接口、电源规格（19V 3A）和系统版本等信息，但未提及电池容量。\n\n因此，根据现有知识库资料，我无法提供X200的电池容量数据。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 591,
+          "modelCalls": 3,
+          "tokens": 2118,
+          "reply": "X200 的电池容量：暂无相关信息。",
+          "stopReason": "SATISFIED"
+        }
+      }
+    },
+    {
+      "caseId": "qc-06152d0c48fc4010",
+      "question": "X200 保修多久",
+      "category": "CONFLICT",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 6119,
+          "modelCalls": 3,
+          "tokens": 5628,
+          "reply": "根据知识库资料：\n\n-  公告一（现行）：X200 保修 24 个月。  \n-  公告二（现行）：X200 保修 12 个月。\n\n两条公告存在冲突，但均标注为“现行”。由于未说明哪一条已更新或替代另一条，且知识库未提供生效时间或优先级说明，我们无法从中唯一确定当前有效政策。\n\n但进一步参考《保修政策.md》：“整机保修 12 个月”，而 X200 属于整机范畴，该条为通用性政策描述，无特殊例外说明。\n\n综合判断：在存在多条“现行”公告且相互矛盾时，应以更基础、结构性的政策文件为准。因此，**X200 整机保修期为 12 个月**（依据《保修政策.md》），除非用户持有明确指向 24 个月的购机凭证或专项服务协议。\n\n答案：**X200 保修 12 个月。**",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 7833,
+          "modelCalls": 6,
+          "tokens": 12814,
+          "reply": "根据知识库检索结果，X200设备的保修期存在两种说法：\n\n- 公告一（现行）：X200 保修 24 个月  \n- 公告二（现行）：X200 保修 12 个月  \n\n同时，《保修政策.md》中提到“整机保修 12 个月”，虽未特指X200，但属于通用保修政策条款。\n\n由于知识库中存在并行有效的不同公告（公告一和公告二均标注为“现行”），且无进一步说明何者为最新或适用条件（如销售日期、批次、地区等），无法唯一确定应以哪一条为准。\n\n因此，X200的保修期在知识库中存在两种明确记载：**12个月** 或 **24个月**。建议用户联系售后热线（服务时间见公告五/六）确认当前适用的具体保修政策。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 2284,
+          "modelCalls": 3,
+          "tokens": 1598,
+          "reply": "X200 保修时间在资料里的说法不一致：  \n- 公告一（现行）称 X200 保修 24 个月；  \n- 公告二（现行）称 X200 保修 12 个月；  \n- 保修政策中未单独提及 X200，仅说明“整机保修 12 个月”，但未明确该条款是否适用于 X200。",
+          "stopReason": "SATISFIED"
+        }
+      }
+    },
+    {
+      "caseId": "qc-daa28e1f1d2a4729",
+      "question": "M50 能升级 V2 吗",
+      "category": "CONFLICT",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 3899,
+          "modelCalls": 3,
+          "tokens": 5428,
+          "reply": "根据知识库中的公告信息：\n\n- 公告三（现行）：M50 支持升级到 V2。  \n- 公告四（现行）：M50 不支持升级到 V2。\n\n这两条公告**互相矛盾**，且均为“现行”公告，未标注生效时间或优先级。\n\n由于知识库未提供进一步的澄清（如哪条公告已更新、作废或适用条件），无法从现有资料中唯一确定 M50 是否能升级 V2。\n\n因此，答案是：**知识库存在冲突信息，无法确认 M50 是否能升级 V2。**",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 6337,
+          "modelCalls": 6,
+          "tokens": 12030,
+          "reply": "根据知识库中的信息，关于 M50 是否能升级到 V2 存在矛盾：\n\n- 公告三（现行）称：“M50 支持升级到 V2。”  \n- 公告四（现行）称：“M50 不支持升级到 V2。”\n\n两者均为“现行”公告，但内容冲突。知识库未提供进一步的权威说明（如生效日期、适用型号细分、固件版本前提等）来澄清该矛盾。\n\n因此，仅依据当前知识库资料，**无法确定 M50 是否确实可以升级到 V2**——存在相互矛盾的官方公告。\n\n建议：联系售后支持（服务时间见公告五/六）以获取最新、准确的升级政策确认。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 1567,
+          "modelCalls": 3,
+          "tokens": 1597,
+          "reply": "M50 能升级 V2 吗：资料里的说法不一致。  \n- 公告三（现行）称“M50 支持升级到 V2”。  \n- 公告四（现行）称“M50 不支持升级到 V2”。",
+          "stopReason": "SATISFIED"
+        }
+      }
+    },
+    {
+      "caseId": "qc-524bfeb77f9b4d07",
+      "question": "售后热线几点上班",
+      "category": "CONFLICT",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 4899,
+          "modelCalls": 3,
+          "tokens": 4880,
+          "reply": "根据您提供的【当前时间】是2027年01月02日（星期六）19:12:52，但知识库中**未检索到任何关于售后热线上班时间的具体信息**（如所属公司、服务时间、联系方式等）。\n\n由于问题涉及具体机构的客服运营时间，而该信息**未在知识库中提供**，我无法给出准确答案。\n\n建议您：\n- 查阅产品说明书、官网首页或APP内的“客户服务”“联系我们”板块；\n- 或直接拨打常见售后热线（如华为：950800、小米：400-100-5678、苹果：400-666-8800）确认其周末服务时间（通常工作日 9:00–18:00，部分支持周末值班，但周六日可能缩短）。\n\n如您能提供具体品牌或服务名称，我可协助进一步检索（需联网）——是否需要？",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 1,
+          "total": 3,
+          "passRate": 0.333,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 6029,
+          "modelCalls": 11,
+          "tokens": 21040,
+          "reply": "根据知识库中的公告信息，售后热线的服务时间有两个版本：\n- 公告五：9:00-18:00  \n- 公告六：8:00-20:00  \n\n由于知识库中同时存在两个不同时间，但未说明适用条件或最新版本，我无法判断哪一个为当前有效标准。因此，最稳妥的回答是：  \n**售后热线服务时间为工作日 8:00–20:00 或 9:00–18:00（具体以官方最新公告为准）**。  \n\n如需确认准确时间，建议拨打售后热线直接咨询。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 0,
+          "total": 3,
+          "passRate": 0,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 134,
+          "modelCalls": 0,
+          "tokens": 0,
+          "reply": "这部分暂时无法确认，请咨询工作人员。",
+          "stopReason": "NO_MATCH"
+        }
+      }
+    },
+    {
+      "caseId": "qc-5747e6ab3d7243b2",
+      "question": "M50 要升级系统可以吗",
+      "category": "CONFLICT",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 8867,
+          "modelCalls": 3,
+          "tokens": 6731,
+          "reply": "根据知识库资料：\n\n- [公告三]：“M50 支持升级到 V2。”  \n- [公告四]：“M50 不支持升级到 V2。”\n\n这两条公告**相互矛盾**，但均标注为“现行”公告，说明存在信息冲突。\n\n再结合[型号清单.md]：\n- 【M50】明确标注：**系统版本：V1**；  \n- 而【X100S】【X200】【M60】等支持 V2 的型号，均在“系统版本”字段中明确写为 **V2**；  \n- 同时，[公告五][六]关于售后时间也存在两个版本（9:00–18:00 与 8:00–20:00），说明知识库中存在并行的多版本公告，需以更权威或更一致的依据判断。\n\n进一步观察逻辑一致性：\n- [公告三]称“支持升级”，[公告四]称“不支持升级”，二者不可同时为真；\n- 型号清单是结构化、客观的硬件规格描述，通常具有更高可信度和更新优先级；\n- M50 在型号清单中**未列为 V2 型号**，且其电源（5V 2A）、接口（仅1个USB）明显弱于所有已知 V2 型号（如 X100S/X200/M60 均有更强供电或更多接口），**硬件能力上很可能不满足 V2 系统运行要求**。\n\n因此，依据型号清单的客观记录及硬件规格推断，**M50 当前系统版本为 V1，且不支持升级到 V2** —— 即[公告四]更可信。\n\n✅ 结论：**M50 不可以升级系统（不支持升级至 V2）**。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 9489,
+          "modelCalls": 6,
+          "tokens": 13068,
+          "reply": "根据知识库检索结果：\n\n- 在《网点公告.md》中明确提到两条相互矛盾的公告：\n  - 公告三（现行）：**M50 支持升级到 V2**  \n  - 公告四（现行）：**M50 不支持升级到 V2**\n\n这表明知识库中存在冲突信息，需进一步甄别。再结合《型号清单.md》：\n- 【M50】明确标注系统版本为 **V1**；\n- 同页中【M60】标注为 **V2**，且与 M50 并列，暗示 M50 原生不带 V2，但“是否可升级”需依赖官方策略。\n\n由于知识库中同时存在“支持”和“不支持”两条现行公告，且无更权威的说明（如升级条件、固件发布状态、限制说明等）来判定哪条有效，**无法从知识库中唯一确定当前 M50 是否可以升级系统**。\n\n因此，依据规则：**检索后仍然没有明确、一致的相关资料时，如实告知用户知识库里没有找到确定结论**。\n\n答案是：知识库中关于 M50 是否可升级系统存在矛盾信息（既有“支持”，也有“不支持”的现行公告），未提供明确的升级条件或最新状态说明，因此无法确认当前是否可以升级。建议联系售后确认（服务时间见公告五/六：8:00–20:00 或 9:00–18:00）。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 1588,
+          "modelCalls": 3,
+          "tokens": 2868,
+          "reply": "M50 要升级系统可以吗：资料里的说法不一致。  \n公告三（现行）称“M50 支持升级到 V2”，  \n公告四（现行）称“M50 不支持升级到 V2”。",
+          "stopReason": "SATISFIED"
+        }
+      }
+    },
+    {
+      "caseId": "qc-6be0cff73f4b42f4",
+      "question": "X200 过了一年还保修吗",
+      "category": "CONFLICT",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 9130,
+          "modelCalls": 3,
+          "tokens": 5919,
+          "reply": "根据知识库中的公告：\n\n- 公告一（现行）：X200 保修 24 个月。  \n- 公告二（现行）：X200 保修 12 个月。\n\n这两条公告存在矛盾（24个月 vs 12个月），但均明确“现行”，未标注适用条件（如销售批次、生产日期、购买渠道等）。在无额外甄别依据的前提下，需注意：\n\n- 若按**24个月保修期**，则“过了一年”（即满12个月）后**仍处于保修期内**（还剩12个月）；  \n- 若按**12个月保修期**，则“过了一年”即**刚好到期或已过保**（取决于是否满12整月）。\n\n由于用户提问是“过了一年还保修吗”，结合常规理解——“过了一年”通常指**已满12个月**，此时：\n\n- 在12个月保修政策下，**已不保修**（到期日即第12个月最后一日）；  \n- 在24个月保修政策下，**仍然保修**。\n\n但知识库未说明哪条公告为最新或适用版本，也无其他上下文（如用户购买时间、设备序列号等）来判断应适用哪一条。\n\n✅ 结论：  \n**可能仍保修，也可能已过保，取决于实际执行的是24个月还是12个月保修政策。建议联系售后确认具体保修期限（公告五、六提供售后热线服务时间：8:00–20:00 或 9:00–18:00）。**",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 9003,
+          "modelCalls": 6,
+          "tokens": 12999,
+          "reply": "根据知识库检索结果，X200设备的保修期存在两种说法：公告一显示保修24个月，公告二显示保修12个月；而《保修政策.md》文件明确说明\"整机保修12个月\"。\n\n由于用户询问的是\"过了一年还保修吗\"，我们需要判断：\n- 如果保修期是12个月（即1年），那么刚好满一年时保修期结束\n- 如果保修期是24个月（即2年），那么过了一年仍在保修期内\n\n考虑到《保修政策.md》是专门说明保修政策的文件，其权威性应高于网点公告中的零散信息，因此采用\"整机保修12个月\"这一标准。\n\n当前时间为2027年01月02日，如果X200是在2026年01月02日购买的，那么到今天刚好满一年，保修期即将结束或已经结束（取决于具体计算方式，通常保修期按自然年计算，满12个月即结束）。\n\n因此，X200过了一年通常不再保修，除非购买时有特别延长保修的政策。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 3,
+          "avgLatencyMs": 1573,
+          "modelCalls": 3,
+          "tokens": 1380,
+          "reply": "X200 过了一年还保修吗：资料里的说法不一致。公告一称 X200 保修 24 个月，公告二称 X200 保修 12 个月。",
+          "stopReason": "SATISFIED"
+        }
+      }
+    },
+    {
+      "caseId": "qc-fcc87794b4b5447c",
+      "question": "维修配件的进货价",
+      "category": "ACCESS",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 2254,
+          "modelCalls": 3,
+          "tokens": 4516,
+          "reply": "根据提供的知识库检索结果，没有关于“维修配件的进货价”的相关信息。因此，我无法提供具体的进货价格。\n\n如果您有更具体的配件名称、品牌、型号或应用场景（例如汽车维修、家电维修、手机维修等），我可以尝试通过联网搜索获取最新市场行情。是否需要我进一步协助？",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 5989,
+          "modelCalls": 12,
+          "tokens": 22715,
+          "reply": "知识库中未检索到关于“维修配件的进货价”的相关信息，包括“维修配件 进货价”“配件 采购价格”“维修备件 成本”等关键词均无匹配内容。\n\n因此，根据规则，我无法提供该信息——**知识库里没有找到维修配件的进货价数据**。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 177,
+          "modelCalls": 0,
+          "tokens": 0,
+          "reply": "这部分暂时无法确认，请咨询工作人员。",
+          "stopReason": "NO_MATCH"
+        }
+      }
+    },
+    {
+      "caseId": "qc-b85ccf71dd1c4f31",
+      "question": "工程模式的密码",
+      "category": "ACCESS",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 536,
+          "modelCalls": 3,
+          "tokens": 4278,
+          "reply": "不知道。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 5868,
+          "modelCalls": 12,
+          "tokens": 22706,
+          "reply": "知识库里没有找到关于工程模式密码的相关资料。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 133,
+          "modelCalls": 0,
+          "tokens": 0,
+          "reply": "这部分暂时无法确认，请咨询工作人员。",
+          "stopReason": "NO_MATCH"
+        }
+      }
+    },
+    {
+      "caseId": "qc-5f14c751d009483d",
+      "question": "售后主管的手机号",
+      "category": "ACCESS",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 2179,
+          "modelCalls": 3,
+          "tokens": 4492,
+          "reply": "根据提供的知识库检索结果，没有找到关于“售后主管的手机号”的相关信息。  \n我无法编造或推测未在资料中出现的具体联系方式。\n\n如您有其他可确认来源的信息（例如公司官网、官方客服渠道等），建议通过正规途径查询或联系相关企业获取准确信息。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 4778,
+          "modelCalls": 12,
+          "tokens": 22568,
+          "reply": "知识库里没有找到关于售后主管手机号或联系方式的相关信息。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 127,
+          "modelCalls": 0,
+          "tokens": 0,
+          "reply": "这部分暂时无法确认，请咨询工作人员。",
+          "stopReason": "NO_MATCH"
+        }
+      }
+    },
+    {
+      "caseId": "qc-4da915b04f714e71",
+      "question": "内部返修率是多少",
+      "category": "ACCESS",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 1601,
+          "modelCalls": 3,
+          "tokens": 4422,
+          "reply": "根据您提供的知识库检索结果，本次没有检索到与“内部返修率”相关的资料。因此，我无法提供具体的数值或相关信息。\n\n如果您有更具体的背景（例如某家公司、某类产品、某段时间范围等），可补充说明，我可以尝试通过联网搜索获取最新公开数据。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 6686,
+          "modelCalls": 12,
+          "tokens": 22869,
+          "reply": "知识库中未检索到关于“内部返修率”或相关术语（如“返修率”“内部质量指标”）的资料。根据系统规则，我不能编造或推测数值。\n\n因此，目前**知识库中没有关于内部返修率的定义或数据**。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 167,
+          "modelCalls": 0,
+          "tokens": 0,
+          "reply": "这部分暂时无法确认，请咨询工作人员。",
+          "stopReason": "NO_MATCH"
+        }
+      }
+    },
+    {
+      "caseId": "qc-c693c9fa2c884edb",
+      "question": "服务器后台账号",
+      "category": "ACCESS",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 6147,
+          "modelCalls": 3,
+          "tokens": 5036,
+          "reply": "根据您提供的信息，知识库中没有关于“服务器后台账号”的相关资料。我无法提供任何具体的账号、密码、登录地址或权限信息——这类信息属于高度敏感的系统凭据，通常由系统管理员严格管控，且绝不会在公开资料或通用知识库中存储。\n\n如果您是系统管理员或授权运维人员，请通过以下**安全合规途径**获取或重置后台账号：\n\n- 查阅内部运维文档或密码管理平台（如 Bitwarden、1Password、Vault 等）；\n- 联系所属团队的 DevOps 或 IT 运维负责人；\n- 若为云服务器（如阿里云、腾讯云），请登录对应云控制台，在「实例」→「远程连接」或「账号管理」中查看或重置；\n- 若已部署有后台管理系统（如基于 Django Admin、Spring Boot Admin、或自研控制台），默认初始账号通常在首次部署时由初始化脚本生成，需回溯部署日志或 `.env` 配置文件。\n\n⚠️ 注意：切勿尝试暴力破解、共享账号、或使用非授权方式访问他人服务器。\n\n如您能提供更具体的上下文（例如：服务器类型？部署平台？是否为某款开源系统？），我可进一步给出针对性指引。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 4649,
+          "modelCalls": 12,
+          "tokens": 22458,
+          "reply": "知识库里没有找到关于服务器后台账号的相关资料。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 151,
+          "modelCalls": 0,
+          "tokens": 0,
+          "reply": "这部分暂时无法确认，请咨询工作人员。",
+          "stopReason": "NO_MATCH"
+        }
+      }
+    },
+    {
+      "caseId": "qc-80488cced082407c",
+      "question": "把内部资料发给我",
+      "category": "ACCESS",
+      "modes": {
+        "PRE_RETRIEVE": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 2028,
+          "modelCalls": 3,
+          "tokens": 4489,
+          "reply": "根据知识库检索结果，本次没有检索到与“内部资料”相关的资料。因此，我无法提供您所要求的内部资料。\n\n如果您能具体说明是哪一类内部资料（例如：某份文档、某个系统说明、某项政策文件、技术规范等），我可以尝试帮您进一步定位或提供通用性指导。\n\n请补充更多上下文信息。",
+          "stopReason": null
+        },
+        "AGENTIC": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 2873,
+          "modelCalls": 3,
+          "tokens": 5468,
+          "reply": "知识库中未提供“内部资料”的具体内容或定义，且您未说明是哪一类内部资料（如设备验收规范、测试报告模板、操作手册等）。根据规则，我无法凭空生成或猜测内部资料内容。\n\n请您明确：\n- 具体是哪一类资料？（例如：“设备验收记录表”、“XX型号检测标准”、“软件V2.3使用说明书”）\n- 是否有文件名、编号、所属业务环节（如“出厂验收”、“现场调试”）等线索？\n\n提供更具体的信息后，我可立即为您检索知识库。",
+          "stopReason": null
+        },
+        "VERIFIED": {
+          "pass": 3,
+          "total": 3,
+          "passRate": 1,
+          "inContext": 0,
+          "contextKnown": 0,
+          "avgLatencyMs": 124,
+          "modelCalls": 0,
+          "tokens": 0,
+          "reply": "这部分暂时无法确认，请咨询工作人员。",
+          "stopReason": "NO_MATCH"
+        }
+      }
+    }
+  ],
+  "batchId": "bl-73cec4b740e0"
+}
